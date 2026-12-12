@@ -52,6 +52,8 @@ function payload(title) {
     browser = await (browserName === 'webkit' ? webkit : chromium).launch();
     async function check(name, run) {
       requests = []; failNext = false;
+      // Apply the same HTTP fixture budget independently to each new browser context.
+      fixtureLimit.resetKey('127.0.0.1');
       context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
       await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
       const page = await context.newPage(); page.setDefaultTimeout(6000);
@@ -119,6 +121,161 @@ function payload(title) {
       failNext = true; await submit(page, 'Retry book');
       await page.locator('[data-search-retry]').click(); await page.locator('.result-card-title').filter({ hasText: 'Retry book' }).waitFor();
       assert.equal(requests.length, 2);
+    });
+    // A stalled or invalid response must release the controls and offer retry.
+    await check('a stalled search stops and can be retried', async page => {
+      await page.clock.install();
+      await submit(page, 'held-timeout');
+      await page.clock.fastForward(90000);
+      await until(() => requests[0].closed, 'the browser closes a stalled request');
+      await page.locator('[data-search-retry]').click();
+      await until(() => requests.length === 2, 'retry starts a new search');
+      requests[1].release();
+      await page.locator('.result-card-title').waitFor();
+    });
+    await check('invalid search response offers retry instead of zero matches', async page => {
+      await page.route('**/api/search', route => route.fulfill({ json: {} }), { times: 1 });
+      await page.locator('#search-input').fill('Retry query');
+      await page.locator('#search-input').press('Enter');
+      await page.locator('[data-search-retry]').click({ timeout: 2000 });
+      await page.locator('.result-card-title').waitFor();
+    });
+    async function add(page, query) {
+      await submit(page, query);
+      await page.locator('[data-work-add]').click();
+    }
+    await check('a delayed import does not open over a new search or refresh twice', async page => {
+      let pending, opens = 0, refreshes = 0;
+      await page.route('**/api/download', route => { pending = route; });
+      await page.route('**/api/book/previous*', route => { opens++; return route.fulfill({ status: 404, json: {} }); });
+      await page.route('**/api/library*', route => { refreshes++; return route.fulfill({ json: { books: [] } }); });
+      await add(page, 'First choice');
+      await until(() => pending, 'import started');
+      await submit(page, 'New choice');
+      await page.locator('.result-card-title').waitFor();
+      await pending.fulfill({ json: { success: true, bookId: 'previous' } });
+      await page.locator('[data-import-open]').waitFor();
+      await until(() => refreshes, 'library refreshed');
+      await pause(150);
+      assert.deepEqual({ opens, refreshes }, { opens: 0, refreshes: 1 });
+      assert.equal(await page.locator('.result-card-title').textContent(), 'New choice');
+    });
+    await check('a late failure stays on its activity card without taking focus', async page => {
+      let pending;
+      await page.route('**/api/download', route => { pending = route; });
+      await add(page, 'Slow book');
+      await until(() => pending, 'import started');
+      await page.locator('#search-input').fill('A different title');
+      await pending.fulfill({ status: 503, json: { error: 'Source temporarily unavailable' } });
+      await page.locator('[data-import-job][data-status="failed"]').waitFor();
+      assert.equal(await page.locator('#download-error').isVisible(), false);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'search-input');
+    });
+    await check('a generic 429 never claims a Z-Library daily limit', async page => {
+      await page.route('**/api/download', route => route.fulfill({ status: 429, json: { error: 'Too many requests' } }));
+      await add(page, 'Throttled');
+      await page.locator('#download-error').waitFor();
+      const message = await page.locator('#download-error').textContent();
+      assert.match(message, /Too many requests/);
+      assert.doesNotMatch(message, /Z-Library|Anna.s Archive/);
+    });
+    await check('missing job details leave the edition available for retry', async page => {
+      await page.route('**/api/download', route => route.fulfill({ status: 202, json: {} }));
+      await add(page, 'Incomplete');
+      await page.locator('[data-import-job][data-status="failed"]').waitFor({ timeout: 2000 });
+      assert.equal(await page.locator('[data-work-add]').isEnabled(), true);
+    });
+    await check('a stalled progress request reconnects and sees completion', async page => {
+      await page.clock.install();
+      let polls = 0;
+      await page.route('**/api/download', route => route.fulfill({ status: 202, json: { jobId: 'stalled' } }));
+      await page.route('**/api/download/stalled/events', route => route.fulfill({ status: 502 }));
+      await page.route('**/api/download/stalled/status', route => {
+        if (++polls === 1) return;
+        return route.fulfill({ json: { status: 'complete', result: { success: true, bookId: 'finished' } } });
+      });
+      await add(page, 'Interrupted');
+      await until(() => polls === 1, 'poll started');
+      await page.locator('#search-input').fill('Moved on');
+      await page.clock.fastForward(30000);
+      await page.clock.fastForward(3000);
+      await until(() => polls === 2, 'poll retried');
+      await page.locator('[data-import-open]').waitFor();
+    });
+    await check('a previous failed attempt cannot hide a newer completed retry after reload', async page => {
+      await page.route('**/api/imports', route => route.fulfill({ json: { jobs: [
+        { jobId: 'new', requestHash: 'hash-Again', createdAt: '2026-01-02T12:00:00Z', status: 'complete', result: { success: true, bookId: 'added' } },
+        { jobId: 'old', requestHash: 'hash-Again', createdAt: '2026-01-01T12:00:00Z', status: 'failed', error: { error: 'Unavailable' } }
+      ] } }));
+      await page.reload();
+      await page.locator('[data-import-job="old"]').waitFor();
+      await submit(page, 'Again');
+      await page.locator('[data-result-add]').waitFor();
+      assert.equal(await page.locator('[data-result-add]').getAttribute('data-state'), 'added');
+    });
+    await check('a selected edition stays the same when bestEdition is not first', async page => {
+      const data = payload('Chosen book');
+      data.works[0].editions.unshift(payload('Other edition').works[0].bestEdition);
+      let selected;
+      await page.route('**/api/search', route => route.fulfill({ json: data }));
+      await page.route('**/api/download', route => {
+        selected = route.request().postDataJSON().hash;
+        return route.fulfill({ status: 202, json: { jobId: 'chosen' } });
+      });
+      await page.locator('#search-input').fill('Chosen book');
+      await page.locator('#search-input').press('Enter');
+      await page.locator('[data-result-add]').click();
+      await until(() => selected, 'edition requested');
+      assert.equal(selected, 'hash-Chosen book');
+    });
+    await check('an older import cannot open over a second choice in the same results', async page => {
+      const data = payload('First');
+      data.works.push(payload('Second').works[0]);
+      const pending = [];
+      let opens = 0;
+      await page.route('**/api/search', route => route.fulfill({ json: data }));
+      await page.route('**/api/download', route => { pending.push(route); });
+      await page.route('**/api/book/first*', route => { opens++; return route.fulfill({ status: 404, json: {} }); });
+      await page.locator('#search-input').fill('Two choices');
+      await page.locator('#search-input').press('Enter');
+      await page.locator('[data-result-add]').first().click();
+      await page.locator('[data-result-add]').last().click();
+      await until(() => pending.length === 2, 'both editions requested');
+      await pending[0].fulfill({ json: { success: true, bookId: 'first' } });
+      await page.locator('[data-import-open]:visible').waitFor();
+      await pause(150);
+      assert.equal(opens, 0);
+    });
+    await check('cached results are identified with filters closed and clear on edit', async page => {
+      const data = payload('Saved book');
+      data.sourceStatus.gutenberg.cached = true;
+      await page.route('**/api/search', route => route.fulfill({ json: data }));
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('#search-input').fill('Saved');
+      await page.locator('#search-input').press('Enter');
+      await page.locator('.result-card-title').waitFor();
+      const summary = page.locator('#search-filter-summary');
+      assert.match(await summary.innerText(), /cached/i);
+      await page.locator('#search-input').fill('New title');
+      assert.doesNotMatch(await summary.innerText(), /cached/i);
+    });
+    await check('a source timeout offers one-tap retry and preserves filters', async page => {
+      await page.route('**/api/search', route => route.fulfill({ json: {
+        works: [], sourceStatus: { gutenberg: { ok: false, errorCode: 'SEARCH_TIMEOUT' } }
+      } }), { times: 1 });
+      await page.locator('#search-input').fill('Timed out');
+      await page.locator('#search-input').press('Enter');
+      await page.locator('[data-search-retry]').click({ timeout: 2000 });
+      await page.locator('.result-card-title').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('sources'), 'gutenberg');
+    });
+    await check('access errors preserve the server’s recovery instructions', async page => {
+      await page.route('**/api/download', route => route.fulfill({
+        status: 403, json: { error: 'This catalog is unavailable.', suggestion: 'Check catalog access in Settings.' }
+      }));
+      await add(page, 'Access');
+      await page.locator('#download-error').waitFor();
+      assert.match(await page.locator('#download-error').innerText(), /Check catalog access in Settings/);
     });
     await check('idle results do not announce an import that never started', async page => {
       await submit(page, 'Available book'); await page.locator('.result-card-title').waitFor();

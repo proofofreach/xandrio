@@ -185,6 +185,7 @@ const {
   resolveMetadataSeed,
   trustedEnrichedTitle,
   enrichBookMetadata,
+  normalizeLanguageCode,
   resolveOpenLibraryIdentity,
   resolveSearchQueryCorrection,
   titleTokenOverlap
@@ -818,39 +819,6 @@ async function searchAnnasProvider(query) {
     if (cliFailed || libgenFailed) throw err;
     return [];
   }
-}
-
-function normalizeSearchLanguage(value) {
-  const raw = String(value || '').trim().toLowerCase();
-  if (!raw) return '';
-
-  const bracketMatch = raw.match(/\[([a-z]{2,3})\]/i);
-  if (bracketMatch) return bracketMatch[1].toLowerCase();
-
-  const names = {
-    english: 'en',
-    deutsch: 'de',
-    german: 'de',
-    spanish: 'es',
-    espanol: 'es',
-    'español': 'es',
-    french: 'fr',
-    francais: 'fr',
-    'français': 'fr',
-    italian: 'it',
-    italiano: 'it',
-    portuguese: 'pt',
-    portugues: 'pt',
-    'português': 'pt',
-    russian: 'ru',
-    chinese: 'zh',
-    japanese: 'ja'
-  };
-
-  if (names[raw]) return names[raw];
-
-  const codeMatch = raw.match(/^[a-z]{2,3}(?:[-_][a-z]{2,4})?$/i);
-  return codeMatch ? codeMatch[0].split(/[-_]/)[0].toLowerCase() : raw;
 }
 
 function bookRecordOpenLibraryFields(identity) {
@@ -3343,13 +3311,16 @@ app.post('/api/search', async (req, res) => {
     // Ensure cache dir exists before search
     await fs.access(CACHE_DIR).catch(() => fs.mkdir(CACHE_DIR, { recursive: true }));
 
-    const searchContext = { language, sources: selectedSources };
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
+    const searchContext = { language: normalizeLanguageCode(language), sources: selectedSources, signal: controller.signal };
     const providerSearch = await searchCatalogQuery({
       query,
       context: searchContext,
       search: (searchQuery, context) => searchProviders.searchAll(searchQuery, context),
-      resolveCorrection: input => resolveSearchQueryCorrection(input, { timeoutMs: 4000 })
+      resolveCorrection: input => resolveSearchQueryCorrection(input, { timeoutMs: 4000, signal: controller.signal })
     });
+    if (controller.signal.aborted) return;
     console.log(`Search results — ${Object.values(providerSearch.sourceStatus)
       .map(status => `${status.label}: ${status.count}`)
       .join(', ')}`);
@@ -3359,10 +3330,11 @@ app.post('/api/search', async (req, res) => {
       requestedQuery: query,
       searchCorrection: providerSearch.searchCorrection,
       results: providerSearch.results,
-      language,
+      language: searchContext.language,
       sourceStatus: providerSearch.sourceStatus,
       projectEdition: resultWithSearchCover,
-      resolveOpenLibraryIdentity: input => resolveOpenLibraryIdentity(input, { timeoutMs: 4000 })
+      signal: controller.signal,
+      resolveOpenLibraryIdentity
     }));
   } catch (err) {
     console.error('Search error:', err);
@@ -3875,7 +3847,6 @@ async function handleUploadImport(req, res) {
         id: bookId,
         originalName,
         sourcePath: req.file.path,
-        selected: { language: 'en' },
         downloadSource: 'upload',
         addedBy: uploadUserId
       }, progress);
@@ -5881,7 +5852,7 @@ module.exports.__test = {
   removeBookPositions,
   sanitizeSyncId,
   cleanBookDescription,
-  normalizeSearchLanguage,
+  normalizeSearchLanguage: normalizeLanguageCode,
   publishedYearFromMetadata,
   bookRecordOpenLibraryFields,
   inferGutenbergIdFromBook,
