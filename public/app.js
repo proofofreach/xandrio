@@ -21,7 +21,7 @@ import { initSettings } from './js/views/settings.js';
 import { initStats } from './js/views/stats.js';
 import { initBookGuide, openBookGuide, refreshGuideState } from './js/views/book-guide.js';
 import { initSleepTimer, restoreSleepTimer, isSleepTimerChapterTarget, followSleepTimerChapter, expireSleepTimer, closeSleepTimerModal, checkAutomaticSleepTimer } from './js/views/sleep-timer.js';
-import { loadVoices, refreshVoicePrepPanel, closeVoiceSheetDirect } from './js/views/voices.js';
+import { loadVoices, refreshVoicePrepPanel, updatePlayerVoiceStatus, closeVoiceSheetDirect } from './js/views/voices.js';
 import { initPlaybackSpeed, getCurrentPlaybackSpeed, closeSpeedSheet, loadPlaybackSpeed, applyPlaybackSpeed, applySkipIntervalLabels, stepPlaybackSpeed } from './js/views/playback-speed.js';
 import { readJSON, writeJSON, readText } from './js/util/storage.js';
 import { createPlaybackSession, restorePlaybackPosition } from './js/playback-session.js';
@@ -770,7 +770,7 @@ function stopPendingAutomaticRecovery({ preserveReadySource = false } = {}) {
     automaticRecoveryTimer = null;
   }
   automaticRecoveryInFlight = false;
-  if (!preserveReadySource || !playbackEngineOwnsReadySource()) {
+  if (!preserveReadySource || (!playbackEngineOwnsReadySource() && !chunkPlayer?.isRelocating)) {
     try { chunkPlayer?.cancelPendingLoad?.(); } catch {}
   }
 }
@@ -798,7 +798,7 @@ function invalidatePlaybackRecoveryForUserSeek() {
     || manualRecoveryInFlight
     || automaticRecoveryAttempts > 0
   ) {
-    cancelPlaybackRecovery();
+    cancelPlaybackRecovery({ preserveReadySource: true });
   }
 }
 
@@ -955,7 +955,18 @@ function selectedChapterTime(error = null) {
   return Math.max(0, Number(chunkPlayer?.getCurrentTime?.()) || 0);
 }
 
-function handleChunkError(error) {
+function selectedPlaybackPosition(error = null) {
+  return {
+    bookId: currentBook?.id,
+    chapterIndex: currentChapter,
+    startOffsetSeconds: selectedChapterTime(error),
+    servedTier: chunkPlayer?.servedTier || null,
+    voiceId: chunkPlayer?.voiceId || null,
+    endChapterIndex: Number.isInteger(chunkPlayer?.endChapterIndex) ? chunkPlayer.endChapterIndex : null
+  };
+}
+
+function handleChunkError(error, { pausedSeek = false } = {}) {
   // A newer seek, chapter, or play intent owns cancellation. Recovering the
   // abandoned operation would reload its old position over that newer intent.
   if (error?.cancelled) return;
@@ -963,6 +974,13 @@ function handleChunkError(error) {
   // playback failure and must not start recovery or show an error.
   if (error?.unplayable) return;
   setPlaybackBuffering(false);
+  // Seeking while idle or pausing during a seek never grants permission to
+  // play. Show the failure and let Retry prepare this target for a later tap.
+  if (pausedSeek) {
+    const snapshot = retainRecoverySnapshot(selectedPlaybackPosition(error));
+    reportPlaybackFailure(error, { retry: () => prepareManualResume(snapshot) });
+    return;
+  }
   if (playbackPausedByUser) return;
   console.error('Chunk playback error:', error);
   if (
@@ -993,21 +1011,11 @@ function handleChunkError(error) {
     || chunkPlayer?.isContinuous
   ) {
     interruptStablePlaybackWindow();
-    const resumeAt = selectedChapterTime(error);
     checkpointPlayback({ force: true });
     // One immutable snapshot of the canonical request, captured once, here.
     // Every attempt — automatic or manual — replays it verbatim, so all of them
     // resolve to the same server session instead of each minting a new one.
-    const snapshot = retainRecoverySnapshot({
-      bookId: currentBook?.id,
-      chapterIndex: currentChapter,
-      startOffsetSeconds: resumeAt,
-      servedTier: chunkPlayer?.servedTier || null,
-      voiceId: chunkPlayer?.voiceId || null,
-      endChapterIndex: Number.isInteger(chunkPlayer?.endChapterIndex)
-        ? chunkPlayer.endChapterIndex
-        : null
-    });
+    const snapshot = retainRecoverySnapshot(selectedPlaybackPosition(error));
     if (!scheduleAutomaticPlaybackRecovery(error, snapshot)) {
       offerManualPlaybackRecovery(error, snapshot);
     }
@@ -1053,6 +1061,8 @@ function handleChunkError(error) {
 }
 
 function handleChunkReady() {
+  // The server can choose a fallback after the preferences have rendered.
+  updatePlayerVoiceStatus();
   if (currentBook) playerStatus.set({ state: 'ready', bookId: currentBook.id, chapterIndex: currentChapter });
   hideAudioLoading();
   updatePlaybackUI();
@@ -1282,7 +1292,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     getCurrentBookFinished: () => currentBookFinished,
     getPlaybackBackend: () => playbackBackend,
     getPlaybackControlState: () => ({
-      isPlaying: Boolean(chunkPlayer?.isPlaying),
+      isPlaying: playbackIntended(),
       preparing: !playbackEngineOwnsReadySource()
         && !isPlayerFailureState(playerStatus.get().state)
         && Boolean(openingBookId || chapterLoadIntent || isPlaybackSourcePreparing())
@@ -1454,12 +1464,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     getCharacterOffset: () => playbackCharacterOffset(),
     getChapterTitle: (index) => displayChapterTitle(chapters[index], index),
     selectChapter: (index, options) => selectChapter(index, options),
-    seek: (seconds) => {
-      invalidatePlaybackRecoveryForUserSeek();
-      return chunkPlayer?.seek(seconds);
-    },
-    checkpointPlayback,
-    savePosition,
+    seek: seconds => seekWithinChapter(seconds, { force: true }),
     dismissChapterSheet: () => dismissChapterSheet(),
     // "Saved · 12:04" on the Bookmark tool instead of a toast over the
     // player; true tells bookmarks.js not to toast.
@@ -1893,14 +1898,7 @@ function setupEventListeners() {
         });
       });
     } else if (chunkPlayer) {
-      invalidatePlaybackRecoveryForUserSeek();
-      const before = chunkPlayer.getCurrentTime?.() || 0;
-      chunkPlayer.seekToPercent(parseFloat(e.target.value)).finally(() => {
-        const after = chunkPlayer.getCurrentTime?.() || 0;
-        checkpointPlayback();
-        savePosition({ allowBackward: after < before });
-        updateMediaSessionPosition();
-      });
+      void seekWithinChapter((Number(e.target.value) / 100) * chunkPlayer.getTotalTime());
     }
   });
 
@@ -2216,8 +2214,8 @@ window.addEventListener('xandrio:authscopechange', () => {
   activePlaybackAttempt = null;
 });
 let chapterLoadIntent = null;
-function beginChapterLoadIntent(book, chapterIndex) {
-  const intent = { book, chapterIndex };
+function beginChapterLoadIntent(book, chapterIndex, resumeRevision = null) {
+  const intent = { book, chapterIndex, resumeRevision };
   chapterLoadIntent = intent;
   updatePlaybackUI();
   return intent;
@@ -2677,7 +2675,7 @@ async function loadChapter(requestedIndex, options = {}) {
     });
     options = { ...options, sourceTuple: null, seekToSeconds: undefined, commitImmediately: true, provisionalForward: false };
   }
-  const loadIntent = beginChapterLoadIntent(currentBook, index);
+  const loadIntent = beginChapterLoadIntent(currentBook, index, options.resumeRevision);
   try {
     return await loadChapterWithIntent(index, options);
   } finally {
@@ -2686,12 +2684,11 @@ async function loadChapter(requestedIndex, options = {}) {
 }
 
 async function loadChapterWithIntent(index, options) {
-  // Cancelling the previous source also pauses its adapter. Preserve the
-  // listening intent before cancellation so chapter and narrator changes can
-  // continue playback; a later user Pause still invalidates loadChapterToken.
-  const wasPlaying = typeof options.wasPlaying === 'boolean'
-    ? options.wasPlaying
-    : (chunkPlayer ? chunkPlayer.isPlaying : false);
+  // A chapter selection can outlive both the position save and a prior
+  // chapter load. A later Pause supersedes resume, not the selection itself.
+  const wasPlaying = options.resumeRevision != null
+    ? options.resumeRevision === resumePauseRevision
+    : options.wasPlaying ?? playbackIntended();
   clearBlockedWorkerOnlineRetry();
   offlineUnavailableOnlineRetry.clear();
   if (!['automatic-recovery', 'manual-recovery'].includes(options.reason)) {
@@ -2712,7 +2709,7 @@ async function loadChapterWithIntent(index, options) {
     online: navigator.onLine
   });
   if (chunkPlayer) chunkPlayer.pause('source-change');
-  updatePlaybackUI(false);
+  updatePlaybackUI();
   checkpointPlayback();
 
   playbackSession.setBook(currentBook, {
@@ -2733,10 +2730,9 @@ async function loadChapterWithIntent(index, options) {
   // Chapter identity changes before the replacement media emits timeupdate.
   // Paint a chapter-local loading position now so the scrubber cannot keep
   // the previous chapter's label and times throughout narration preparation.
-  const requestedStartTime = Math.max(
-    0,
-    Number(options.sourceTuple?.startOffsetSeconds ?? options.seekToSeconds) || 0
-  );
+  const sourceTuple = recoverySourceTuple(options.sourceTuple, index) || {};
+  const requestedStartTime = Math.max(0, Number(sourceTuple.startOffsetSeconds ?? options.seekToSeconds) || 0);
+  if (requestedStartTime > 0) sourceTuple.startOffsetSeconds = requestedStartTime;
   const estimatedTotalTime = Math.max(
     requestedStartTime,
     estimateChapterPlaybackDuration(chapter, index)
@@ -2865,7 +2861,7 @@ async function loadChapterWithIntent(index, options) {
       // Only a streamed source can be opened at an offset; a local chapter is a
       // finite, freely seekable file and needs no tuple.
       sourceTuple: {
-        ...(offlineChapterAvailable ? {} : recoverySourceTuple(options.sourceTuple, index)),
+        ...(offlineChapterAvailable ? {} : sourceTuple),
         autoplay: options.autoplay === true
       },
       play: false,
@@ -2906,11 +2902,8 @@ async function loadChapterWithIntent(index, options) {
   applyPlaybackSelection(selection);
   chunkPlayer?.setSpeed?.(getCurrentPlaybackSpeed());
   if (token !== loadChapterToken) return { loaded: false, reason: 'stale' };
-  // A continuous source opened directly at the resume position needs no seek,
-  // and issuing one can undo the work: seek() clamps to the *estimated* chapter
-  // duration, so an underestimate drags the target out of the buffered range and
-  // relocates the stream — a second session to reach where it already was.
-  // Finite sources (local files, chapter fallback) still seek normally.
+  // Online streams open at the requested offset. Only finite sources
+  // (local files or a chapter fallback) still need an ordinary seek.
   if (
     Number.isFinite(options.seekToSeconds)
     && !chunkPlayer.openedAtOffset?.(index, options.seekToSeconds)
@@ -2928,7 +2921,7 @@ async function loadChapterWithIntent(index, options) {
   checkpointPlayback();
   // The media adapter calls onReady/onWaiting callbacks.
 
-  if (wasPlaying) {
+  if (wasPlaying && (options.resumeRevision == null || options.resumeRevision === resumePauseRevision)) {
     try {
       await chunkPlayer.play();
       if (token !== loadChapterToken) return { loaded: false, reason: 'stale' };
@@ -2982,7 +2975,8 @@ async function selectChapter(requestedChapter, options = {}) {
     : requestedChapter;
   const selectedBook = currentBook;
   const selectedOpenToken = openBookToken;
-  const selectionIntent = beginChapterLoadIntent(selectedBook, nextChapter);
+  const selectionIntent = beginChapterLoadIntent(selectedBook, nextChapter,
+    playbackIntended() ? resumePauseRevision : null);
   try {
     return await navigateChapterSelection({
       nextChapter,
@@ -2994,7 +2988,7 @@ async function selectChapter(requestedChapter, options = {}) {
       loadChapter: (index, loadOptions) => {
         if (chapterLoadIntent !== selectionIntent || currentBook !== selectedBook
             || openBookToken !== selectedOpenToken) return { loaded: false, reason: 'stale' };
-        return loadChapter(index, loadOptions);
+        return loadChapter(index, { ...loadOptions, resumeRevision: selectionIntent.resumeRevision });
       }
     });
   } finally {
@@ -3005,22 +2999,17 @@ async function selectChapter(requestedChapter, options = {}) {
 async function seekAcrossBook(percent) {
   const target = getBookSeekTarget(percent);
   if (!target || !chunkPlayer) return;
-  invalidatePlaybackRecoveryForUserSeek();
-
-  const fromChapter = currentChapter;
-  const before = chunkPlayer.getCurrentTime?.() || 0;
   if (target.chapterIndex === currentChapter) {
-    await chunkPlayer.seek(target.chapterTime);
-    checkpointPlayback();
-    savePosition({ allowBackward: target.chapterTime < before, force: true });
-    updateMediaSessionPosition();
-    return;
+    return seekWithinChapter(target.chapterTime, { force: true });
   }
 
+  invalidatePlaybackRecoveryForUserSeek();
+  const fromChapter = currentChapter;
   savePosition({ allowBackward: target.chapterIndex < fromChapter, force: true });
   const loaded = await loadChapter(target.chapterIndex, {
     provisionalForward: target.chapterIndex > fromChapter,
-    seekToSeconds: target.chapterTime
+    seekToSeconds: target.chapterTime,
+    resumeRevision: playbackIntended() ? resumePauseRevision : null
   });
   if (loaded?.loaded !== true) return;
   checkpointPlayback();
@@ -3149,16 +3138,7 @@ function isPlaybackSourcePreparing() {
 function recoverIdleUnreadyPlayback() {
   if (!currentBook || !chunkPlayer) return;
   if (isPlaybackSourcePreparing()) return;
-  const position = {
-    bookId: currentBook.id,
-    chapterIndex: currentChapter,
-    startOffsetSeconds: selectedChapterTime(),
-    servedTier: chunkPlayer.servedTier || null,
-    voiceId: chunkPlayer.voiceId || null,
-    endChapterIndex: Number.isInteger(chunkPlayer.endChapterIndex)
-      ? chunkPlayer.endChapterIndex
-      : null
-  };
+  const position = selectedPlaybackPosition();
   if (Date.now() < rateLimitedUntil) {
     const wait = Math.ceil((rateLimitedUntil - Date.now()) / 1000);
     setPlaybackReliabilityState('hidden', '');
@@ -3183,8 +3163,8 @@ async function togglePlayPause(forcePlay = false, { attempt = null } = {}) {
   const selectedPlayer = chunkPlayer;
   const stillSelected = () => currentBook === selectedBook && openBookToken === selectedOpenToken && chunkPlayer === selectedPlayer;
   try {
-    if (!forcePlay && chunkPlayer.isAwaitingChapterAdvance) {
-      pausePlaybackForUser();
+    if (willResumeChapter() || chunkPlayer.willResumeAfterSeek || chunkPlayer.isAwaitingChapterAdvance) {
+      if (!forcePlay) pausePlaybackForUser();
       return;
     }
     if (forcePlay || !chunkPlayer.isPlaying) {
@@ -3248,11 +3228,18 @@ async function togglePlayPause(forcePlay = false, { attempt = null } = {}) {
 }
 
 
+function willResumeChapter() {
+  return chapterLoadIntent?.book === currentBook && chapterLoadIntent?.resumeRevision === resumePauseRevision;
+}
+
+function playbackIntended() {
+  return Boolean(willResumeChapter() || chunkPlayer?.isPlaying ||
+    chunkPlayer?.willResumeAfterSeek || chunkPlayer?.isAwaitingChapterAdvance);
+}
+
 function updatePlaybackUI(forcePlaying = null) {
-  let isPlaying = forcePlaying !== null ? forcePlaying : Boolean(chunkPlayer && chunkPlayer.isPlaying);
-  if (chunkPlayer?.supportsNativeMediaSession && audioPlayer) {
-    isPlaying = forcePlaying !== null ? forcePlaying : !audioPlayer.paused;
-  }
+  const isPlaying = forcePlaying ?? (playbackIntended() ||
+    Boolean(chunkPlayer?.supportsNativeMediaSession && audioPlayer && !audioPlayer.paused));
   syncPlaybackControls(isPlaying);
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
 }
@@ -3403,10 +3390,13 @@ async function resumeNativeSingleFileFromMediaSession() {
 function pausePlaybackForUser() {
   recordPlaybackEvent({ type: 'pause-intent', chapterIndex: currentChapter });
   activePlaybackAttempt = null;
+  const keepSelection = willResumeChapter();
   resumePauseRevision++;
   playbackPausedByUser = true;
-  loadChapterToken++;
-  cancelPlaybackRecovery({ preserveReadySource: true });
+  if (!keepSelection) {
+    loadChapterToken++;
+    cancelPlaybackRecovery({ preserveReadySource: true });
+  }
   deferredSmartRewind = null;
   recordSmartRewindPause();
   chunkPlayer?.pause();
@@ -3436,15 +3426,7 @@ function setupMediaSessionHandlers() {
     nexttrack: () => changeChapter(1),
     seekto: async (details) => {
       if (!chunkPlayer || typeof details.seekTime !== 'number') return;
-      invalidatePlaybackRecoveryForUserSeek();
-      try {
-        await chunkPlayer.seek(details.seekTime);
-        checkpointPlayback();
-        savePosition({ allowBackward: true });
-        updateMediaSessionPosition();
-      } catch (error) {
-        handleChunkError(error);
-      }
+      await seekWithinChapter(details.seekTime);
     }
   };
   Object.entries(handlers).forEach(([action, handler]) => {
@@ -3497,23 +3479,43 @@ function setupLifecycleHandlers() {
   });
 }
 
-async function skip(seconds) {
-  if (!chunkPlayer) return;
+// All transport controls commit only a successful seek. A cancelled drag
+// or skip must never save the next request's provisional position.
+async function seekWithinChapter(seconds, { force = false } = {}) {
+  const player = chunkPlayer;
+  if (!player || !Number.isFinite(seconds) || chapterLoadIntent ||
+      !playbackEngineOwnsSelectedBook() || player.chapterIndex !== currentChapter) return false;
+  const book = currentBook;
+  const chapter = currentChapter;
   invalidatePlaybackRecoveryForUserSeek();
+  const before = player.getCurrentTime();
   try {
-    await chunkPlayer.skip(seconds);
-    checkpointPlayback();
-    savePosition({ allowBackward: seconds < 0 });
-    updateMediaSessionPosition();
+    await player.seek(seconds);
   } catch (error) {
-    handleChunkError(error);
+    // The continuous player already reported relocation failures via onError.
+    if (!error?.cancelled && !error?.recoverable) handleChunkError(error);
+    return false;
   }
+  if (player !== chunkPlayer || book !== currentBook || chapter !== currentChapter ||
+      !playbackEngineOwnsReadySource()) return false;
+  checkpointPlayback({ force });
+  savePosition({ allowBackward: seconds < before, force });
+  updateMediaSessionPosition();
+  return true;
+}
+
+function skip(seconds) {
+  if (chunkPlayer) return seekWithinChapter(chunkPlayer.getCurrentTime() + seconds);
 }
 
 function changeChapter(direction) {
   // Next/previous (buttons, keys and lock-screen track controls) step over
   // sections without narration.
-  const newChapter = adjacentPlayableChapter(currentChapter, direction < 0 ? -1 : 1);
+  // Rapid taps can arrive before the outgoing position save completes.
+  const from = chapterLoadIntent && chapterLoadIntent.book === currentBook
+    ? chapterLoadIntent.chapterIndex
+    : currentChapter;
+  const newChapter = adjacentPlayableChapter(from, direction < 0 ? -1 : 1);
   if (newChapter !== null) {
     selectChapter(newChapter).catch(error => console.error('Chapter change failed:', error));
   }

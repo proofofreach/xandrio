@@ -67,7 +67,7 @@ export function getNarrationSummary({ speed, chapterTime } = {}) {
     totalChapters: 0,
     firstUnreadyChapter: null,
     instantVoiceName: status?.instantVoice ? getVoiceName(status.instantVoice) : '',
-    differsFromSelected: Boolean(actualVoice && actualVoice !== currentVoice)
+    differsFromSelected: Boolean(actualVoice && currentVoice && actualVoice !== currentVoice)
   };
   if (!isHighQualityVoice()) return summary;
   const readiness = premiumChapterReadiness || [];
@@ -702,17 +702,13 @@ function getVoiceCacheClass(cache) {
   return 'uncached';
 }
 
-function updatePlayerVoiceStatus() {
+export function updatePlayerVoiceStatus() {
   if (!playerVoiceName || !playerVoiceCache) return;
-  const actualVoice = deps.getActualVoice?.();
-  const chosenName = getVoiceName(currentVoice) || 'Choose narrator';
-  const actualName = actualVoice ? getVoiceName(actualVoice) : chosenName;
-  const differs = actualVoice && actualVoice !== currentVoice;
-  playerVoiceName.textContent = actualName;
-  playerVoiceCache.textContent = differs
-    ? `${chosenName} selected`
-    : '';
-  playerVoiceStatus.dataset.cache = getVoiceCacheClass(voiceCache[actualVoice || currentVoice]);
+  const summary = getNarrationSummary();
+  const voiceId = deps.getActualVoice?.() || currentVoice;
+  playerVoiceName.textContent = voiceId ? summary.name : 'Choose narrator';
+  playerVoiceCache.textContent = summary.differsFromSelected ? `${summary.selectedName} selected` : '';
+  playerVoiceStatus.dataset.cache = getVoiceCacheClass(voiceCache[voiceId]);
   updateHighQualityPrepPanel();
 }
 
