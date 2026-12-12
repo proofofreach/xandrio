@@ -145,7 +145,12 @@ function requestRecord(req) {
       next();
     });
 
-    const books = ['a', 'b', 'c'].map(id => ({
+    const controls = ['forward', 'back', 'pause', 'paused', 'scrub', 'bookmark', 'late-back'];
+    const navigationBooks = ['next-twice', 'slow-save', 'pause-next', 'book-seek'];
+    for (const id of [...controls, ...navigationBooks]) audioFiles.set(id, audioFiles.get('a'));
+    const failedSeeks = new Set();
+    for (const id of ['narrator', 'idle-seek', 'paused-seek']) audioFiles.set(id, audioFiles.get('a'));
+    const books = ['a', 'b', 'c', 'narrator', 'idle-seek', 'paused-seek', ...controls, ...navigationBooks].map(id => ({
       id,
       title: `Book ${id.toUpperCase()}`,
       author: 'Adversarial fixture',
@@ -167,8 +172,15 @@ function requestRecord(req) {
     }));
     app.get('/api/voices', (_req, res) => res.json({
       current: 'edge:andrew',
-      voices: [{ id: 'edge:andrew', name: 'Andrew', provider: 'edge', gender: 'male' }]
+      voices: [
+        { id: 'edge:andrew', name: 'Andrew', provider: 'edge', gender: 'male' },
+        { id: 'edge:ryan', name: 'Ryan', provider: 'edge', gender: 'male' }
+      ]
     }));
+    app.get('/api/bookmarks/bookmark', (_req, res) => res.json({
+      bookmarks: [15, 30].map(timestamp => ({ id: String(timestamp), timestamp, chapterIndex: 0, createdAt: new Date().toISOString() }))
+    }));
+    app.get('/api/narration/narrator', (_req, res) => res.json({ bookId: 'narrator', voiceId: 'edge:ryan' }));
     // Production 2026-10-18: a section divider (chapter 12 of 1b2d4d) was
     // sent to prepare-chapter-audio and failed with HTTP 500 three times.
     // Chapter 1 here is that divider; the stub keeps the old 500 so any request
@@ -193,6 +205,12 @@ function requestRecord(req) {
       if (dividerBook) return res.json({ book: dividerBook, chapters: dividerChapters });
       const book = books.find(candidate => candidate.id === req.params.book);
       if (!book) return res.status(404).json({ error: 'Book not found' });
+      if (navigationBooks.includes(book.id)) {
+        return res.json({
+          book: { ...book, chapterCount: 3, totalDuration: 180, chapterDurations: [60, 60, 60] },
+          chapters: [1, 2, 3].map(i => ({ ...chapters[0], title: `Chapter ${i}` }))
+        });
+      }
       return res.json({ book, chapters });
     });
     app.get('/api/position/:book', (req, res) => res.json({
@@ -200,6 +218,11 @@ function requestRecord(req) {
         ? { chapterIndex: 1, timestamp: 30, updatedAt: '2026-10-18T00:00:00Z' }
         : null
     }));
+
+    app.post('/api/position', async (req, res) => {
+      if (req.body.bookId === 'slow-save') await hold(req, res, 'slow-save');
+      res.json({});
+    });
 
     app.all('/api/chunks/:book/:chapter/:action', async (req, res) => {
       const { book, action } = req.params;
@@ -218,6 +241,20 @@ function requestRecord(req) {
             nextPlayableChapterIndex: 3
           });
         }
+      }
+      if (['next-twice', 'pause-next'].includes(book) && req.params.chapter === '1' && action === 'prepare-chapter-audio') {
+        await hold(req, res, book);
+        if (res.destroyed) return;
+      }
+      if (['idle-seek', 'paused-seek'].includes(book) && action === 'prepare-chapter-audio'
+          && Number(req.query.offsetSeconds) > 0 && !failedSeeks.has(book)) {
+        failedSeeks.add(book);
+        return res.status(400).json({ error: 'Controlled seek preparation failure' });
+      }
+      if (book === 'narrator' && action === 'prepare-chapter-audio') await hold(req, res, book);
+      if (controls.includes(book) && book !== 'late-back' && action === 'prepare-chapter-audio' && Number(req.query.offsetSeconds) > 0) {
+        await hold(req, res, 'slow-skip');
+        if (res.destroyed) return;
       }
       if (book === 'b' && action === 'prepare-chapter-audio') {
         await hold(req, res, 'book-b-prepare');
@@ -248,6 +285,10 @@ function requestRecord(req) {
     app.get(['/api/audio-continuous/:book/:chapter', '/api/audio/:book/:chapter'], mediaRateLimit, async (req, res) => {
       const book = req.params.book;
       const offset = Number(req.query.offsetSeconds) || 0;
+      if (book === 'late-back' && offset >= 15) {
+        await hold(req, res, 'slow-skip');
+        if (res.destroyed) return;
+      }
       if (book === 'pause-seek' && offset === 20) {
         await hold(req, res, 'pause-seek-offset');
         if (res.destroyed) return;
@@ -826,6 +867,183 @@ function requestRecord(req) {
       assert.equal(state.readyEvents.at(-1)?.bookId, 'pause-seek', JSON.stringify(state.readyEvents));
       assert.deepEqual(state.errors, [], JSON.stringify(state.errors));
       return { replacementResult, seekResult, state, staleMedia, preparationAborted: prepareGate.aborted };
+    });
+
+    // Slow continuous audio must respect the latest transport commands. A
+    // second skip adds to the pending target, reversing returns to the start,
+    // and Pause must remain available until the replacement audio arrives.
+    for (const action of controls) {
+      await check(`transport during a slow skip: ${action}`, async page => {
+        if (action !== 'back') await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`${origin}/#/player/${action}`);
+        await page.waitForFunction(() => document.querySelector('#audio-player').readyState >= 1);
+        const play = page.locator('#play-pause-btn');
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        if (action !== 'paused') {
+          await play.click();
+          await page.waitForFunction(() => document.querySelector('#audio-player').currentTime > 0.1);
+        }
+        const skipGate = gate('slow-skip');
+        const scrub = percent => page.locator('#progress-slider').evaluate((slider, value) => {
+          slider.value = value;
+          slider.dispatchEvent(new Event('input', { bubbles: true }));
+          slider.dispatchEvent(new Event('change', { bubbles: true }));
+        }, percent);
+        const backward = action === 'back' || action === 'late-back';
+        if (action === 'bookmark') {
+          await page.locator('#chapter-sheet-btn').click();
+          await page.locator('#chapter-sheet-tab-bookmarks').click();
+          await page.locator('[data-bookmark-jump="15"]').click({ timeout: 3000 });
+        } else if (action === 'scrub') await scrub(25);
+        else await page.locator('#skip-forward-btn').click();
+        const read = () => page.evaluate(() => {
+          const audio = document.querySelector('#audio-player');
+          return {
+            offset: Number(new URL(audio.src).searchParams.get('offsetSeconds')),
+            time: audio.currentTime, paused: audio.paused,
+            label: document.querySelector('#play-pause-btn').getAttribute('aria-label'),
+            elapsed: document.querySelector('#chapter-progress-current').textContent,
+          };
+        });
+        try {
+          await waitForGate(skipGate, 4000);
+          const during = await read();
+          if (action === 'bookmark') await page.locator('[data-bookmark-jump="30"]').click({ timeout: 3000 });
+          else if (action === 'scrub') await scrub(50);
+          else if (action === 'pause') await play.click({ timeout: 2000 });
+          else await page.locator(backward ? '#skip-back-btn' : '#skip-forward-btn').click();
+          const pending = await read();
+          skipGate.release.resolve();
+          const paused = action === 'pause' || action === 'paused';
+          const expected = action === 'pause' ? 15 : backward ? 0 : 30;
+          await page.waitForFunction(target => {
+            const audio = document.querySelector('#audio-player');
+            const offset = Number(new URL(audio.src).searchParams.get('offsetSeconds'));
+            return Math.abs(offset - target) < 2 && audio.readyState >= 2 && !document.querySelector('#play-pause-btn').disabled;
+          }, expected, { timeout: 4000 });
+          await sleep(550);
+          const after = await read();
+          const evidence = { during, pending, after, errors };
+          assert.deepEqual(errors, [], JSON.stringify(evidence));
+          assert(Math.abs(after.offset + after.time - expected) < 3, JSON.stringify(evidence));
+          assert.equal(after.paused, paused, JSON.stringify(evidence));
+          assert.equal(after.label, paused ? 'Play' : 'Pause', JSON.stringify(evidence));
+          assert.equal(during.elapsed, '0:15', JSON.stringify(evidence));
+          if (!paused) assert(after.time > 0.05, JSON.stringify(evidence));
+          if (action === 'pause') {
+            await play.click();
+            await page.waitForFunction(() => document.querySelector('#audio-player').currentTime > 0.1);
+            evidence.resumed = await read();
+            assert.equal(evidence.resumed.paused, false);
+          }
+          return evidence;
+        } finally {
+          skipGate.release.resolve();
+        }
+      });
+    }
+
+    // A delayed position save or chapter preparation must not swallow a
+    // second Next, disable Pause, or start audio from an unwanted prefix.
+    for (const id of navigationBooks) {
+      await check(`chapter transport: ${id}`, async page => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`${origin}/#/player/${id}`);
+        const play = page.locator('#play-pause-btn');
+        const next = page.locator('#next-chapter-btn');
+        await play.click({ timeout: 5000 });
+        await page.waitForFunction(() => document.querySelector('#audio-player').currentTime > 0.1, null, { timeout: 4000 });
+        const start = requests.length;
+        if (id === 'book-seek') {
+          await page.locator('#player-more-btn').click();
+          await page.locator('#player-book-seek-btn').click();
+          await page.locator('#book-seek-slider').fill('50');
+          await page.locator('#book-seek-go').click();
+        } else {
+          const held = gate(id);
+          try {
+            await next.click();
+            await waitForGate(held, 4000);
+            if (id === 'pause-next') {
+              assert.equal(await play.getAttribute('aria-label'), 'Pause');
+              await play.click({ timeout: 1500 });
+            } else {
+              await next.click();
+            }
+          } finally {
+            held.release.resolve();
+          }
+        }
+        const chapter = ['pause-next', 'book-seek'].includes(id) ? 1 : 2;
+        await page.waitForFunction(({ id, chapter }) => {
+          const audio = document.querySelector('#audio-player');
+          return audio.currentSrc.includes(`/api/audio-continuous/${id}/${chapter}?`)
+            && audio.readyState >= 2 && !document.querySelector('#play-pause-btn').disabled;
+        }, { id, chapter }, { timeout: 4000 });
+        await sleep(500);
+        const state = await page.evaluate(() => {
+          const audio = document.querySelector('#audio-player');
+          return { source: audio.currentSrc, paused: audio.paused, time: audio.currentTime,
+            label: document.querySelector('#play-pause-btn').getAttribute('aria-label') };
+        });
+        const preparations = requests.slice(start).filter(item =>
+          item.path === `/api/chunks/${id}/${chapter}/prepare-chapter-audio`).map(item => Number(item.query.offsetSeconds));
+        assert.deepEqual(preparations, [id === 'book-seek' ? 30 : 0], JSON.stringify({ preparations, state }));
+        assert.equal(state.paused, id === 'pause-next', JSON.stringify(state));
+        assert.equal(state.label, state.paused ? 'Play' : 'Pause');
+        if (!state.paused) assert(state.time > 0);
+        return { state, preparations };
+      });
+    }
+
+    // Recovery from a failed seek with no play intent must never start
+    // audio. Retry prepares the same target and leaves it ready for Play.
+    for (const id of ['idle-seek', 'paused-seek']) {
+      await check(`paused seek failure: ${id}`, async page => {
+        await page.goto(`${origin}/#/player/${id}`);
+        await page.waitForFunction(() => document.querySelector('#audio-player').readyState >= 1);
+        const play = page.locator('#play-pause-btn');
+        if (id === 'paused-seek') {
+          await play.click();
+          await page.waitForFunction(() => document.querySelector('#audio-player').currentTime > 0.1);
+          await play.click();
+        }
+        await page.locator('#skip-forward-btn').click();
+        await sleep(900);
+        const before = await page.evaluate(() => ({
+          paused: document.querySelector('#audio-player').paused, status: document.body.dataset.playerStatus
+        }));
+        assert.equal(before.paused, true, JSON.stringify(before));
+        assert.equal(before.status, 'failed', JSON.stringify(before));
+        await page.locator('#audio-loading-actions button').filter({ hasText: 'Retry' }).click({ timeout: 3000 });
+        await page.waitForFunction(() => document.body.dataset.playerStatus === 'ready', null, { timeout: 4000 });
+        const after = await page.evaluate(() => {
+          const audio = document.querySelector('#audio-player');
+          return { offset: Number(new URL(audio.currentSrc).searchParams.get('offsetSeconds')), paused: audio.paused };
+        });
+        assert(after.paused && Math.abs(after.offset - 15) < 2, JSON.stringify(after));
+        return { before, after };
+      });
+    }
+
+    await check('loaded narrator replaces the selection when preparation finishes last', async page => {
+      const held = gate('narrator');
+      const name = page.locator('#player-voice-name');
+      try {
+        await page.goto(`${origin}/#/player/narrator`);
+        await waitForGate(held, 4000);
+        await page.waitForFunction(() => document.querySelector('#player-voice-name').textContent === 'Ryan',
+          null, { timeout: 4000 });
+      } finally {
+        held.release.resolve();
+      }
+      await page.locator('#play-pause-btn').click();
+      await page.waitForFunction(() => document.querySelector('#audio-player').currentTime > 0.1);
+      const state = { name: await name.innerText(), label: await page.locator('#player-voice-status').getAttribute('aria-label') };
+      assert.equal(state.name, 'Andrew', JSON.stringify(state));
+      assert.match(state.label, /Andrew.*Ryan selected/);
+      return state;
     });
 
     const sectionRequests = (book, chapterIndex) => requests.filter(item => (

@@ -70,6 +70,7 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | @napi-rs/canvas-win32-x64-msvc | 0.1.80 | MIT | https://www.npmjs.com/package/@napi-rs/canvas-win32-x64-msvc |
 | @napi-rs/canvas-win32-x64-msvc | 1.0.8 | MIT | https://www.npmjs.com/package/@napi-rs/canvas-win32-x64-msvc |
 | @nodable/entities | 3.0.0 | MIT | https://github.com/nodable/val-parsers.git |
+| @nodable/entities | 3.1.0 | MIT | https://github.com/nodable/val-parsers.git |
 | @npmcli/agent | 3.0.0 | ISC | https://github.com/npm/agent.git |
 | @npmcli/fs | 4.0.0 | ISC | https://github.com/npm/fs.git |
 | @oozcitak/dom | 2.0.2 | MIT | git://github.com/oozcitak/dom.git |
@@ -176,8 +177,8 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | extend | 3.0.2 | MIT | https://github.com/justmoon/node-extend.git |
 | fast-deep-equal | 3.1.3 | MIT | https://github.com/epoberezkin/fast-deep-equal.git |
 | fast-uri | 3.1.5 | BSD-3-Clause | https://github.com/fastify/fast-uri.git |
-| fast-xml-builder | 1.3.0 | MIT | https://github.com/NaturalIntelligence/fast-xml-builder.git |
-| fast-xml-parser | 5.10.1 | MIT | https://github.com/NaturalIntelligence/fast-xml-parser.git |
+| fast-xml-builder | 1.3.2 | MIT | https://github.com/NaturalIntelligence/fast-xml-builder.git |
+| fast-xml-parser | 5.12.1 | MIT | https://github.com/NaturalIntelligence/fast-xml-parser.git |
 | fdir | 6.5.0 | MIT | https://github.com/thecodrr/fdir.git |
 | fflate | 0.8.3 | MIT | https://github.com/101arrowz/fflate |
 | file-uri-to-path | 1.0.0 | MIT | git://github.com/TooTallNate/file-uri-to-path.git |
@@ -229,7 +230,7 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | imurmurhash | 0.1.4 | MIT | https://github.com/jensyt/imurmurhash-js |
 | inherits | 2.0.4 | ISC | git://github.com/isaacs/inherits |
 | ini | 1.3.8 | ISC | git://github.com/isaacs/ini.git |
-| ip-address | 10.4.0 | MIT | https://github.com/beaugunderson/ip-address.git |
+| ip-address | 10.7.7 | MIT | https://github.com/beaugunderson/ip-address.git |
 | ipaddr.js | 1.9.1 | MIT | git://github.com/whitequark/ipaddr.js |
 | is-binary-path | 2.1.0 | MIT | sindresorhus/is-binary-path |
 | is-buffer | 1.1.6 | MIT | git://github.com/feross/is-buffer.git |
@@ -240,7 +241,7 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | is-number | 7.0.0 | MIT | jonschlinkert/is-number |
 | is-plain-object | 2.0.4 | MIT | jonschlinkert/is-plain-object |
 | is-promise | 4.0.0 | MIT | https://github.com/then/is-promise.git |
-| is-unsafe | 2.0.0 | MIT | https://github.com/NaturalIntelligence/is-unsafe |
+| is-unsafe | 2.0.3 | MIT | https://github.com/NaturalIntelligence/is-unsafe |
 | isarray | 1.0.0 | MIT | git://github.com/juliangruber/isarray.git |
 | isexe | 2.0.0 | ISC | https://github.com/isaacs/isexe.git |
 | isexe | 3.1.5 | BlueOak-1.0.0 | https://github.com/isaacs/isexe |
@@ -402,7 +403,7 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | strip-ansi | 6.0.1 | MIT | chalk/strip-ansi |
 | strip-ansi | 7.2.0 | MIT | chalk/strip-ansi |
 | strip-json-comments | 2.0.1 | MIT | sindresorhus/strip-json-comments |
-| strnum | 2.4.1 | MIT | https://github.com/NaturalIntelligence/strnum |
+| strnum | 2.5.1 | MIT | https://github.com/NaturalIntelligence/strnum |
 | supports-color | 5.5.0 | MIT | chalk/supports-color |
 | tar | 7.5.22 | BlueOak-1.0.0 | https://github.com/isaacs/node-tar.git |
 | tar-fs | 2.1.5 | MIT | https://github.com/mafintosh/tar-fs.git |
@@ -434,8 +435,8 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | wrap-ansi | 7.0.0 | MIT | chalk/wrap-ansi |
 | wrap-ansi | 8.1.0 | MIT | chalk/wrap-ansi |
 | wrappy | 1.0.2 | ISC | https://github.com/npm/wrappy |
-| ws | 8.21.0 | MIT | https://github.com/websockets/ws.git |
-| xml-naming | 0.3.0 | MIT | https://github.com/NaturalIntelligence/xml-naming |
+| ws | 8.23.2 | MIT | https://github.com/websockets/ws.git |
+| xml-naming | 0.3.1 | MIT | https://github.com/NaturalIntelligence/xml-naming |
 | xmlbuilder2 | 4.0.3 | MIT | https://github.com/oozcitak/xmlbuilder2.git |
 | y18n | 5.0.8 | ISC | yargs/y18n |
 | yallist | 4.0.0 | ISC | https://github.com/isaacs/yallist.git |

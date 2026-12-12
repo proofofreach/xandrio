@@ -180,6 +180,7 @@ export class SingleFileChapterPlayer {
     // set, the element still holds the previous source (or none), so its time
     // and duration do not describe `chapterIndex`.
     this._pendingChapterTime = null;
+    this._relocation = null;
     this.playbackSessionId = null;
     this.playbackOwnerId = this._newPlaybackSessionId();
     this.endChapterIndex = null;
@@ -264,6 +265,7 @@ export class SingleFileChapterPlayer {
    */
   _invalidateReadySource() {
     this._readySource = null;
+    this._relocation = null;
   }
 
   _commitReadySource() {
@@ -1843,6 +1845,8 @@ export class SingleFileChapterPlayer {
     this.audio.pause();
   }
   get isPlaying() { return this._isPlaying && !this.audio.paused; }
+  get isRelocating() { return this._relocation !== null; }
+  get willResumeAfterSeek() { return this._relocation?.resumeRevision === this._playRevision; }
   get isAwaitingChapterAdvance() { return this._awaitingBoundaryPrewarm && this._isPlaying; }
   _streamTimeForChapterTime(seconds) {
     // Estimates describe the UI timeline; they cannot bound an actual seek.
@@ -1869,6 +1873,7 @@ export class SingleFileChapterPlayer {
    * @returns {boolean} true when the position was applied.
    */
   trySeekSync(seconds) {
+    if (this._isLoading) return false;
     const { streamTime } = this._streamTimeForChapterTime(seconds);
     if (this.isContinuous && !this._canSeekTo(streamTime)) return false;
     // Browsers fire 'seeking' as a later task; clear the high-water mark now so
@@ -1882,11 +1887,8 @@ export class SingleFileChapterPlayer {
   /**
    * Did this continuous source already open at exactly this chapter position?
    *
-   * If so the caller must skip its follow-up seek. seek() clamps its target to
-   * the *estimated* chapter duration, and when that estimate is below the resume
-   * offset the clamp drags the target backwards, out of the buffered range, and
-   * the stream relocates — spending a second server session to reach a position
-   * the source was already sitting at.
+   * If so skip the follow-up seek. Reassigning media time zero can stall a
+   * native HLS stream that already starts at the correct position.
    *
    * Only ever true for a continuous transport; a finite chapter file is freely
    * seekable and its seek is both cheap and necessary.
@@ -1909,7 +1911,29 @@ export class SingleFileChapterPlayer {
   async seek(seconds, options = {}) {
     const allowReload = options.allowReload !== false;
     const { chapterTime, streamTime } = this._streamTimeForChapterTime(seconds);
-    if (this.isContinuous && !this._canSeekTo(streamTime)) {
+    if (this.isRelocating) {
+      if (!allowReload) return false;
+      // Before src changes the original buffer is still usable. Cancel the
+      // outstanding request before seeking into it, or its response wins.
+      const original = this._relocation.original;
+      if (original && original.endChapterIndex === this.endChapterIndex
+          && !this.audio.error && this._canSeekTo(streamTime)) {
+        const resume = this.willResumeAfterSeek;
+        this._generation++;
+        this._cancelRunwayPreparation();
+        this._relocation = null;
+        this._isLoading = false;
+        this._attach();
+        this._commitReadySource();
+        this._startTimelinePolling();
+        this.audio.currentTime = streamTime;
+        this._handleTimeUpdate();
+        this.onReady?.();
+        if (resume) await this.play();
+        return true;
+      }
+    }
+    if (this.isContinuous && (this.isRelocating || !this._canSeekTo(streamTime))) {
       if (!allowReload) return false;
       await this._reloadContinuousAtOffset(chapterTime);
       return true;
@@ -1921,11 +1945,7 @@ export class SingleFileChapterPlayer {
   }
   async seekToChunk(_chunkIndex, chunkTime = 0) { await this.seek(chunkTime); }
   async skip(seconds) {
-    if (this.isContinuous) {
-      await this.seek(this.getCurrentTime() + Number(seconds || 0));
-      return;
-    }
-    await this.seek(this.getCurrentTime() + seconds);
+    await this.seek(this.getCurrentTime() + Number(seconds || 0));
   }
 
   async setContinuousEndChapter(endChapterIndex = null) {
@@ -1955,10 +1975,14 @@ export class SingleFileChapterPlayer {
   }
 
   async _reloadContinuousAtOffset(chapterTime) {
-    const wasPlaying = this.isPlaying || !this.audio.paused;
+    // The element is deliberately paused while preparing a replacement.
+    // Repeated skips inherit listening intent until an explicit pause.
+    const wasPlaying = this.isRelocating ? this.willResumeAfterSeek : !this.audio.paused;
     const resumeRevision = this._playRevision;
+    const original = this._readySource || this._relocation?.original;
     const generation = ++this._generation;
     this._invalidateReadySource();
+    this._relocation = { original, resumeRevision: wasPlaying ? resumeRevision : null };
     this._cancelRunwayPreparation();
     const encodedBookId = encodeURIComponent(this.bookId);
     let tierQuery = this._narrationQuery();
@@ -1969,6 +1993,7 @@ export class SingleFileChapterPlayer {
     this._isLoading = true;
     this._pendingChapterTime = Math.max(0, Number(chapterTime) || 0);
     try {
+      this.onTimeUpdate?.(this.getPosition());
       // A seek outside the native buffer opens a new server-side transport.
       // Prepare the exact offset first; otherwise a cold target correctly
       // returns 425 and the app has to recover from a failure it could avoid.
@@ -2016,6 +2041,7 @@ export class SingleFileChapterPlayer {
         cancelledError: () => new LifecycleCancelledError('Seek cancelled')
       });
       this._loadWait = wait;
+      this._relocation.original = null;
       this.audio.src = candidate.url;
       this.activeSource = candidate.url;
       this._emitDiagnostic('source-reload', {
@@ -2086,13 +2112,16 @@ export class SingleFileChapterPlayer {
           chapterTime,
           reason: failure.code
         });
-        this.onError?.(failure);
+        this.onError?.(failure, { pausedSeek: !wasPlaying || resumeRevision !== this._playRevision });
         throw failure;
       }
       throw error;
     } finally {
       if (wait && this._loadWait === wait) this._loadWait = null;
-      if (generation === this._generation) this._isLoading = false;
+      if (generation === this._generation) {
+        this._isLoading = false;
+        this._relocation = null;
+      }
     }
     if (relocated && generation === this._generation) this.onReady?.();
   }
