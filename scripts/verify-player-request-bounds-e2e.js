@@ -58,8 +58,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
     await page.evaluate(() => {
       const clock = {
-        setInterval: callback => setInterval(callback, 30),
-        clearInterval: id => clearInterval(id)
+        setInterval(callback) { window.tickTimeline = callback; return 1; },
+        clearInterval() { window.tickTimeline = null; }
       };
       window.timelinePlayer = new Player(document.querySelector('audio'), {
         clock, getChapterCount: () => 1, timelineRequestTimeoutMs: 100
@@ -72,14 +72,23 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       window.timelinePlayer._attach();
       window.timelinePlayer._startTimelinePolling();
     });
-    await sleep(260);
+    // A paused element polls only every 15th tick. Drive that clock
+    // explicitly, keeping the real network timeout and abort behaviour.
+    await page.waitForFunction(() => !window.timelinePlayer._timelineController, null, { timeout: 2000 });
+    await page.evaluate(() => {
+      for (let tick = 0; tick < 14; tick++) window.tickTimeline();
+      if (window.timelinePlayer._timelineController) throw new Error('Paused timeline polled too soon');
+      window.timelinePlayer.timelineRequestTimeoutMs = 2000;
+      for (let tick = 0; tick < 31; tick++) window.tickTimeline();
+    });
+    for (let tries = 0; requests.timeline < 2 && tries < 100; tries++) await sleep(10);
     const beforeDetach = { ...requests };
     await page.evaluate(() => window.timelinePlayer._detach());
     await sleep(100);
     const afterDetach = { ...requests };
     results.push({ name: 'timeline request single-flight and cancellation',
       beforeDetach, afterDetach,
-      passed: beforeDetach.timelineMaxActive === 1 && beforeDetach.timeline >= 2
+      passed: beforeDetach.timelineMaxActive === 1 && beforeDetach.timeline === 2 && beforeDetach.timelineActive === 1
         && afterDetach.timelineActive === 0 && afterDetach.timelineClosed >= 2 });
 
     const healthy = await page.evaluate(async () => {

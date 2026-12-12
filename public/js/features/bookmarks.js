@@ -20,7 +20,7 @@ let bookmarksCache = [];
 //   getCharacterOffset,        // () => current normalized chapter-text offset
 //   getChapterTitle,           // (chapterIndex) => display title for a chapter
 //   selectChapter,             // (chapterIndex, options) => Promise, commits a chapter selection
-//   seek,                      // (seconds) => seek the active player
+//   seek,                      // (seconds) => Promise<boolean>, seek and save on success
 //   dismissChapterSheet,       // () => close the chapter sheet
 //   onBookmarkAdded            // optional ({ timestamp, label }) => true when it confirmed inline (no toast)
 // }
@@ -118,9 +118,7 @@ async function jumpToBookmark(bookmarkId) {
       seekToSeconds: bm.timestamp
     });
   } else {
-    await deps.seek(bm.timestamp);
-    deps.checkpointPlayback?.({ force: true });
-    await deps.savePosition?.({ allowBackward: true, force: true });
+    if (!await deps.seek(bm.timestamp)) return;
   }
   deps.dismissChapterSheet?.();
 }
