@@ -9,7 +9,7 @@ export const API_BASE = window.location.origin;
 // lockstep with sw.js CACHE_VERSION. The server compares it with its minimum
 // supported build (lib/deployment-origin.js) and answers 409 CLIENT_STALE when
 // this copy is too old to talk to it.
-export const CLIENT_BUILD = 'xandrio-v238';
+export const CLIENT_BUILD = 'xandrio-v239';
 
 // ---- Access token (XANDRIO_TOKEN) ----
 // The token is exchanged once for a server-signed, HttpOnly session cookie.
@@ -374,7 +374,8 @@ export async function apiSend(method, path, body = null, options = {}) {
     observeServerClock(response.headers?.get?.('Date'), sentAt, Date.now());
     // An authoritative access/deletion response wins even if its error body
     // never arrives. A read deadline must not turn it into an offline fallback.
-    if (timeoutMs && [401, 403, 404].includes(response.status)) {
+    // POST responses can carry actionable source or account instructions.
+    if (method === 'GET' && timeoutMs && [401, 403, 404].includes(response.status)) {
       throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
     }
     const data = await response.json().catch(() => ({}));

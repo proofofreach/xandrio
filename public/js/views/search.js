@@ -44,6 +44,8 @@ let latestSourceStatus = {};
 let sourceSelectionMessage = '';
 let searchInProgress = false;
 let searchRequestVersion = 0;
+let latestImportRequest = 0;
+const PROGRESS_TIMEOUT_MS = 15000;
 let activeSearchRequest = null;
 let searchSourcesReady = false;
 const SEARCH_COVER_RETRY_DELAY_MS = 3000;
@@ -199,7 +201,14 @@ function updateFilterSummary() {
   const summary = document.getElementById('search-filter-summary');
   if (summary) {
     const language = languageFilter?.selectedOptions[0]?.textContent || 'English';
-    const sources = SEARCH_SOURCES.filter(source => configuredSourceIds().includes(source.id)).map(sourceFullName);
+    const ids = configuredSourceIds();
+    const sources = SEARCH_SOURCES.filter(source => ids.includes(source.id)).map(source => {
+      const status = latestSourceStatus[source.id];
+      const label = sourceFullName(source);
+      if (status?.cached) return `${label} (cached)`;
+      if (status?.ok === false) return `${label} (${sourceIssueWords(status)})`;
+      return label;
+    });
     summary.textContent = [language, sources.length ? sources.join(', ') : 'No available sources'].join(' · ');
   }
 }
@@ -298,6 +307,7 @@ function clearRenderedSearchResults() {
   activeSearchRequest?.controller.abort();
   activeSearchRequest = null;
   searchInProgress = false;
+  latestSourceStatus = {};
   lastSearchWorks = [];
   lastSearchIntent = null;
   lastSearchCorrection = null;
@@ -537,7 +547,7 @@ function importRowState(edition) {
 
 function updateImportActions() {
   for (const button of searchResults?.querySelectorAll('[data-work-add], [data-edition-choice]') || []) {
-    const work = lastSearchWorks.find(work => work.id === button.dataset.workId);
+    const work = workById.get(button.dataset.workId);
     const edition = button.hasAttribute('data-edition-choice')
       ? work?.editions?.[Number(button.dataset.editionChoice)] : work?.bestEdition;
     const busy = Boolean(activeImport(edition?.hash));
@@ -630,6 +640,7 @@ function sourceValue(source, selected, configured) {
   if (searchInProgress && selected) return '<span class="source-spinner" aria-hidden="true"></span>searching';
   const status = latestSourceStatus[source.id];
   if (!selected || !status) return '';
+  if (status.cached) return escapeHTML(`${status.count} cached`);
   if (status.ok) return escapeHTML(`${status.count || 0} found`);
   return `<span class="source-status-dot is-issue" aria-hidden="true"></span>${escapeHTML(sourceIssueWords(status))}`;
 }
@@ -641,6 +652,7 @@ function sourceValue(source, selected, configured) {
 // short form for the codes we know and only fall back to the sentence.
 const SOURCE_ISSUE_LABELS = {
   ZLIB_AUTH_EXPIRED: 'Reconnect required',
+  SEARCH_TIMEOUT: 'Timed out',
   ZLIB_TIMEOUT: 'Timed out',
   ZLIB_UNAVAILABLE: 'Temporarily unavailable',
   ZLIB_RATE_LIMITED: 'Rate limited',
@@ -693,6 +705,13 @@ function renderSourceFailure(sourceIds) {
   const source = SEARCH_SOURCES.find(item => item.id === failure.id);
   const label = sourceIssueLabel(failure.status);
   const sourceLabel = failure.status.label || source?.label || 'Selected source';
+  if (['SEARCH_TIMEOUT', 'ZLIB_TIMEOUT', 'ZLIB_UNAVAILABLE', 'ZLIB_RATE_LIMITED',
+    'GUTENBERG_SEARCH_UNAVAILABLE', 'INTERNET_ARCHIVE_SEARCH_UNAVAILABLE',
+    'ANNAS_SEARCH_UNAVAILABLE', 'SEARCH_PROVIDER_UNAVAILABLE'].includes(failure.status.errorCode)) {
+    renderSearchState({ icon: ERROR_ICON, title: `${sourceLabel}: ${label}`,
+      message: 'Try again or choose a different source in Filters.', retry: true });
+    return true;
+  }
   renderSearchActionState({
     icon: ERROR_ICON,
     title: `${sourceLabel}: ${label}`,
@@ -782,7 +801,7 @@ function normalizeSelectedSources() {
 
 async function loadSearchSources() {
   try {
-    const data = await apiGet('/api/search/sources');
+    const data = await apiGet('/api/search/sources', { timeoutMs: PROGRESS_TIMEOUT_MS });
     sourceAvailability = new Map((data.sources || []).map(source => [source.id, source]));
   } catch (err) {
     console.warn('Search source availability unavailable:', err);
@@ -837,15 +856,13 @@ async function searchBooks() {
   renderSourceShelf();
 
   try {
-    const data = await apiSend('POST', '/api/search', { query, language: selectedLanguage, sources }, { signal: controller.signal });
+    const data = await apiSend('POST', '/api/search', { query, language: selectedLanguage, sources }, {
+      signal: controller.signal,
+      // Some operators allow a slow browser search plus a corrected retry.
+      timeoutMs: sources.includes('annas') ? 270000 : 60000
+    });
     if (requestVersion !== searchRequestVersion) return;
     latestSourceStatus = data.sourceStatus || {};
-
-    if (data.error === 'No results found') {
-      if (renderSourceFailure(sources)) return;
-      renderSearchState({ icon: SEARCH_ICON, title: 'No results found', message: 'Try a different title, author, or spelling.', empty: true });
-      return;
-    }
 
     if (data.error === 'No quality versions found, try different search') {
       searchResults.innerHTML = `
@@ -857,17 +874,22 @@ async function searchBooks() {
       return;
     }
 
-    if (!Array.isArray(data.works) || data.works.length === 0) {
+    if (!Array.isArray(data.works)) throw new Error('Incomplete search response');
+    if (data.works.length === 0) {
       if (renderSourceFailure(sources)) return;
       renderSearchState({ icon: SEARCH_ICON, title: 'No results found', message: 'Try a different title, author, or spelling.', empty: true });
       return;
     }
 
     lastSearchWorks = data.works.map((work, index) => {
-      const editions = Array.isArray(work.editions) && work.editions.length
+      let editions = Array.isArray(work.editions) && work.editions.length
         ? work.editions
         : work.bestEdition ? [work.bestEdition] : [];
       const bestEdition = work.bestEdition || editions[0];
+      if (!bestEdition?.hash) throw new Error('Missing edition');
+      if (editions[0]?.hash !== bestEdition.hash || editions[0]?.source !== bestEdition.source) {
+        editions = [bestEdition, ...editions.filter(item => item.hash !== bestEdition.hash || item.source !== bestEdition.source)];
+      }
       return {
         ...work,
         id: work.id || work.workIdentity || `search-work-${index}`,
@@ -913,7 +935,8 @@ async function searchBooks() {
         actionLabel: 'Open settings'
       });
     } else {
-      renderSearchState({ icon: ERROR_ICON, title: 'Search failed', message: 'Check your connection and try again.', retry: true });
+      renderSearchState({ icon: ERROR_ICON, title: err.name === 'TimeoutError' ? 'Search timed out' : 'Search failed',
+        message: 'Check your connection and try again.', retry: true });
     }
   } finally {
     if (requestVersion === searchRequestVersion) {
@@ -956,22 +979,26 @@ function focusDownloadError() {
   errorBox.focus({ preventScroll: true });
 }
 
-async function finishSuccessfulImport(data, options = {}) {
-  const { downloadProgress = null } = options;
-  const shouldOpen = downloadProgress?.shouldOpen() ?? isSearchRoute();
-  downloadProgress?.complete(data);
+// Background imports keep their activity cards. Only the latest choice in
+// the unchanged search may open the player or move focus to an error.
+function startDownloadProgress(result) {
+  const search = searchRequestVersion;
+  const request = ++latestImportRequest;
   downloadError.style.display = 'none';
-  // Opening reads the book directly, so it does not wait for the library.
-  const libraryRefresh = loadLibrary().catch(error => console.warn('Library refresh after import failed:', error));
-  const bookId = data.bookId || data?.book?.id;
-  if (shouldOpen && (downloadProgress?.shouldOpen() ?? isSearchRoute()) && bookId && typeof deps.openBook === 'function') {
-    await deps.openBook(bookId).catch(error => console.warn('Opening imported book failed:', error));
-  }
-  await libraryRefresh;
+  return beginImport(result, () => search === searchRequestVersion && request === latestImportRequest);
 }
 
-function startDownloadProgress(result) {
-  return beginImport(result);
+async function finishImport(started, progress) {
+  const data = started?.jobId ? await waitForImportJob(started.jobId, progress) : started;
+  const bookId = data?.bookId || data?.book?.id;
+  if (!data?.success || !bookId) {
+    throw data?.error ? data : new Error('The server did not confirm this import. Check your library before retrying.');
+  }
+  // Activity refreshes the library once, regardless of which transport wins.
+  progress.complete(data);
+  if (progress.ownsSearch() && typeof deps.openBook === 'function') {
+    await deps.openBook(bookId).catch(error => console.warn('Opening imported book failed:', error));
+  }
 }
 
 const IMPORT_STATUS_POLL_MS = 1200;
@@ -982,9 +1009,12 @@ const IMPORT_EVENTS_FIRST_BYTE_MS = 3000;
 const IMPORT_EVENTS_STALL_MS = 20000;
 const isTerminalImportStatus = status => status === 'complete' || status === 'cancelled' || status === 'failed';
 
-function importJobOutcome(status) {
+function importJobOutcome(status, progress) {
   if (status.status === 'complete') return status.result;
-  if (status.status === 'cancelled') throw { code: 'IMPORT_CANCELLED' };
+  if (status.status === 'cancelled') {
+    progress.render(status);
+    throw { code: 'IMPORT_CANCELLED' };
+  }
   throw status.error || { error: 'Download failed' };
 }
 
@@ -1028,8 +1058,8 @@ async function streamImportJob(jobId, downloadProgress) {
         let status;
         try { status = JSON.parse(data); } catch { continue; }
         if (!status || typeof status !== 'object') continue;
-        downloadProgress.render(status);
         if (isTerminalImportStatus(status.status)) return status;
+        if (status.status === 'running') downloadProgress.render(status);
       }
     }
   } catch {
@@ -1040,22 +1070,30 @@ async function streamImportJob(jobId, downloadProgress) {
   }
 }
 
-async function waitForImportJob(jobId, result, downloadProgress) {
-  downloadProgress.attach(jobId);
-  const streamed = await streamImportJob(jobId, downloadProgress);
-  if (streamed) return importJobOutcome(streamed);
+async function waitForImportJob(jobId, progress) {
+  progress.attach(jobId);
+  const initial = progress.snapshot();
+  if (!initial) throw { code: 'IMPORT_CANCELLED' };
+  if (isTerminalImportStatus(initial.status)) return importJobOutcome(initial, progress);
+  const streamed = await streamImportJob(jobId, progress);
+  if (streamed) return importJobOutcome(streamed, progress);
   while (true) {
+    // The activity feed may have seen completion while this request stalled.
+    const snapshot = progress.snapshot();
+    if (!snapshot) throw { code: 'IMPORT_CANCELLED' };
+    if (isTerminalImportStatus(snapshot.status)) return importJobOutcome(snapshot, progress);
     let status;
     try {
-      status = await apiGet(`/api/download/${encodeURIComponent(jobId)}/status`);
+      status = await apiGet(`/api/download/${encodeURIComponent(jobId)}/status`, { timeoutMs: PROGRESS_TIMEOUT_MS });
     } catch (error) {
-      if (error.status === 404 || error.status === 401 || error.status === 403) throw error;
-      downloadProgress.render({ detail: 'Connection interrupted. Reconnecting to check progress…' });
+      if ([401, 403, 404].includes(error.status)) throw error;
+      progress.render({ detail: 'Connection interrupted. Reconnecting to check progress…' });
       await new Promise(resolve => setTimeout(resolve, 2000));
       continue;
     }
-    downloadProgress.render(status);
-    if (isTerminalImportStatus(status.status)) return importJobOutcome(status);
+    if (isTerminalImportStatus(status?.status)) return importJobOutcome(status, progress);
+    if (status?.status !== 'running') throw new Error('Could not read import progress. Check your library before retrying.');
+    progress.render(status);
     await new Promise(resolve => setTimeout(resolve, IMPORT_STATUS_POLL_MS));
   }
 }
@@ -1079,75 +1117,52 @@ function renderZLibraryConnectionRequired(error) {
   if (isSearchRoute()) focusDownloadError();
 }
 
+function downloadSelection(edition) {
+  return {
+    hash: edition.hash,
+    title: edition.title,
+    author: edition.author,
+    language: edition.language || null,
+    publisher: edition.publisher || null,
+    isbn: edition.isbn || null,
+    openLibraryWorkKey: edition.openLibraryWorkKey || null,
+    metadataConfidence: edition.metadataConfidence || null,
+    fallbackGroupId: edition.fallbackGroupId || null,
+    format: edition.format,
+    size: edition.size,
+    source: edition.source || 'annas',
+    url: edition.url || null,
+    rights: edition.rights || edition.reportedRights || null,
+    license: edition.license || edition.licence || edition.reportedLicense || null,
+    zlibId: edition.zlibId || null,
+    gutenbergId: edition.gutenbergId || null,
+    iaIdentifier: edition.iaIdentifier || null,
+    iaFile: edition.iaFile || null,
+    downloadUrl: edition.downloadUrl || null,
+    description: edition.description || null,
+    filePath: edition.filePath || null
+  };
+}
+
 async function downloadBook(result) {
   if (activeImport(result.hash)) return;
-  downloadError.style.display = 'none';
-  const alternatives = editionAlternativesByHash.get(result?.hash) || [];
-  const downloadProgress = startDownloadProgress(result);
+  const alternatives = editionAlternativesByHash.get(result.hash) || [];
+  const progress = startDownloadProgress(result);
 
   try {
     const filename = `${result.title.replace(/[^a-z0-9]/gi, '_')}.${result.format.toLowerCase()}`;
-
-    const response = await fetch(`${API_BASE}/api/download`, {
-      method: 'POST',
-      headers: syncHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({
-        hash: result.hash,
-        filename,
-        title: result.title,
-        author: result.author,
-        language: result.language || languageFilter.value || 'en',
-        publisher: result.publisher || null,
-        isbn: result.isbn || null,
-        openLibraryWorkKey: result.openLibraryWorkKey || null,
-        metadataConfidence: result.metadataConfidence || null,
-        fallbackGroupId: result.fallbackGroupId || null,
-        source: result.source || 'annas',
-        url: result.url || null,
-        rights: result.rights || result.reportedRights || null,
-        license: result.license || result.licence || result.reportedLicense || null,
-        zlibId: result.zlibId || null,
-        gutenbergId: result.gutenbergId || null,
-        iaIdentifier: result.iaIdentifier || null,
-        iaFile: result.iaFile || null,
-        downloadUrl: result.downloadUrl || null,
-        description: result.description || null,
-        filePath: result.filePath || null,
-        alternatives: alternatives.filter(a => a.hash !== result.hash).map(a => ({
-          hash: a.hash,
-          title: a.title,
-          author: a.author,
-          language: a.language || null,
-          publisher: a.publisher || null,
-          isbn: a.isbn || null,
-          openLibraryWorkKey: a.openLibraryWorkKey || null,
-          metadataConfidence: a.metadataConfidence || null,
-          fallbackGroupId: a.fallbackGroupId || null,
-          format: a.format,
-          size: a.size,
-          source: a.source || 'annas',
-          url: a.url || null,
-          rights: a.rights || a.reportedRights || null,
-          license: a.license || a.licence || a.reportedLicense || null,
-          zlibId: a.zlibId || null,
-          gutenbergId: a.gutenbergId || null,
-          iaIdentifier: a.iaIdentifier || null,
-          iaFile: a.iaFile || null,
-          downloadUrl: a.downloadUrl || null,
-          description: a.description || null,
-          filePath: a.filePath || null
-        }))
-      })
-    });
-
-    const started = await response.json();
-    let data = started;
-    if (response.status === 202 && started.jobId) {
-      data = await waitForImportJob(started.jobId, result, downloadProgress);
-    }
-
-    if (response.status === 429 || data.code === 'ZLIB_DAILY_LIMIT' || data.code === 'ZLIB_RATE_LIMITED') {
-      downloadProgress.fail(data);
+    const started = await apiSend('POST', '/api/download', {
+      ...downloadSelection(result),
+      filename,
+      language: result.language || languageFilter.value || null,
+      alternatives: alternatives.map(downloadSelection)
+    }, { timeoutMs: 30000 });
+    await finishImport(started, progress);
+  } catch (err) {
+    if (err.code === 'IMPORT_CANCELLED') { progress.stop(); return; }
+    progress.fail(err);
+    if (!progress.ownsSearch()) return;
+    if (err.code === 'ZLIB_DAILY_LIMIT') {
       // Zlibrary daily limit reached — find Anna's alternative for same book
       const annasAlt = alternatives.find(a =>
         a.source === 'annas' && a.format === 'EPUB'
@@ -1159,9 +1174,9 @@ async function downloadBook(result) {
 
       downloadError.innerHTML = `
         <div class="error-box">
-          <h3>Z-Library Daily Limit Reached</h3>
-          <p>${escapeHTML(data.error || 'You\'ve used all your Z-Library downloads for today.')}</p>
-          <p class="error-suggestion">${escapeHTML(annasAlt ? 'This book is also available from Anna\'s Archive:' : (data.suggestion || 'Try downloading from Anna\'s Archive instead.'))}</p>
+          <h3>Z-Library daily limit reached</h3>
+          <p>${escapeHTML(err.error || 'You\'ve used all your Z-Library downloads for today.')}</p>
+          <p class="error-suggestion">${escapeHTML(annasAlt ? 'This book is also available from Anna\'s Archive:' : (err.suggestion || 'Wait until the daily limit resets or try another source.'))}</p>
           ${fallbackBtn}
         </div>
       `;
@@ -1171,37 +1186,6 @@ async function downloadBook(result) {
       return;
     }
 
-    if (isZLibraryConnectionRequired(data, result)) {
-      downloadProgress.fail(data);
-      renderZLibraryConnectionRequired(data);
-      return;
-    }
-
-    if (data.success) {
-      await finishSuccessfulImport(data, { downloadProgress });
-    } else if (data.error) {
-      downloadProgress.fail(data);
-      // Validation failed - show error but keep search results visible
-      if (data.existingBookId) return;
-      const errorMsg = formatApiDetails(data.details, data.error);
-      const retryButtons = renderDownloadRetryButtons(data.retryAlternatives || alternatives);
-
-      downloadError.innerHTML = `
-        <div class="error-box">
-          <h3>Warning: Download Failed</h3>
-          <p><strong>Issue:</strong> ${escapeHTML(errorMsg)}</p>
-          <p class="error-suggestion">${escapeHTML(data.suggestion || 'Try downloading a different version from the search results below.')}</p>
-          ${retryButtons}
-        </div>
-      `;
-      downloadError.style.display = 'block';
-
-      if (isSearchRoute()) focusDownloadError();
-    }
-  } catch (err) {
-    if (err.code === 'IMPORT_CANCELLED') { downloadProgress.stop(); return; }
-    downloadProgress.fail(err);
-    console.error('Download failed:', err);
     if (isZLibraryConnectionRequired(err, result)) {
       renderZLibraryConnectionRequired(err);
       return;
@@ -1209,11 +1193,14 @@ async function downloadBook(result) {
     if (err.existingBookId) return;
     const errorMsg = formatApiDetails(err.details, err.error || err.message || 'Download failed');
     const retryButtons = renderDownloadRetryButtons(err.retryAlternatives || alternatives);
+    const suggestion = err.suggestion || (err.status === 429 || err.code === 'ZLIB_RATE_LIMITED'
+      ? 'Wait a moment and try again.'
+      : err.name === 'TimeoutError' ? 'Check your library before retrying.' : 'Try again or choose a different version.');
     downloadError.innerHTML = `
       <div class="error-box">
-        <h3>Warning: Download Failed</h3>
-        <p><strong>Issue:</strong> ${escapeHTML(errorMsg)}</p>
-        <p class="error-suggestion">${escapeHTML(err.suggestion || 'Try downloading a different version from the search results below.')}</p>
+        <h3>Could not add book</h3>
+        <p>${escapeHTML(errorMsg)}</p>
+        <p class="error-suggestion">${escapeHTML(suggestion)}</p>
         ${retryButtons}
       </div>
     `;
@@ -1233,7 +1220,7 @@ function getSourceLabel(source) {
 // Upload handler
 async function uploadBookFile(file) {
   if (!file) return;
-  const progress = beginImport({ title: file.name });
+  const progress = startDownloadProgress({ title: file.name });
   progress.render({ label: 'Uploading file…', detail: 'Transferring file to your library.' });
   const formData = new FormData();
   formData.append('epub', file);
@@ -1262,12 +1249,11 @@ async function uploadBookFile(file) {
       };
       request.send(formData);
     });
-    const imported = data.jobId ? await waitForImportJob(data.jobId, { title: file.name }, progress) : data;
-    if (!imported.success) throw imported;
-    await finishSuccessfulImport(imported, { downloadProgress: progress });
+    await finishImport(data, progress);
   } catch (error) {
+    if (error.code === 'IMPORT_CANCELLED') { progress.stop(); return; }
     progress.fail(error);
-    if (!error.existingBookId) {
+    if (progress.ownsSearch() && !error.existingBookId) {
       downloadError.innerHTML = `<div class="error-box"><h3>Could not add book</h3><p>${escapeHTML(formatApiDetails(error.details, error.error || error.message || 'Upload failed'))}</p><p>${escapeHTML(error.suggestion || 'Try a different supported book file.')}</p></div>`;
       downloadError.style.display = 'block';
       if (isSearchRoute()) focusDownloadError();
@@ -1358,7 +1344,7 @@ export function initSearch(options = {}) {
 
   searchBtn?.addEventListener('click', searchBooks);
   searchInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') searchBooks();
+    if (e.key === 'Enter' && !e.isComposing) searchBooks();
   });
   searchInput?.addEventListener('input', () => {
     syncSearchClearButton();

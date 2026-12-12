@@ -1,6 +1,8 @@
 // Failure modes recorded before implementation:
 // - Duplicate provider editions repeat identical catalog identity requests and
 //   multiply the provider searches performed inside each resolution.
+// - Nested identity lookups can burst past the HTTP concurrency cap and
+//   keep fetching after the optional enrichment budget expires.
 // - A cover without Content-Length is downloaded in full before its 8 MiB
 //   limit is checked.
 //
@@ -191,6 +193,8 @@ async function verifyAllCases() {
   let peakActiveRequests = 0;
   let resolverCalls = 0;
   let retryHttpRequests = 0;
+  let stalledRequests = 0;
+  let cancelledRequests = 0;
   const startedAt = Date.now();
   const duplicate = result('Repeated Work', 'Shared Author', 'duplicate-1');
   const results = [
@@ -206,6 +210,15 @@ async function verifyAllCases() {
   try {
     server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://fixture.invalid');
+      if (url.pathname === '/slow-identity') {
+        stalledRequests++;
+        const timer = setTimeout(() => res.end('{"docs":[]}'), 1200);
+        res.once('close', () => {
+          clearTimeout(timer);
+          if (!res.writableEnded) cancelledRequests++;
+        });
+        return;
+      }
       if (url.pathname === '/flaky-identity') {
         retryHttpRequests += 1;
         if (retryHttpRequests === 1) {
@@ -291,9 +304,25 @@ async function verifyAllCases() {
       resolveOpenLibraryIdentity: retryResolver
     });
 
+    const slowStart = Date.now();
+    const partial = await buildCatalogSearchResponse({
+      query: 'Slow query',
+      results,
+      identityTimeoutMs: 200,
+      resolveOpenLibraryIdentity: (input, options) => resolveProductionIdentity(input, {
+        ...options,
+        lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }],
+        fetchImpl: (_url, init) => fetch(origin + '/slow-identity', { signal: init.signal })
+      })
+    });
+    const slowElapsedMs = Date.now() - slowStart;
+    await new Promise(resolve => setTimeout(resolve, 100));
     const evidence = {
       phase,
       passed: false,
+      slowElapsedMs,
+      stalledRequests,
+      cancelledRequests,
       elapsedMs: Date.now() - startedAt,
       inputEditions: results.length,
       outputEditions: response.totalEditions,
@@ -309,6 +338,10 @@ async function verifyAllCases() {
       requestStarts: requests
     };
     const failures = [];
+    if (slowElapsedMs >= 1000 || !stalledRequests || cancelledRequests !== stalledRequests ||
+        stalledRequests !== 1 || partial.totalEditions !== results.length) {
+      failures.push('slow enrichment must release provider editions, cancel in-flight HTTP and skip queued work');
+    }
     if (resolverCalls > 6) failures.push(`expected at most 6 identity resolutions, observed ${resolverCalls}`);
     if (requests.length > 16) failures.push(`expected at most 16 provider HTTP requests, observed ${requests.length}`);
     if (peakActiveRequests > 5) failures.push(`expected at most 5 concurrent provider requests, observed ${peakActiveRequests}`);
