@@ -179,6 +179,8 @@ A write is rejected in two cases:
 | loading | runway or media error | failed (the error carries `chapterIndex` and `chapterTime`) |
 | loading | newer load, `cancelPendingLoad`, or dispose | cancelled (generation mismatch) |
 | ready (continuous) | seek outside the buffer, or end-chapter change | relocating (`gen++`, `_pendingChapterTime` = target) |
+| relocating | another seek | supersede the first request, using the pending target for relative skips |
+| relocating | seek back into the original buffer before replacing `src`, with the same end limit | abort preparation and reuse the original stream |
 | ready (finite) | `ended` with a pre-warm ready | ready N+1 (gapless) |
 | ready (finite) | `ended` with a pre-warm in flight | awaiting boundary |
 | awaiting boundary | blob arrives, timeout, or `play()` | ready N+1 (`play()` targets `_nextPlayableChapterIndex()`), or the ordinary ended path |
@@ -192,6 +194,7 @@ A write is rejected in two cases:
 ### 3.2 Engine play intent
 
 - State: `_isPlaying`, `_playRevision`, `_pauseReason`, plus `audio.paused` and `audio.ended`.
+- During a seek, the engine pauses the element. The replacement inherits `_relocation.resumeRevision` only while it matches `_playRevision`. Pause invalidates that revision. A failed paused seek offers Retry and requires Play to start audio.
 - **Invariant:** the progress baseline is at or before the real start position. On an ended element the baseline is 0 (fix #57).
 
 ### 3.3 Watchdogs and pre-warm
@@ -213,6 +216,7 @@ A write is rejected in two cases:
 
 - Tokens: `openBookToken`, `loadChapterToken`, `chapterLoadIntent`, `resumePauseRevision`, `audioEndOwner`.
 - Latest wins after every await.
+- Next and Previous step from the pending selection while the previous position saves. A selection made during playback carries `resumePauseRevision`. Pause lets the selected chapter finish loading and prevents it from starting.
 - **Invariant:** a superseded or cancelled load returns `{loaded:false, reason:'stale'}`. It is never an open failure, so a pause during `openBook` keeps the new book selected (fix #57).
 
 ### 3.6 Session, status, sleep timer, lifecycle
