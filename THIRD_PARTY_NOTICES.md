@@ -125,6 +125,7 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | chownr | 3.0.0 | BlueOak-1.0.0 | git://github.com/isaacs/chownr.git |
 | cliui | 8.0.1 | ISC | yargs/cliui |
 | clone-deep | 0.2.4 | MIT | jonschlinkert/clone-deep |
+| cmu-pronouncing-dictionary | 3.0.0 | ISC | words/cmu-pronouncing-dictionary |
 | color-convert | 2.0.1 | MIT | Qix-/color-convert |
 | color-name | 1.1.4 | MIT | git@github.com:colorjs/color-name.git |
 | combined-stream | 1.0.8 | MIT | git://github.com/felixge/node-combined-stream.git |
@@ -298,6 +299,7 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | moo | 0.5.3 | BSD-3-Clause | https://github.com/tjvr/moo.git |
 | ms | 2.1.3 | MIT | vercel/ms |
 | multer | 2.5.0 | MIT | https://github.com/expressjs/multer.git |
+| n2words | 6.4.0 | MIT | https://github.com/forzagreen/n2words.git |
 | nan | 2.22.2 | MIT | git://github.com/nodejs/nan.git |
 | napi-build-utils | 2.0.0 | MIT | https://github.com/inspiredware/napi-build-utils.git |
 | nearley | 2.20.1 | MIT | https://github.com/hardmath123/nearley.git |

@@ -1886,12 +1886,12 @@ const generationScheduler = new GenerationScheduler({
 const generationJournal = new GenerationJournal(path.join(DATA_DIR, 'generation-state.json'));
 const premiumVariantTtsWorkers = new Map();
 let pronunciationService = null;
-const transformNarrationText = async ({ text, bookId }) => pronunciationService
-  ? pronunciationService.apply(text, bookId)
+const transformNarrationText = async ({ text, bookId, ...context }) => pronunciationService
+  ? pronunciationService.apply(text, bookId, context)
   : text;
-async function splitTransformedNarration({ text, bookId, chunkSize, textTransform = transformNarrationText, splitter } = {}) {
-  const transformed = await textTransform({ text, bookId });
-  return (splitter || chunkedTTS.planChunks.bind(chunkedTTS))(transformed, chunkSize);
+async function splitTransformedNarration({ text, bookId, chapterIndex, language, chunkSize, textTransform = transformNarrationText, splitter } = {}) {
+  const transformed = await textTransform({ text, bookId, chapterIndex, language });
+  return splitter ? splitter(transformed, chunkSize) : chunkedTTS.planChunks(transformed, chunkSize, null, { language });
 }
 async function validateRecordedNarrationVariant({ variantKey, voice }) {
   if (typeof voice !== 'string' || !voice) {
@@ -2009,7 +2009,7 @@ function pronunciationChunkVariants() {
       variantSegment: tts.currentVariantSegment(),
       // chunkedTTS is the service's primary splitter; the repair reuses its plans.
       primary: tts === chunkedTTS,
-      splitIntoChunks: text => tts.planChunks(text, chunkSize, splitPolicy, { retain: false })
+      splitIntoChunks: (text, language) => tts.planChunks(text, chunkSize, splitPolicy, { retain: false, language })
     };
   });
   return variants.filter((variant, index) => variants.findIndex(candidate => candidate.variantSegment === variant.variantSegment) === index);
@@ -2039,7 +2039,7 @@ pronunciationService = createPronunciationService({
   getChapters: (_bookId, book) => getChaptersCached(book.path),
   // Repair sweeps plan every affected chapter twice; keep those plans out of
   // the shared cache so listeners' resident plans survive the sweep.
-  splitIntoChunks: text => chunkedTTS.planChunks(text, chunkedTTS.getActiveChunkSize(), null, { retain: false }),
+  splitIntoChunks: (text, language) => chunkedTTS.planChunks(text, chunkedTTS.getActiveChunkSize(), null, { retain: false, language }),
   chunkVariants: pronunciationChunkVariants,
   beforeInvalidate: affected => Promise.all(affected.map(item => quiescePronunciationWorkers(item, [
     chunkedTTS,
