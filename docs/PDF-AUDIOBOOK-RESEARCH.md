@@ -10,25 +10,39 @@ Goal: make TTS spend time only on clean, human-ordered prose.
   - `-layout`: often better for preserving visual reading structure
   - `-raw`: useful when content-stream order is already correct
 - `pdf-parse` remains useful as a pure Node fallback and metadata source, but it is not enough by itself for high-quality audiobook text.
-- Image-only/scanned PDFs must be detected by low extracted characters per page and rejected or sent through OCR. Narrating a low-text extraction produces bad audiobooks.
-- Chapter quality matters as much as extraction quality. Prefer real heading detection when it validates; otherwise group by page ranges into stable 18k-30k character sections so TTS chunks are listenable.
-- OCR should be a separate future tier, not hidden inside normal extraction. It needs page rendering, OCR language selection, confidence scoring, and probably user-visible review because false repairs are audible.
+- A book can have a high average text density and still lack entire chapters. Count physical pages, retain empty positions and verify the narration independently of chapter boundaries.
 
-## Current Implementation
+## Import behavior
 
-- `lib/pdf-extraction.js` runs five extraction candidates: `pdf-parse`, Poppler default, Poppler `-layout`, Poppler `-raw`, and Poppler `-bbox-layout`.
-- Candidates are normalized, chapterized, scored, and compared.
-- Poppler page count from `pdfinfo` is included in candidate scoring so scanned/image-only PDFs can be detected even when text extractors return little or no page text.
-- Header/footer normalization now removes `Page X of Y`, decorated page numbers, and repeated running headers with variable digits.
-- Heading-like lines are preserved during PDF soft-line cleanup so `Chapter One` and similar titles do not get merged into body prose before chapter detection.
-- Chapter detection now handles `Chapter One`, `Chapter Two: Title`, `Part`, `Book`, prologue, epilogue, preface, introduction, and afterword.
-- Poppler `-bbox-layout` gives a coordinate-aware fallback that reconstructs page text from page/line/word boxes while still going through the same normalization and scoring pipeline.
-- Extraction reports include `status`: `ready`, `review-needed`, `ocr-required`, or `failed`.
-- Low text-per-page is penalized, and near-empty multi-page PDFs are rejected as `ocr-required` before TTS generation.
-- When `XANDRIO_PDF_OCR=true`, `ocr-required` imports retry through OCRmyPDF/Tesseract and then re-enter the same candidate scoring, normalization, chaptering, and validation pipeline. OCR is disabled by default because it is CPU-heavy.
-- `scripts/benchmark-pdf-extraction.js` can compare extraction modes, page density, status, and warnings before importing or regenerating audio.
+The importer compares `pdf-parse` and Poppler's default, layout, raw and bounding-box extractions. It uses `pdfinfo` when available. Page coverage takes priority over chapter confidence. A compatible alternative can replace an image-only PDF. A shorter alternative must preserve every distinct readable source page to win on coverage. Pages from different copies are never combined.
+
+The per-page XBook data records physical positions, text, detached notes and accepted OCR. The first chapter's `pdfExtraction.coverage` gives 1-based ranges for empty, damaged, sparse and unresolved pages. Blank leaves and illustrations can remain unresolved. A readable book stays playable. A book with no narratable text still fails import. Deleting a source requires both complete coverage and an exact narration round trip.
+
+### Local OCR
+
+OCR is off by default. Set `XANDRIO_PDF_OCR=true` and install Poppler, OCRmyPDF, Tesseract and the language packs for `XANDRIO_PDF_OCR_LANG` (default `eng`). The default mode is `redo-ocr`. The jobs and timeout settings in [the template](../.env.template) limit the OCRmyPDF run.
+
+For a mixed PDF the importer can preview up to 20 short or empty pages in 20 seconds. An isolated empty leaf with fewer than 10 confident words stays unresolved. A sparse layer with at least 30 confident words in the preview becomes a retry target. Longer gaps and image-only books go directly to one OCRmyPDF pass. These thresholds can miss short inserts and text in scripts without word spacing.
+
+The pass writes a temporary PDF. The importer checks page count and positions, then merges usable results only on the requested pages. It preserves native text elsewhere. Read `pdfExtraction.ocr.pages` and `pdfExtraction.ocr.recovered` to compare requested and accepted pages. Rebuilding from saved text cannot restore missing images. Use the original PDF for a fresh import.
+
+### Reading order and chapters
+
+A sustained gutter between prose columns permits column ordering. Small marked notes below a gap at the foot of a page move to a Notes section. Either change must conserve the page's normalized letters and numbers. Ambiguous layouts keep the selected extractor's order.
+
+Chapter plans use bookmarks, printed contents, headings or page groups. A named contents list can survive changes to the printed page offset after a plate. Each explicit exclusion is recorded in `sourceDocument.structure.excluded`. If the resulting chapter text differs from the expected normalized page sequence, page groups take over. The importer checks the same rule on rebuild.
+
+## Verify locally
+
+Run `npm run verify:pdf` with Node 24 and Poppler. The script creates synthetic PDFs, imports copies into scratch storage, reads the XBooks and rebuilds chapters. It writes checks, source and text hashes, chapter structure keys and diagnostics to `output/playback-processing/pdf-fallback-*.json`.
+
+Add `-- --ocr` for real OCR on mixed and four-page scans. Add `-- --ocr --books` to include the local public-domain editions at `data/benchmarks/real-books/{walden,darwin,frankenstein}.pdf`. The real-book checks cover shifted chapter openings, 494 ordered body-page samples including 80 recovered pages, and the start of a second bound work. These checks measure coverage and order. They do not grade every transcribed word or synthesize audio.
 
 ## Sources
+
+- [OCRmyPDF page selection](https://ocrmypdf.readthedocs.io/en/latest/cookbook.html)
+- [Tesseract TSV output](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html)
+- [Poppler text and layout options](https://manpages.debian.org/testing/poppler-utils/pdftotext.1.en.html)
 
 - PyMuPDF text extraction guide: https://pymupdf.readthedocs.io/en/latest/recipes-text.html
 - PyMuPDF text extraction appendix: https://pymupdf.readthedocs.io/en/latest/app1.html

@@ -182,9 +182,10 @@ The PDF benchmark scores extracted text/chunk candidates, not audio. That is int
 PDF failures usually come from reading order, headers/footers, OCR artifacts, bad metadata,
 or unsafe chapter inference before TTS starts.
 
-Scanned PDFs are detected by low extracted characters per page. Runtime imports can retry
-those files through OCRmyPDF when `XANDRIO_PDF_OCR=true`; benchmark runs can add OCR
-candidates with `--ocr` so OCR output can be checked before TTS generation.
+Runtime imports check each page and the average text density. Set
+`XANDRIO_PDF_OCR=true` to retry suspect pages through OCRmyPDF. The PDF benchmark
+accepts `--ocr` to compare candidates. Exercise the actual selective retry and
+artifact round trip with `npm run verify:pdf -- --ocr`.
 
 ## Kindle extraction benchmark
 

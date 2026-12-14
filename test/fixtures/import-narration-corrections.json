@@ -1,12 +1,18 @@
 {
   "schemaVersion": 1,
-  "referenceCommit": "1ce734f4f8944382304e69d5625054a6415422a5",
+  "referenceCommit": "fbd1bee8c6baa4d3d0f257afa9149db67f26d03b",
   "changes": [
     {
       "id": "policy:epub-oversized-narration",
       "fromNormalizedChars": 148992,
       "toNormalizedChars": 148992,
       "reason": "Restore authored EPUB casing by keeping speech substitutions out of stored chapter partitioning."
+    },
+    {
+      "id": "format:pdf-source-document",
+      "fromNormalizedChars": 45359,
+      "toNormalizedChars": 45389,
+      "reason": "Preserve the three printed chapter headings in the synthetic PDF. The normalized narration now matches all three source pages in order."
     },
     {
       "id": "private:d588238fefbc",

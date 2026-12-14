@@ -60,6 +60,7 @@ async function evaluateBakeoffVersion({
   versionRoot,
   cases = [],
   scratchRoot,
+  alternativesForCase,
   evaluateUx = evaluateImportUx
 } = {}) {
   if (!versionRoot || !scratchRoot) throw new Error('Bake-off evaluation requires versionRoot and scratchRoot');
@@ -235,7 +236,8 @@ async function evaluateBakeoffVersion({
         kind: 'upload',
         id: processingId,
         originalName: `${processingId}.${value.format}`,
-        sourcePath: value.path
+        sourcePath: value.path,
+        alternatives: alternativesForCase?.(value)
       });
       importable = true;
       const record = response.book || persisted.get(processingId);
