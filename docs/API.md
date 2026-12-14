@@ -627,8 +627,8 @@ curl -X POST http://localhost:8181/api/upload \
 - Accepted uploads: `.epub`, `.mobi`, `.prc`, `.azw`, `.azw3`, `.pdf`
 - Maximum 250 MB source upload
 - EPUB storage keeps the source file
-- MOBI/Kindle/PDF storage defaults to compact `.xbook.json`. Kindle sources are retained. A PDF source is removed only after exact recovery proof; set `XBOOK_DELETE_SOURCE_AFTER_EXTRACT=false` to retain all originals.
-- Scanned/image-only PDFs require OCR; set `XANDRIO_PDF_OCR=true` with OCRmyPDF/Tesseract installed to retry them during import
+- MOBI/Kindle/PDF storage defaults to compact `.xbook.json`. Kindle sources are retained. A PDF source is removed only after page coverage and exact recovery checks pass. Set `XBOOK_DELETE_SOURCE_AFTER_EXTRACT=false` to retain all originals.
+- Image-only PDFs need OCR. Set `XANDRIO_PDF_OCR=true` with OCRmyPDF and Tesseract installed to retry suspect pages in scanned and mixed PDFs. Readable imports can have unresolved pages.
 - Duplicate detection by title + author match
 
 ---

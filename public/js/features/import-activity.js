@@ -3,6 +3,7 @@ import { readJSON, writeJSON } from '../util/storage.js';
 
 const jobs = new Map();
 const dismissalTimers = new Map();
+const REQUEST_TIMEOUT_MS = 15000;
 const SUCCESS_DURATION_MS = 6000;
 let region;
 let options = {};
@@ -43,8 +44,11 @@ function render(job) {
     card.querySelector('[data-import-cancel]').addEventListener('click', async event => {
       const button = event.currentTarget;
       button.disabled = true;
-      try { merge(await apiSend('POST', `/api/download/${encodeURIComponent(card.dataset.importJob)}/cancel`)); }
-      catch (error) {
+      const account = getCurrentUserId();
+      try {
+        const update = await apiSend('POST', `/api/download/${encodeURIComponent(card.dataset.importJob)}/cancel`, null, { timeoutMs: REQUEST_TIMEOUT_MS });
+        if (account === getCurrentUserId()) merge(update);
+      } catch (error) {
         card.querySelector('[data-import-detail]').textContent = error.message || 'Could not cancel. Try again.';
         button.disabled = false;
       }
@@ -91,7 +95,7 @@ function render(job) {
   if (labelNode.textContent !== label) labelNode.textContent = label;
   card.querySelector('[data-import-detail]').textContent = card.dataset.openError || (job.status === 'cancelled' ? 'You can add this book again from Search.' : job.status === 'complete'
     ? job.result?.usedAlternative ? 'A different edition was imported because the selected version could not be used reliably.' : ''
-    : job.status === 'failed' ? duplicate ? 'Open the existing book to continue.' : job.error?.suggestion || job.error?.error || 'Try again from Search.'
+    : job.status === 'failed' ? duplicate ? 'Open the existing book to continue.' : job.error?.suggestion || job.error?.error || job.error?.message || 'Try again from Search.'
       : job.detail || 'You can keep browsing while this book is added.');
   card.querySelector('[data-import-open]').hidden = !(job.result?.bookId || job.error?.existingBookId);
   card.querySelector('[data-import-dismiss]').hidden = !done;
@@ -114,7 +118,9 @@ function render(job) {
 
 function merge(job) {
   const previous = jobs.get(job.jobId);
-  if (terminal(previous || {}) && job.status === 'running') return;
+  // Replayed snapshots must not undo a terminal state or overwrite a newer step.
+  if (previous?.updatedAt && job.updatedAt < previous.updatedAt) return;
+  if (previous && terminal(previous) && (!terminal(job) || previous.status === job.status)) return;
   const next = { ...previous, ...job };
   jobs.set(job.jobId, next);
   render(next);
@@ -134,11 +140,12 @@ async function refresh() {
   }
   polling = true;
   try {
-    const data = await apiGet('/api/imports');
+    const data = await apiGet('/api/imports', { timeoutMs: REQUEST_TIMEOUT_MS });
     if (getCurrentUserId() !== account) return;
     for (const job of data.jobs || []) merge(job);
     region.removeAttribute('data-stale');
   } catch {
+    if (getCurrentUserId() !== account) return;
     region.dataset.stale = 'true';
     for (const job of jobs.values()) {
       if (!terminal(job)) render({ ...job, detail: 'Connection interrupted. Reconnecting to check progress…' });
@@ -158,7 +165,7 @@ export function initImportActivity(deps) {
   refresh();
 }
 
-export function beginImport(result) {
+export function beginImport(result, isCurrent = () => true) {
   const account = getCurrentUserId();
   let id = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let leftSearch = false;
@@ -170,21 +177,28 @@ export function beginImport(result) {
   document.dispatchEvent(new Event('xandrio:importchange'));
   const stop = () => document.removeEventListener('xandrio:viewchange', onView);
   return {
+    snapshot() { return getCurrentUserId() === account ? jobs.get(id) : null; },
     attach(jobId) {
+      if (getCurrentUserId() !== account) return;
       const current = jobs.get(id);
       const card = [...(region?.children || [])].find(node => node.dataset.importJob === id);
       jobs.delete(id);
       id = jobId;
       const existing = jobs.get(id);
-      if (existing) card?.remove();
-      else if (card) card.dataset.importJob = id;
-      merge({ ...current, ...existing, jobId: id });
+      if (existing) {
+        card?.remove();
+        region.hidden = !region.children.length;
+        document.dispatchEvent(new Event('xandrio:importchange'));
+        return;
+      }
+      if (card) card.dataset.importJob = id;
+      merge({ ...current, jobId: id });
     },
     render(update) { if (getCurrentUserId() === account) merge({ ...update, jobId: id }); },
     complete(result) { if (getCurrentUserId() === account) merge({ jobId: id, status: 'complete', result }); stop(); },
     fail(error) { if (getCurrentUserId() === account) merge({ jobId: id, status: 'failed', error }); stop(); },
     stop,
-    shouldOpen() { return getCurrentUserId() === account && !leftSearch && /^#\/search(?:[/?#]|$)/.test(location.hash); }
+    ownsSearch() { return isCurrent() && getCurrentUserId() === account && !leftSearch && /^#\/search(?:[/?#]|$)/.test(location.hash); }
   };
 }
 
@@ -197,6 +211,12 @@ export function activeImport(hash) {
 export function latestImport(hash) {
   if (!hash) return null;
   let found = null;
-  for (const job of jobs.values()) if (job.requestHash === hash) found = job;
+  // The server lists newest first. Map insertion order also includes local
+  // attempts without timestamps, so it cannot alone identify the newest job.
+  for (const job of jobs.values()) {
+    if (job.requestHash !== hash) continue;
+    if (found?.createdAt && job.createdAt && job.createdAt < found.createdAt) continue;
+    found = job;
+  }
   return found;
 }
