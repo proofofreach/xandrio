@@ -28,6 +28,29 @@ function check(name, ok, detail) {
 const cases = [
   ['The book I read had a good chapter mix.', 'The book I read had a good chapter mix.'],
   ['The part I played was quite short.', 'The part I played was quite short.'],
+  // These travel through the worker, chunk planner and engine recipe. A
+  // citation suffix must not turn the "i" in ordinary words into a number.
+  ...[
+    'Every part is slightly different. Each part in the plan matters.',
+    'The arrangement of parts is important. Place the parts in order.',
+    'Check each part. In short, leave nothing out.',
+    'They assembled the parts.\n\nIn the morning, they tried again.',
+    'The article is about art in schools. The division of work matters.',
+    'It is an art. It requires practice.',
+    'An amendment to the schedule is overdue. Art is for everyone.',
+    'I did my part. I will do it again.',
+    'Read the part I’ve marked and look at the art I liked.'
+  ].map(input => [input, compact(input)]),
+  ['EVERY PART IS IMPORTANT.', 'Every Part IS Important.'],
+  ['EVERY PART IS A WHOLE. THAT PART IS.', 'Every Part IS A Whole. That Part IS.'],
+  ['See Part IV, Pt. IIA and Article IX.', 'See Part four, Part two A and Article nine.'],
+  ['See Parts IA–IB and parts iv–vi.', 'See Parts one A through one B and Parts four through six.'],
+  ['See parts I–V for details. See PART IA.', 'See Parts one through five for details. See Part one A.'],
+  ['Part I opens here. Part II ends here.', 'Part one opens here. Part two ends here.'],
+  ['Part IV—in particular, the ending.', 'Part four—in particular, the ending.'],
+  ['See Part IIII and Parts IV–IIII.', 'See Part IIII and Parts IV–IIII.'],
+  ['See PART IV and PT IIA.', 'See Part four and Part two A.'],
+  ['The last part is short. See Part VI.', 'The last part is short. See Part six.'],
   ['I\nnever knew the truth.', 'I never knew the truth.'],
   [
     'Read chapters iv–v and chapter ⅸ before dawn.',

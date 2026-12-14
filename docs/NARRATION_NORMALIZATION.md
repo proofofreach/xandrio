@@ -17,13 +17,14 @@ The corrected reading and the spoken text exist during narration planning.
    reading. The planner resolves overlaps and renders the spans once.
    Engines can still add pause cues. Language is part of the chunk cache
    key. Generation, playback seeks, pronunciation repair and audio reuse
-   use the same preparation. Version 12 separates older audio variants.
+   use the same preparation. Version 13 separates older audio variants.
 
 ## Evidence and limits
 
 | Input | What determines the reading |
 | --- | --- |
 | `Chapter IV`, `Henry IV`, `an IV drip` | A structural reference supports “four”. A royal title or known regnal name supports “the fourth”. A medical abbreviation stays intact. Canonical Roman spelling is required. |
+| `Pt. IIA`, `Parts iv–vi`, `each part is` | A legal reference accepts plain Roman numerals in either case. A letter suffix requires uppercase notation. A full stop after a spelled-out marker ends the reference. |
 | `III The Lake` | Three consecutive Roman chapter titles support an unpunctuated heading when its opening line matches the title. A sequence never changes body text. |
 | `€1.234,56`, `$12.50` | The parser keeps decimal digits as strings and validates grouping and precision. It uses the language's decimal mark from `Intl.NumberFormat`. Two consistent grouped prices with explicit fractions can identify a book's thousands separator for that currency marker. |
 | `¥` | Explicit currency codes take precedence. English narration uses nearby Chinese or Japanese cues. Conflicting cues leave the symbol intact. Without cues, the existing default is yen. |
