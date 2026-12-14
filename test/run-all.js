@@ -63,6 +63,7 @@ const tests = [
   'test-narration-artifact-cache.js',
   'test-queue.js',
   'test-tts-text.js',
+  '../scripts/verify-narration-normalization-e2e.js',
   'test-tts-split-policy.js',
   'test-narration-pipeline-invariants.js',
   'test-chunk-plan-pool.js',

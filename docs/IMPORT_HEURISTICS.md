@@ -4,6 +4,12 @@ This document is the control surface for import heuristics. The importer may
 use generic evidence about a file. It must not contain a rule for a named book,
 author, publisher, or provider record.
 
+New PDF imports retain the selected page text before line joining in
+`sourceDocument.pages[].rawText`. This adds evidence to the XBook. The
+stored chapter text, import decision and mutation registry stay unchanged.
+The [narration pass](NARRATION_NORMALIZATION.md) uses this evidence when
+preparing speech.
+
 ## User contract
 
 - Import readable, narratable text automatically.

@@ -231,10 +231,10 @@ test('default configuration keeps every historical variant key byte-for-byte', (
   // These are the key shapes the production cache was built with. Any new
   // identity component may only appear for a non-default value.
   assert.strictEqual(getKokoroVariantKey('kokoro:am_michael'),
-    'kokoro:am_michael:profilequality:chunk440:fmtwav:outmp3:prep11:audio7:br160k:pause350');
+    'kokoro:am_michael:profilequality:chunk440:fmtwav:outmp3:prep12:audio7:br160k:pause350');
   assert.strictEqual(getChatterboxVariantKey('chatterbox:brick-scott', { platform: 'darwin', engine: '' }),
-    'chatterbox:brick-scott:modeloriginal8bit:profilebalanced:chunk280:fmtwav:outmp3:refbrick-scott-20260707:prep11:audio7:br160k:pause350');
-  assert.strictEqual(edgeKey(), 'en-US-AndrewMultilingualNeural:chunk4000:outmp3:prep11:audio7:br160k:splitramp1');
+    'chatterbox:brick-scott:modeloriginal8bit:profilebalanced:chunk280:fmtwav:outmp3:refbrick-scott-20260707:prep12:audio7:br160k:pause350');
+  assert.strictEqual(edgeKey(), 'en-US-AndrewMultilingualNeural:chunk4000:outmp3:prep12:audio7:br160k:splitramp1');
 }));
 
 test('restating a default in the environment leaves variant keys unchanged', () => withEnv(IDENTITY_ENV, () => {
