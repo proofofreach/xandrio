@@ -113,6 +113,7 @@ function validManifest(manifest) {
       !row.source.split(/[\\/]/).includes('..') && ['epub', 'mobi', 'pdf'].includes(row.format) &&
       /^[a-z]{2}$/.test(row.language || '') && row.feature && row.rights && https(row.sourceUrl) && https(row.sourcePage) &&
       sha(row.sourceSha256) && Number.isInteger(row.sourceBytes) && row.sourceBytes > 0 &&
+      (row.expected?.sourcePagesNormalizedHash === undefined || sha(row.expected.sourcePagesNormalizedHash)) &&
       sha(row.expected?.normalizedHash) && sha(row.expected?.exactTextHash) &&
       Number.isInteger(row.expected?.chapterCount) && row.expected.chapterCount > 0 &&
       row.referenceVerification && Array.isArray(row.references) && row.references.length && row.references.every(reference =>
@@ -241,7 +242,8 @@ function freshProcessRoundtrip(filename) {
     report.implementationHashes = Object.fromEntries(await Promise.all([
       'scripts/benchmark-real-processing.js', 'scripts/lib/import-bakeoff-evaluator.js',
       'lib/book-document.js', 'lib/chapters/partitioning.js', 'lib/chapters/text-sanitization.js',
-      'lib/chapter-extraction.js', 'lib/kindle-extraction.js', 'lib/pdf-extraction.js'
+      'lib/chapter-extraction.js', 'lib/kindle-extraction.js', 'lib/pdf-extraction.js',
+      'lib/pdf-text-normalizer.js', 'lib/pdf-page-layout.js', 'lib/pdf-page-coverage.js', 'lib/pdf-ocr-probe.js'
     ].map(async relative => [relative, hash(await fs.readFile(path.join(root, relative)))])));
     for (const row of manifest.cases.filter(row => !options.case || row.id === options.case)) {
       const result = { id: row.id, format: row.format, language: row.language, feature: row.feature, checks: [] };
@@ -269,6 +271,10 @@ function freshProcessRoundtrip(filename) {
         const artifact = JSON.parse(await fs.readFile(path.join(cache, artifactName), 'utf8'));
         const chapters = artifact.chapters;
         result.checks.push(check('persisted-artifact', Array.isArray(chapters) && chapters.length > 0));
+        if (row.expected.sourcePagesNormalizedHash) {
+          result.sourcePagesNormalizedHash = hash(normalizedNarrationText(artifact.sourceDocument.pages));
+          result.checks.push(check('source-page-text', result.sourcePagesNormalizedHash === row.expected.sourcePagesNormalizedHash));
+        }
         result.normalizedHash = hash(normalizedNarrationText(chapters));
         result.exactTextHash = hash(exactText(chapters));
         result.checks.push(check('normalized-text', result.normalizedHash === row.expected.normalizedHash));

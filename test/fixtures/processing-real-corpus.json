@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "baselineRevision": "38ec736ab87cd62ef8692b75de71aacd9ff9075e",
-  "referenceContract": "Expected hashes are regression fingerprints from the deployed baseline, not independent proof of source completeness. Source assertions are separately verified against authored markup or scanned pages.",
+  "referenceContract": "Expected hashes track the deployed baseline. For Walden the baseline covers source pages and the narration hashes omit the printed contents list. Source assertions are separately verified against authored markup or scanned pages.",
   "cases": [
     {
       "id": "kafka-de",
@@ -174,9 +174,10 @@
       "sourceSha256": "6b28dd489b2195279fad38541859d8e1126f6eebff9b07b9d948292c26eb4493",
       "sourceBytes": 26762912,
       "expected": {
-        "normalizedHash": "4f0a58a3b97799a0be26eded8c77496ae77e2bbe4c1c46ede04baf93efb2f9e9",
-        "exactTextHash": "2840ecc27c618036675c9cf0eb9cc5a597942f6924f326c89b1fd029b1a2c1ac",
-        "chapterCount": 31
+        "sourcePagesNormalizedHash": "4f0a58a3b97799a0be26eded8c77496ae77e2bbe4c1c46ede04baf93efb2f9e9",
+        "normalizedHash": "a96b9c34f4d24a1f7b2caff96bb3b5507e1767943762a5ec7ef5c8483664a1e5",
+        "exactTextHash": "ffb9603a4e94bdc03f2d1b6615914321221b8ee269abb01b4b1900b661cda3e7",
+        "chapterCount": 21
       },
       "references": [
         {
@@ -186,11 +187,32 @@
             "kind": "scanned-page",
             "pageNumber": 9
           },
-          "occurrences": 1
+          "occurrences": 1,
+          "chapterTitle": "Economy"
+        },
+        {
+          "kind": "page",
+          "text": "The opening of large tracts by the ice-cutters commonly causes a pond to break up earlier",
+          "sourceUnit": {
+            "kind": "scanned-page",
+            "pageNumber": 326
+          },
+          "occurrences": 1,
+          "chapterTitle": "Spring"
+        },
+        {
+          "kind": "page",
+          "text": "To the sick the doctors wisely recommend a change of air and scenery.",
+          "sourceUnit": {
+            "kind": "scanned-page",
+            "pageNumber": 348
+          },
+          "occurrences": 1,
+          "chapterTitle": "Conclusion"
         }
       ],
       "sourcePage": "https://archive.org/details/waldenorlifeinwo1854thor",
-      "referenceVerification": "Source page 9 visually inspected; normalized OCR text is a regression fingerprint, not an independent proof of full OCR accuracy."
+      "referenceVerification": "Source pages 9, 326 and 348 were visually inspected. The complete page text retains the pre-partition fingerprint. Narration omits the contents list on page 7."
     }
   ]
 }

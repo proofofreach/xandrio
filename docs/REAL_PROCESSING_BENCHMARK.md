@@ -28,7 +28,7 @@ coverage. Their Project Gutenberg source pages are linked in the manifest.
 | Leaves of Grass | EPUB | English | Exact consecutive verse lines from authored `<pre>` markup |
 | Huckleberry Finn | MOBI | English | Authored chapter marker and its opening prose |
 | Meditations | MOBI | English | A source note appears exactly once in the Notes chapter |
-| Walden | Scanned PDF | English | A visually checked passage belongs to source page 9 |
+| Walden | Scanned PDF | English | Visually checked passages on pages 9, 326 and 348 belong to Economy, Spring and Conclusion |
 
 Normalized whole-book hashes allow NFKC and whitespace normalization. Separate
 exact text hashes detect formatting changes, and verse assertions compare
@@ -43,10 +43,14 @@ calling production narration repair. A derived encoding fixture changes only
 the entity spelling in the pinned Kafka EPUB; its expected narration hashes
 remain unchanged. This is a separate CLI regression case, not a seventh book.
 
-Whole-book hashes were frozen from deployed source revision
-`38ec736ab87cd62ef8692b75de71aacd9ff9075e` before evaluating this change. They are
-regression fingerprints, not independent proof that every word was extracted
-correctly. The source assertions prove only their recorded passages. The scanned
+The original hashes came from deployed revision
+`38ec736ab87cd62ef8692b75de71aacd9ff9075e`. For Walden, the complete normalized
+source pages must still match that original narration hash. The new narration
+hashes exclude the printed contents list on page 7. The 31 page groups became
+18 named chapters and three preliminary sections. The final two chapter
+references check the offset change after an inserted plate.
+
+These hashes detect regressions. They cannot establish transcription accuracy. The source assertions prove only their recorded passages. The scanned
 PDF's complete OCR text is not independently transcribed. This small selection
 does not establish accuracy across all languages or layouts. Authored Unicode
 joiners remain covered by the separate targeted synthetic import regressions;
