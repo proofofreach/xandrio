@@ -172,6 +172,7 @@ const tests = [
   'test-epub-parser.js',
   'test-epub-parsing.js',
   'test-pdf-extraction.js',
+  '../scripts/verify-pdf-fallback-e2e.js',
   'test-kindle-extraction.js',
   'test-internet-archive-provider.js',
   'test-opds-provider.js',

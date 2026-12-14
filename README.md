@@ -63,6 +63,10 @@ Chatterbox can use an operator-supplied voice reference. Use one only with autho
 
 See [docs/PRIVACY.md](docs/PRIVACY.md) for the outbound-data matrix, retention, and disablement controls. See [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for private deployment, backups, upgrades, and deletion.
 
+### PDF imports
+
+Set `XANDRIO_PDF_OCR=true` to recover missing text locally during import. Install OCRmyPDF, Poppler and Tesseract with the language data for `XANDRIO_PDF_OCR_LANG` (default `eng`). OCR is off by default. A readable partial book stays playable. Xandrio keeps the original PDF if it cannot account for every page, including possible blank leaves and illustrations. Reimport the PDF to recover text missing from an older import. [PDF processing and verification](docs/PDF-AUDIOBOOK-RESEARCH.md)
+
 ## Experimental book guides
 
 Book Guides are disabled by default. V1 is for explicitly tagged English nonfiction and uses an operator-configured external provider. PPQ.ai is the default; an optional tool-free OpenAI Responses API provider replaces the former Codex CLI connection. The admin acknowledges outbound processing once when configuring the provider; only nonfiction-tagged titles expose the study-guide action. Guides are evidence-linked, versioned artifacts with an on-demand TTS playlist in the active Xandrio voice; no EPUB conversion is required. Guides and cached guide audio are deleted with their book. See [docs/BOOK_GUIDES.md](docs/BOOK_GUIDES.md) for provider, certification, privacy, cost, and evaluation requirements. Fiction support is future scope, not a fallback mode.

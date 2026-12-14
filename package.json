@@ -61,6 +61,7 @@
     "verify:source-partition": "node scripts/verify-source-partition-e2e.js",
     "verify:partition-integrity": "node scripts/verify-partition-integrity-e2e.js",
     "verify:legacy-partition-audit": "node scripts/verify-legacy-partition-audit-e2e.js",
+    "verify:pdf": "node scripts/verify-pdf-fallback-e2e.js",
     "verify:processing-real": "node scripts/verify-real-processing-benchmark-e2e.js",
     "verify:benchmark-corrections": "node scripts/verify-benchmark-corrections-e2e.js",
     "audit:production": "npm audit --omit=dev",
