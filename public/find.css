@@ -224,8 +224,9 @@
 #search-view .search-source-pill .chip-check { width: 18px; height: 18px; flex: none; }
 #search-view .search-source-text { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-1); min-width: 0; }
 #search-view .search-source-pill .search-source-name { min-width: 0; }
-#search-view .search-source-value { white-space: nowrap; }
 #search-view .search-source-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: inherit;
   font-size: var(--text-footnote);
   font-weight: var(--weight-regular);
@@ -477,6 +478,23 @@
 #search-view .search-results .empty-state-modern .btn-primary,
 #search-view .search-results .empty-state-modern .btn-secondary { min-height: 44px; padding: 0 var(--space-4); font-size: var(--text-body); }
 #search-view .search-recovery-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+
+#search-view .catalog-recovery { margin: var(--space-3) 0; }
+#search-view .catalog-recovery p { margin: 0; color: var(--text-secondary); font-size: var(--text-subhead); }
+#search-view .catalog-actions .btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  border: 1px solid var(--border-strong);
+  text-decoration: none;
+  font-size: var(--text-subhead);
+}
+#search-view .catalog-actions { justify-content: flex-start; }
+@media (max-width: 520px) {
+  #search-view .empty-state-modern .catalog-actions { display: grid; width: 100%; }
+}
 
 /* Download error box: words and a warning glyph; red supports, never leads. */
 #search-view .download-error-notification { margin: var(--space-3) 0; max-width: 760px; }

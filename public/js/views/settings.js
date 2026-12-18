@@ -444,6 +444,8 @@ export function initSettings(options = {}) {
     standardebooks: { detail: 'Provider-reported public-domain and licence information may still need review.' },
     gutenberg: { detail: 'Provider-reported public-domain information may still need review.' },
     zlibrary: { detail: 'Searches and downloads can be linked to the connected account.' },
+    oceanofpdf: { detail: 'The site may require verification. Rights are unverified.' },
+    welib: { detail: 'The site may require verification. Rights are unverified.' },
     internetarchive: { detail: 'Availability does not determine reuse or narration rights.' },
     opds: { detail: 'Connect your own OPDS catalog (Calibre-Web, Kavita, COPS). The operator selects the catalog and its access controls.' }
   };

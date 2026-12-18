@@ -1,7 +1,6 @@
 import { API_BASE, apiGet, apiSend, getCurrentUser, syncHeaders } from '../api.js';
 import { formatApiDetails, escapeHTML, safeAttr, encodeState, decodeState } from '../util/format.js';
-import { loadLibrary } from './library.js';
-import { activeImport, beginImport, initImportActivity, latestImport } from '../features/import-activity.js';
+import { activeImport, beginImport, latestImport } from '../features/import-activity.js';
 import { onActivate } from '../ui/keys.js';
 import { trapFocus } from '../ui/focus-trap.js';
 import { getDefaultSearchSources } from '../client-settings.js';
@@ -73,6 +72,8 @@ const SEARCH_SOURCES = [
   { id: 'gutenberg', label: 'Project Gutenberg', group: 'open' },
   { id: 'zlibrary', label: 'Z-Library', group: 'libraries' },
   { id: 'internetarchive', label: 'Internet Archive', group: 'libraries' },
+  { id: 'oceanofpdf', label: 'Ocean of PDF', group: 'libraries', site: 'https://oceanofpdf.com/', queryKey: 's' },
+  { id: 'welib', label: 'WeLib', group: 'libraries', site: 'https://welib.gl/search', queryKey: 'q' },
   { id: 'opds', label: 'My catalog', group: 'catalogs' }
 ];
 
@@ -623,7 +624,7 @@ function renderSearchResults() {
   const correctionNotice = lastSearchCorrection?.correctedQuery
     ? `<p class="search-correction" role="status">Showing results for <strong>${escapeHTML(lastSearchCorrection.correctedQuery)}</strong></p>`
     : '';
-  searchResults.innerHTML = `${correctionNotice}<div class="search-load-more" data-search-load-more-wrap hidden>
+  searchResults.innerHTML = `${correctionNotice}${catalogRecovery(true)}<div class="search-load-more" data-search-load-more-wrap hidden>
     <button type="button" class="btn-secondary search-load-more-btn" data-search-load-more>Show more works</button>
     <span data-search-load-status aria-live="polite"></span>
   </div>`;
@@ -688,6 +689,8 @@ const SOURCE_ISSUE_LABELS = {
   ZLIB_SEARCH_DEGRADED: 'Search unavailable',
   ZLIB_RATE_LIMITED: 'Rate limited',
   ZLIB_PROTOCOL: 'Unexpected response',
+  CATALOG_VERIFICATION_REQUIRED: 'Site check',
+  CATALOG_UNAVAILABLE: 'Unavailable',
   GUTENBERG_SEARCH_UNAVAILABLE: 'Unavailable',
   INTERNET_ARCHIVE_SEARCH_UNAVAILABLE: 'Unavailable',
   STANDARD_EBOOKS_SEARCH_UNAVAILABLE: 'Unavailable',
@@ -729,7 +732,43 @@ function soleSourceFailure(sourceIds) {
   return failed.length === sourceIds.length ? failed[0] : null;
 }
 
+// Build outgoing links from known sites. A site check in the reader's
+// browser applies only there, so the return path is the existing file picker.
+function catalogActions(sites, edition) {
+  const links = sites.map(site => {
+    const url = new URL(site.site);
+    url.searchParams.set(site.queryKey, edition?.title || searchInput.value.trim());
+    let book;
+    if (edition?.url) {
+      try { book = new URL(edition.url); } catch { /* Use the search link. */ }
+    }
+    const direct = book && book.origin === url.origin && !book.username && !book.password;
+    return `<a class="btn-secondary" href="${safeAttr(direct ? book.href : url.href)}" target="_blank" rel="noopener noreferrer">Open ${escapeHTML(site.label)} <span aria-hidden="true">↗</span></a>`;
+  });
+  return `<div class="search-recovery-actions catalog-actions">${links.join('')}
+    <button type="button" class="btn-secondary" data-catalog-upload>Add file</button></div>`;
+}
+
+function catalogRecovery(withResults) {
+  const sites = SEARCH_SOURCES.filter(site => site.site && latestSourceStatus[site.id]?.ok === false);
+  if (!sites.length) return '';
+  const needsCheck = sites.every(site => latestSourceStatus[site.id].errorCode === 'CATALOG_VERIFICATION_REQUIRED');
+  const title = needsCheck ? 'Verification required' : 'Search incomplete';
+  const names = sites.map(site => site.label).join(' and ');
+  const reason = needsCheck ? names + (sites.length === 1 ? ' requires' : ' require') + ' a browser check.'
+    : 'Could not search ' + names + '.';
+  if (withResults) return `<aside class="catalog-recovery"><p>${escapeHTML(reason)}</p>${catalogActions(sites)}</aside>`;
+  return `<div class="empty-state-modern"><h3>${title}</h3>
+    <p>${escapeHTML(reason)} Open the same search on the site, then add your saved file here.</p>
+    ${catalogActions(sites)}</div>`;
+}
+
 function renderSourceFailure(sourceIds) {
+  const recovery = catalogRecovery(false);
+  if (recovery) {
+    searchResults.innerHTML = recovery;
+    return true;
+  }
   const failure = soleSourceFailure(sourceIds);
   if (!failure) return false;
   const source = SEARCH_SOURCES.find(item => item.id === failure.id);
@@ -1316,6 +1355,7 @@ async function downloadBook(result) {
     if (err.existingBookId) return;
     const errorMsg = formatApiDetails(err.details, err.error || err.message || 'Download failed');
     const retryButtons = renderDownloadRetryButtons(err.retryAlternatives || alternatives);
+    const site = SEARCH_SOURCES.find(source => source.site && source.id === result.source);
     const suggestion = err.suggestion || (err.status === 429 || err.code === 'ZLIB_RATE_LIMITED'
       ? 'Wait a moment and try again.'
       : err.name === 'TimeoutError' ? 'Check your library before retrying.' : 'Try again or choose a different version.');
@@ -1324,6 +1364,7 @@ async function downloadBook(result) {
         <h3>Could not add book</h3>
         <p>${escapeHTML(errorMsg)}</p>
         <p class="error-suggestion">${escapeHTML(suggestion)}</p>
+        ${site && err.code === 'CATALOG_DOWNLOAD_UNAVAILABLE' ? catalogActions([site], result) : ''}
         ${retryButtons}
       </div>
     `;
@@ -1433,7 +1474,6 @@ function handleDropZoneDrop(event) {
 
 export function initSearch(options = {}) {
   deps = options;
-  initImportActivity({ openBook: deps.openBook, loadLibrary });
   searchInput = document.getElementById('search-input');
   searchBtn = document.getElementById('search-btn');
   searchResults = document.getElementById('search-results');
@@ -1565,6 +1605,10 @@ export function initSearch(options = {}) {
   });
   document.addEventListener('xandrio:search-sources-changed', loadSearchSources);
   document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-catalog-upload]')) {
+      fileInput?.click();
+      return;
+    }
     const loadMore = e.target.closest('[data-search-load-more]');
     if (loadMore && searchResults?.contains(loadMore)) {
       e.preventDefault();
