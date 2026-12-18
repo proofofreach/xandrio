@@ -1,4 +1,4 @@
-import { API_BASE, apiGet, apiSend, syncHeaders } from '../api.js';
+import { API_BASE, apiGet, apiSend, getCurrentUser, syncHeaders } from '../api.js';
 import { formatApiDetails, escapeHTML, safeAttr, encodeState, decodeState } from '../util/format.js';
 import { loadLibrary } from './library.js';
 import { activeImport, beginImport, initImportActivity, latestImport } from '../features/import-activity.js';
@@ -71,7 +71,6 @@ const RIGHTS_STATUS_GROUPS = {
 const SEARCH_SOURCES = [
   { id: 'standardebooks', label: 'Standard Ebooks', group: 'open' },
   { id: 'gutenberg', label: 'Project Gutenberg', group: 'open' },
-  { id: 'annas', label: "Anna's Archive", group: 'libraries' },
   { id: 'zlibrary', label: 'Z-Library', group: 'libraries' },
   { id: 'internetarchive', label: 'Internet Archive', group: 'libraries' },
   { id: 'opds', label: 'My catalog', group: 'catalogs' }
@@ -618,7 +617,7 @@ function sourceSearchAvailable(id) {
   if (availability?.enabled === false) return false;
   if ((availability?.requiresAcknowledgement || availability?.requiresOperatorAcknowledgement) && availability?.acknowledged === false) return false;
   if (typeof availability?.searchAvailable === 'boolean') return availability.searchAvailable;
-  // Z-Library supports anonymous search; account configuration controls downloads only.
+  // Some mirrors accept guest searches. A refusal offers account setup.
   if (id === 'zlibrary') return true;
   return availability?.configured !== false;
 }
@@ -634,7 +633,7 @@ function effectiveDefaultSources() {
   return firstAvailable ? [firstAvailable.id] : [];
 }
 
-// Chip status is always words: "Z-Library · offline", "Anna's Archive · 12 found".
+// Chip status is always words: "Z-Library · offline", "Gutenberg · 12 found".
 function sourceValue(source, selected, configured) {
   if (!configured) return 'not set up';
   if (searchInProgress && selected) return '<span class="source-spinner" aria-hidden="true"></span>searching';
@@ -647,17 +646,17 @@ function sourceValue(source, selected, configured) {
 
 // Every caller renders this as `${sourceLabel}: ${sourceIssueLabel(status)}`, so
 // a label must not name its own source. The server's public errors are written
-// as whole sentences for non-browser clients ("Anna's Archive search is
+// as whole sentences for non-browser clients ("Project Gutenberg search is
 // unavailable right now."), which read as a stutter once prefixed; carry the
 // short form for the codes we know and only fall back to the sentence.
 const SOURCE_ISSUE_LABELS = {
   ZLIB_AUTH_EXPIRED: 'Reconnect required',
+  ZLIB_SEARCH_LOGIN_REQUIRED: 'Sign in required',
   SEARCH_TIMEOUT: 'Timed out',
   ZLIB_TIMEOUT: 'Timed out',
   ZLIB_UNAVAILABLE: 'Temporarily unavailable',
   ZLIB_RATE_LIMITED: 'Rate limited',
   ZLIB_PROTOCOL: 'Unexpected response',
-  ANNAS_SEARCH_UNAVAILABLE: 'Unavailable',
   GUTENBERG_SEARCH_UNAVAILABLE: 'Unavailable',
   INTERNET_ARCHIVE_SEARCH_UNAVAILABLE: 'Unavailable',
   STANDARD_EBOOKS_SEARCH_UNAVAILABLE: 'Unavailable',
@@ -705,9 +704,23 @@ function renderSourceFailure(sourceIds) {
   const source = SEARCH_SOURCES.find(item => item.id === failure.id);
   const label = sourceIssueLabel(failure.status);
   const sourceLabel = failure.status.label || source?.label || 'Selected source';
+  if (['ZLIB_SEARCH_LOGIN_REQUIRED', 'ZLIB_AUTH_EXPIRED'].includes(failure.status.errorCode)) {
+    const user = getCurrentUser();
+    const canConnect = !user || user.role === 'admin';
+    renderSearchActionState({
+      icon: ERROR_ICON,
+      title: failure.status.errorCode === 'ZLIB_AUTH_EXPIRED' ? 'Reconnect Z-Library' : 'Sign in to search Z-Library',
+      message: canConnect
+        ? 'Connect your account or choose a different catalog in Filters.'
+        : 'Ask your administrator to connect Z-Library or choose a different catalog.',
+      action: canConnect ? 'zlibrary' : 'filters',
+      actionLabel: canConnect ? 'Open Z-Library account' : 'Open Filters'
+    });
+    return true;
+  }
   if (['SEARCH_TIMEOUT', 'ZLIB_TIMEOUT', 'ZLIB_UNAVAILABLE', 'ZLIB_RATE_LIMITED',
     'GUTENBERG_SEARCH_UNAVAILABLE', 'INTERNET_ARCHIVE_SEARCH_UNAVAILABLE',
-    'ANNAS_SEARCH_UNAVAILABLE', 'SEARCH_PROVIDER_UNAVAILABLE'].includes(failure.status.errorCode)) {
+    'SEARCH_PROVIDER_UNAVAILABLE'].includes(failure.status.errorCode)) {
     renderSearchState({ icon: ERROR_ICON, title: `${sourceLabel}: ${label}`,
       message: 'Try again or choose a different source in Filters.', retry: true });
     return true;
@@ -858,8 +871,7 @@ async function searchBooks() {
   try {
     const data = await apiSend('POST', '/api/search', { query, language: selectedLanguage, sources }, {
       signal: controller.signal,
-      // Some operators allow a slow browser search plus a corrected retry.
-      timeoutMs: sources.includes('annas') ? 270000 : 60000
+      timeoutMs: 60000
     });
     if (requestVersion !== searchRequestVersion) return;
     latestSourceStatus = data.sourceStatus || {};
@@ -1104,13 +1116,23 @@ function isZLibraryConnectionRequired(error, result) {
   return /connect z-library|source requires configuration/i.test(String(error?.error || error?.message || ''));
 }
 
+function openZLibraryAccount() {
+  document.addEventListener('xandrio:viewchange', ({ detail }) => {
+    if (detail.view !== 'settings' || detail.section !== 'sources') return;
+    const account = document.getElementById('zlib-account');
+    account.open = true;
+    account.querySelector('summary').focus({ preventScroll: true });
+    account.scrollIntoView({ block: 'center' });
+  }, { once: true });
+  deps.navigateTo?.('settings', 'sources');
+}
+
 function renderZLibraryConnectionRequired(error) {
   downloadError.innerHTML = `
     <div class="error-box">
       <h3>Connect Z-Library to download</h3>
-      <p>${escapeHTML(error?.error || error?.message || 'Z-Library search works without an account, but downloads require a connected account.')}</p>
-      <p class="error-suggestion">Open Settings and connect Z-Library, then try this version again.</p>
-      <button type="button" class="btn-primary" data-download-action="settings">Open Settings</button>
+      <p>${escapeHTML(error?.error || error?.message || 'Connect your Z-Library account to download this edition.')}</p>
+      <button type="button" class="btn-primary" data-download-action="zlibrary">Open Z-Library account</button>
     </div>
   `;
   downloadError.style.display = 'block';
@@ -1130,7 +1152,7 @@ function downloadSelection(edition) {
     fallbackGroupId: edition.fallbackGroupId || null,
     format: edition.format,
     size: edition.size,
-    source: edition.source || 'annas',
+    source: edition.source,
     url: edition.url || null,
     rights: edition.rights || edition.reportedRights || null,
     license: edition.license || edition.licence || edition.reportedLicense || null,
@@ -1163,21 +1185,11 @@ async function downloadBook(result) {
     progress.fail(err);
     if (!progress.ownsSearch()) return;
     if (err.code === 'ZLIB_DAILY_LIMIT') {
-      // Zlibrary daily limit reached — find Anna's alternative for same book
-      const annasAlt = alternatives.find(a =>
-        a.source === 'annas' && a.format === 'EPUB'
-      );
-
-      const fallbackBtn = annasAlt
-        ? `<button class="btn-primary" style="margin-top:12px" data-download-action="fallback" data-result="${safeAttr(encodeState(annasAlt))}">Download from Anna's Archive</button>`
-        : '';
-
       downloadError.innerHTML = `
         <div class="error-box">
           <h3>Z-Library daily limit reached</h3>
           <p>${escapeHTML(err.error || 'You\'ve used all your Z-Library downloads for today.')}</p>
-          <p class="error-suggestion">${escapeHTML(annasAlt ? 'This book is also available from Anna\'s Archive:' : (err.suggestion || 'Wait until the daily limit resets or try another source.'))}</p>
-          ${fallbackBtn}
+          <p class="error-suggestion">${escapeHTML(err.suggestion || 'Wait until the daily limit resets or try another source.')}</p>
         </div>
       `;
       downloadError.style.display = 'block';
@@ -1447,6 +1459,7 @@ export function initSearch(options = {}) {
 
     const searchAction = e.target.closest('[data-search-action]');
     if (searchAction && searchResults?.contains(searchAction)) {
+      if (searchAction.dataset.searchAction === 'zlibrary') openZLibraryAccount();
       if (searchAction.dataset.searchAction === 'settings') deps.navigateTo?.('settings');
       if (searchAction.dataset.searchAction === 'filters') setFilterPanelExpanded(true);
       return;
@@ -1474,8 +1487,8 @@ export function initSearch(options = {}) {
     if (downloadBtn && (searchResults?.contains(downloadBtn) || downloadError?.contains(downloadBtn))) {
       e.preventDefault();
       e.stopPropagation();
-      if (downloadBtn.dataset.downloadAction === 'settings') {
-        deps.navigateTo?.('settings');
+      if (downloadBtn.dataset.downloadAction === 'zlibrary') {
+        openZLibraryAccount();
         return;
       }
       if (downloadBtn.dataset.result) {

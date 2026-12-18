@@ -52,20 +52,6 @@ export function initSettings(options = {}) {
   const settingsBackBtn = document.getElementById('settings-back-btn');
   const settingsView = document.getElementById('settings-view');
 
-  // Anna's Archive elements
-  const annasStatus = document.getElementById('annas-status');
-  const annasConnectedInfo = document.getElementById('annas-connected-info');
-  const annasBaseUrl = document.getElementById('annas-base-url');
-  const annasKeyUpdated = document.getElementById('annas-key-updated');
-  const annasForm = document.getElementById('annas-form');
-  const annasSecretKey = document.getElementById('annas-secret-key');
-  const annasBaseUrlInput = document.getElementById('annas-base-url-input');
-  const annasSaveBtn = document.getElementById('annas-save-btn');
-  const annasCancelEditBtn = document.getElementById('annas-cancel-edit-btn');
-  const annasEditBtn = document.getElementById('annas-edit-btn');
-  const annasDisconnectBtn = document.getElementById('annas-disconnect-btn');
-  const annasError = document.getElementById('annas-error');
-
   // Z-Library elements
   const zlibStatus = document.getElementById('zlib-status');
   const zlibConnectedInfo = document.getElementById('zlib-connected-info');
@@ -333,7 +319,6 @@ export function initSettings(options = {}) {
     if (needsHub || section === 'playback') loadPremiumPrepSetting();
     if (needsHub || section === 'sources') {
       loadProviderStatus();
-      checkAnnasStatus();
       checkZlibStatus();
     }
     if (needsHub || section === 'offline') renderOfflineState({ audit: false });
@@ -458,8 +443,7 @@ export function initSettings(options = {}) {
   const PROVIDER_DISCLOSURES = {
     standardebooks: { detail: 'Provider-reported public-domain and licence information may still need review.' },
     gutenberg: { detail: 'Provider-reported public-domain information may still need review.' },
-    annas: { detail: 'Optional key and upstream access; review provider terms before enabling.' },
-    zlibrary: { detail: 'Search is available without an account; downloads require a connected account.' },
+    zlibrary: { detail: 'Searches and downloads can be linked to the connected account.' },
     internetarchive: { detail: 'Availability does not determine reuse or narration rights.' },
     opds: { detail: 'Connect your own OPDS catalog (Calibre-Web, Kavita, COPS). The operator selects the catalog and its access controls.' }
   };
@@ -537,144 +521,6 @@ export function initSettings(options = {}) {
     }
   });
 
-  // Anna's Archive — state tracking
-  let annasIsEditing = false;
-  let annasSavedBaseUrl = '';
-
-  async function checkAnnasStatus() {
-    try {
-      const data = await apiGet('/api/annas/status');
-      if (data.configured) {
-        annasStatus.textContent = 'Connected';
-        annasStatus.className = 'provider-status-badge is-enabled';
-        setSummary('annas-account-summary', 'Connected');
-        annasConnectedInfo.style.display = 'block';
-        annasBaseUrl.textContent = data.baseUrl;
-        if (annasKeyUpdated) {
-          const detail = data.keySource === 'environment'
-            ? ' · key set by ANNAS_SECRET_KEY'
-            : data.updatedAt
-              ? ` · local key updated ${new Date(data.updatedAt).toLocaleDateString()}`
-              : ' · key stored locally';
-          annasKeyUpdated.textContent = detail;
-        }
-        const environmentManaged = data.keySource === 'environment';
-        annasEditBtn.disabled = false;
-        annasDisconnectBtn.disabled = environmentManaged;
-        annasEditBtn.textContent = environmentManaged ? 'Override environment key' : 'Replace local key';
-        annasEditBtn.title = environmentManaged ? 'A key saved here takes precedence over ANNAS_SECRET_KEY; no restart needed.' : '';
-        annasDisconnectBtn.title = environmentManaged ? 'The active key comes from ANNAS_SECRET_KEY; there is no Settings key to remove.' : '';
-        annasSavedBaseUrl = data.baseUrl;
-        annasForm.style.display = 'none';
-        annasCancelEditBtn.style.display = 'none';
-        annasIsEditing = false;
-      } else {
-        annasStatus.textContent = 'Unconfigured';
-        annasStatus.className = 'provider-status-badge is-attention';
-        setSummary('annas-account-summary', 'Not configured');
-        annasConnectedInfo.style.display = 'none';
-        annasForm.style.display = 'flex';
-        annasEditBtn.disabled = false;
-        annasDisconnectBtn.disabled = false;
-        annasEditBtn.textContent = 'Replace local key';
-        annasEditBtn.title = '';
-        annasDisconnectBtn.title = '';
-        annasCancelEditBtn.style.display = 'none';
-        annasIsEditing = false;
-      }
-    } catch {
-      annasStatus.textContent = 'Unavailable';
-      annasStatus.className = 'provider-status-badge is-attention';
-      setSummary('annas-account-summary', 'Unavailable');
-    }
-  }
-
-  // Anna's Archive — replace the locally stored key or edit its origin.
-  annasEditBtn.addEventListener('click', () => {
-    annasIsEditing = true;
-    annasConnectedInfo.style.display = 'none';
-    annasForm.style.display = 'flex';
-    annasCancelEditBtn.style.display = 'inline-block';
-    annasBaseUrlInput.value = annasSavedBaseUrl;
-    annasSecretKey.value = '';
-    annasSecretKey.placeholder = 'Replacement secret key';
-    annasSaveBtn.textContent = 'Replace local key';
-    annasError.style.display = 'none';
-  });
-
-  annasCancelEditBtn.addEventListener('click', () => {
-    annasIsEditing = false;
-    annasSecretKey.value = '';
-    annasBaseUrlInput.value = '';
-    annasSecretKey.placeholder = 'Secret Key';
-    annasSaveBtn.textContent = 'Save';
-    annasError.style.display = 'none';
-    checkAnnasStatus();
-  });
-
-  // Anna's Archive — Disconnect (confirmation sheet)
-  annasDisconnectBtn.addEventListener('click', async () => {
-    const ok = await confirmSheet({
-      title: "Disconnect Anna's Archive?",
-      message: 'You can reconnect later with your secret key.',
-      confirmLabel: 'Disconnect'
-    });
-    if (!ok) return;
-    annasDisconnectBtn.disabled = true;
-    try {
-      const result = await apiSend('DELETE', '/api/annas/configure');
-      await checkAnnasStatus();
-      if (result.configured && result.keySource === 'environment') {
-        annasError.textContent = 'Settings key removed; the environment key (ANNAS_SECRET_KEY) is active again. Save a key here to override it.';
-        annasError.style.display = 'block';
-      }
-    } catch (err) {
-      annasError.textContent = 'Failed to disconnect: ' + err.message;
-      annasError.style.display = 'block';
-    } finally {
-      annasDisconnectBtn.disabled = false;
-    }
-  });
-
-  // Anna's Archive — Save
-  annasForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const secretKey = annasSecretKey.value.trim();
-    if (!secretKey) {
-      annasError.textContent = 'Secret key is required';
-      annasError.style.display = 'block';
-      return;
-    }
-
-    annasSaveBtn.disabled = true;
-    annasSaveBtn.textContent = 'Saving...';
-    annasError.style.display = 'none';
-
-    try {
-      const data = await apiSend('POST', '/api/annas/configure', {
-        secretKey,
-        baseUrl: annasBaseUrlInput.value.trim() || 'annas-archive.gl'
-      });
-
-      if (data.success) {
-        annasSecretKey.value = '';
-        annasBaseUrlInput.value = '';
-        annasSecretKey.placeholder = 'Secret Key';
-        annasSaveBtn.textContent = 'Save';
-        await checkAnnasStatus();
-      } else {
-        annasError.textContent = data.error || 'Save failed';
-        annasError.style.display = 'block';
-      }
-    } catch (err) {
-      annasError.textContent = 'Save failed: ' + err.message;
-      annasError.style.display = 'block';
-    } finally {
-      annasSaveBtn.disabled = false;
-      annasSaveBtn.textContent = annasIsEditing ? 'Replace local key' : 'Save';
-    }
-  });
-
   // Z-Library — state tracking
   let zlibIsEditing = false;
 
@@ -705,9 +551,9 @@ export function initSettings(options = {}) {
     if (isConnected) {
       zlibDownloadsLeft.textContent = `${data.downloadsRemaining} downloads left today`;
     } else if (state === 'auth-expired') {
-      zlibDownloadsLeft.textContent = 'Search still works. Reconnect to download or disconnect this saved session.';
+      zlibDownloadsLeft.textContent = 'Reconnect to search and download, or disconnect this saved session.';
     } else if (state === 'unavailable') {
-      zlibDownloadsLeft.textContent = 'Search may still work. Reconnect or try later; you can also disconnect this saved session.';
+      zlibDownloadsLeft.textContent = 'Try again later or disconnect this saved session.';
     }
 
     if (!requiresReconnect) zlibIsEditing = false;

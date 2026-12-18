@@ -210,11 +210,11 @@ These endpoints are part of the current server surface but are newer than some o
 
 Configure a generic OPDS catalog with `OPDS_FEED_URL`, optional `OPDS_LABEL`, `OPDS_USER`, and `OPDS_PASSWORD`, and `OPDS_REQUIRE_AUTH`. Standard Ebooks uses its public OPDS feed by default; the `STANDARD_EBOOKS_OPDS_*` variables support a mirror or authenticated deployment. See `.env.template` for the complete set.
 
-- `GET /api/annas/status`, `POST /api/annas/configure`, `DELETE /api/annas/configure`: inspect, atomically save or replace, and remove file-managed Anna's Archive configuration. An `ANNAS_SECRET_KEY` environment key must be changed or removed in the deployment environment followed by a restart. These operations do not rotate or revoke a provider-side key.
+- `GET /api/annas/status` reports `deprecated: true`, `configured: false` and legacy key presence. Admin `POST /api/annas/configure` returns HTTP 410. Admin `DELETE /api/annas/configure` removes only the local key. Neither a saved key nor `ANNAS_SECRET_KEY` can activate this provider.
 - `GET /api/zlibrary/status`, `POST /api/zlibrary/configure`, `DELETE /api/zlibrary/configure`: inspect, connect, and disconnect Z-Library.
 - `GET /api/gutenberg/status`, `POST /api/gutenberg/configure`: inspect and update Project Gutenberg source settings.
 
-Z-Library account status is authoritative: `connected` means a live profile request succeeded. The account state is one of `disconnected`, `connected`, `auth-expired`, or `unavailable`. Anonymous search does not require an account, so `searchAvailable` is independent from the account state and `downloadAvailable`.
+Z-Library account status is authoritative: `connected` means a live profile request succeeded. The account state is one of `disconnected`, `connected`, `auth-expired`, or `unavailable`. `searchAvailable` means a search can be attempted. A mirror can require sign-in even if guest search is available elsewhere.
 
 ```json
 {
@@ -231,7 +231,7 @@ Z-Library account status is authoritative: `connected` means a live profile requ
 }
 ```
 
-A disconnected account still permits search:
+A disconnected account can attempt a guest search.
 
 ```json
 {
@@ -271,7 +271,7 @@ Rule changes quiesce affected generation work, invalidate changed and subsequent
 
 ## POST /api/search
 
-Search selected provider sources for books. Provider status and individual results expose source and rights-status information where available. The Anna integration uses its primary configured path first and may use an automated browser fallback when the primary path cannot return results. That fallback is an upstream-dependent, operator-controlled integration; it can break when the provider changes its defenses and does not determine whether access is permitted. Results are resolved into works, ranked by relevance and quality, with the best downloadable version highlighted as the recommendation.
+Search selected provider sources for books. Provider status and individual results expose source and rights-status information where available. A mixed request ignores retired or unknown IDs. A request with no valid ID returns HTTP 400. Results are resolved into works, ranked by relevance and quality, with the best downloadable version highlighted as the recommendation.
 
 If every healthy selected source returns zero results, the server may request a
 spelling suggestion from the English Wikipedia search endpoint, accept only one
@@ -296,8 +296,7 @@ same selected sources once. Successful correction is disclosed in
 
 ### Search Strategy
 
-1. **`annas-mcp` CLI** — Primary. Executes the CLI tool with a 15-second timeout.
-2. **Playwright browser fallback** — Disabled by default. When the operator explicitly sets `ANNAS_BROWSER_SEARCH_MODE=permitted`, it is used only after the primary Anna path returns no results or fails. It launches headless Chromium with automation-fingerprint compatibility measures, does not solve interactive challenges, and auto-closes after five minutes of idle time. Upstream defenses and page changes can make it unavailable; operators must confirm automated access is permitted before enabling it.
+Z-Library searches use the configured session only at its issuing origin. Other mirrors receive no account credentials. A guest refusal reports `ZLIB_SEARCH_LOGIN_REQUIRED`. An expired session reports `ZLIB_AUTH_EXPIRED`. During an outage `sourceStatus.zlibrary.cached` and `ok: false` can accompany previously retrieved results. See [search provider status](SEARCH_PROVIDER_STATE.md).
 
 ### Response — Success (200)
 
@@ -484,7 +483,8 @@ job and returns HTTP 202.
 ```json
 {
   "hash": "abc123def456",
-  "source": "annas",
+  "source": "zlibrary",
+  "zlibId": "12345",
   "filename": "hitchhikers_guide.epub",
   "title": "The Hitchhiker's Guide to the Galaxy",
   "author": "Douglas Adams",
@@ -500,7 +500,8 @@ job and returns HTTP 202.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `hash` | string | Yes | Safe provider item identifier |
-| `source` | string | No | Provider ID; defaults to `annas` for compatibility |
+| `source` | string | Yes | Active provider ID from the selected edition |
+| `zlibId` | string | For Z-Library | Native ID from the selected edition |
 | `filename` | string | Yes | Desired filename for the imported version |
 | `title` | string | No | Book title (fallback if EPUB metadata is missing) |
 | `author` | string | No | Author name (fallback) |

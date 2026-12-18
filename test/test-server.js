@@ -429,34 +429,6 @@ section('3. parseSizeToBytes');
 
 section('4. parseAnnasResults');
 
-assertEqual(serverTestHooks.annasBrowserSearchPermitted({}), false,
-  'Anna browser search is disabled by default');
-assertEqual(serverTestHooks.annasBrowserSearchPermitted({ ANNAS_BROWSER_SEARCH_MODE: 'permitted' }), true,
-  'Anna browser search requires the explicit permitted mode');
-assertEqual(serverTestHooks.annasBrowserSearchPermitted({ ANNAS_BROWSER_SEARCH_MODE: 'true' }), false,
-  'Anna browser search rejects ambiguous truthy settings');
-assertEqual(serverTestHooks.annasSearchTimeoutMs({}), 20000,
-  'Anna primary search gets enough time to finish its CLI deadline');
-assertEqual(serverTestHooks.annasSearchTimeoutMs({ ANNAS_BROWSER_SEARCH_MODE: 'permitted' }), 75000,
-  'permitted browser fallback receives an end-to-end provider budget');
-assertEqual(serverTestHooks.annasSearchTimeoutMs({ ANNAS_SEARCH_TIMEOUT_MS: '90000' }), 90000,
-  'Anna search timeout accepts a bounded operator override');
-
-// annas-mcp exits 0 and prints "No books found." when Anna's Archive refuses the
-// search behind its DDoS-Guard challenge. Only stderr separates that refusal
-// from a real empty result, and reading it wrong reports a blocked source as a
-// healthy, empty one.
-assertEqual(serverTestHooks.annasCliReportedFailure(
-  '2026-08-23T10:06:36.164-0500\tERROR\tanna/anna.go:139\tSearch request failed\t{"statusCode": 403}'
-), true, 'a refused upstream search is recognised as a failure');
-assertEqual(serverTestHooks.annasCliReportedFailure(
-  '2026-08-23T10:09:54.854-0500\tWARN\tmodes/cli.go:25\tError loading .env file'
-), false, 'a WARN about a missing .env is not a failed search');
-assertEqual(serverTestHooks.annasCliReportedFailure(''), false,
-  'a silent CLI run is a genuinely empty result');
-assertEqual(serverTestHooks.annasCliReportedFailure(
-  'searching for ERROR HANDLING in title'
-), false, 'the word ERROR inside ordinary output is not a log level');
 // A valid XANDRIO_TRUST_PROXY used to be silently downgraded to false, which
 // took the Secure session cookie and the real client IP down with it.
 assertEqual(serverTestHooks.configuredTrustProxy('1'), 1, 'a hop count is honoured');
@@ -470,67 +442,6 @@ assertEqual(serverTestHooks.configuredTrustProxy('false'), false, 'an explicit f
 assertEqual(serverTestHooks.configuredTrustProxy('not-an-address'), false, 'garbage still falls back to disabled');
 assertEqual(serverTestHooks.configuredTrustProxy('10.0.0.1, garbage'), false,
   'one bad entry rejects the whole list rather than trusting part of it');
-
-// annas-mcp reads its proxy from the environment, so BOOK_PROXY_URL -- the egress
-// every other book request already uses -- has to be handed to it explicitly.
-// Without this the search was the one book request still leaving from the
-// server's own (bot-walled) address.
-assertDeep(serverTestHooks.annasCliProxyEnv({}), {},
-  'no configured egress leaves the CLI on a direct request');
-assertDeep(serverTestHooks.annasCliProxyEnv({ BOOK_PROXY_URL: 'http://egress.test:3128' }), {
-  HTTP_PROXY: 'http://egress.test:3128', HTTPS_PROXY: 'http://egress.test:3128',
-  http_proxy: 'http://egress.test:3128', https_proxy: 'http://egress.test:3128'
-}, 'the book egress is handed to the CLI in both header casings');
-assertDeep(serverTestHooks.annasCliProxyEnv({ BOOK_PROXY_URL: 'not a url' }), {},
-  'a malformed egress is dropped rather than failing every search');
-assertDeep(serverTestHooks.annasCliProxyEnv({ BOOK_PROXY_URL: 'file:///etc/passwd' }), {},
-  'a non-HTTP egress scheme is refused');
-assertEqual(
-  serverTestHooks.buildAnnasCliEnv({ secretKey: 'k', baseUrl: '' },
-    { PATH: '/bin', HTTPS_PROXY: 'http://corp:8080', BOOK_PROXY_URL: 'http://egress.test:3128' }).HTTPS_PROXY,
-  'http://egress.test:3128',
-  'the book-specific egress wins over a general proxy inherited from the environment');
-assertEqual(
-  'XANDRIO_TOKEN' in serverTestHooks.buildAnnasCliEnv({ secretKey: 'k', baseUrl: '' },
-    { PATH: '/bin', XANDRIO_TOKEN: 'secret', BOOK_PROXY_URL: 'http://egress.test:3128' }),
-  false, 'routing the CLI through the egress still withholds unrelated secrets');
-
-assertDeep(serverTestHooks.annasMcpSearchArgs('Moby Dick'), ['book-search', '--', 'Moby Dick'],
-  'Anna search uses the current annas-mcp book-search command');
-assertDeep(serverTestHooks.annasMcpSearchArgs('--version'), ['book-search', '--', '--version'],
-  'a query that looks like a flag stays a positional argument');
-const annasCliEnv = serverTestHooks.buildAnnasCliEnv(
-  { secretKey: 'synthetic-test-key' },
-  {
-    ANNAS_BASE_URL: 'https://stale.example',
-    ANNAS_CUSTOM_OPTION: 'kept',
-    PATH: '/usr/bin',
-    XANDRIO_TOKEN: 'server-admin-secret',
-    WEB_PUSH_VAPID_PRIVATE_KEY: 'vapid-secret',
-    PPQ_API_KEY: 'provider-secret',
-    SAFE_VALUE: 'unrelated'
-  }
-);
-assert(!Object.hasOwn(annasCliEnv, 'ANNAS_BASE_URL'),
-  'Anna CLI search leaves mirror selection to its automatic discovery');
-assertEqual(annasCliEnv.ANNAS_CUSTOM_OPTION, 'kept',
-  "Anna CLI search keeps the CLI's own ANNAS_* configuration");
-assertEqual(annasCliEnv.PATH, '/usr/bin', 'Anna CLI search keeps the variables needed to execute');
-// The CLI is a third-party binary. It previously received a copy of the entire
-// server environment, so every secret the server holds was handed to it on
-// every search. It gets its own namespace and nothing else.
-for (const leaked of ['XANDRIO_TOKEN', 'WEB_PUSH_VAPID_PRIVATE_KEY', 'PPQ_API_KEY', 'SAFE_VALUE']) {
-  assert(!Object.hasOwn(annasCliEnv, leaked),
-    `Anna CLI search withholds ${leaked} from the external binary`);
-}
-assertEqual(serverTestHooks.annasMcpExecutable({}, {
-  homeDir: '/Users/reader',
-  existsSync: candidate => candidate === '/Users/reader/.local/bin/annas-mcp'
-}), '/Users/reader/.local/bin/annas-mcp',
-'Anna search finds a user-local CLI when a service PATH omits it');
-assertEqual(serverTestHooks.annasMcpExecutable({ ANNAS_MCP_BIN: '/srv/bin/annas-mcp' }, {
-  homeDir: '/Users/reader', existsSync: () => false
-}), '/srv/bin/annas-mcp', 'Anna search honors an explicit CLI path');
 
 (() => {
   // 4a. Single result
@@ -2057,7 +1968,7 @@ pendingAsyncTests.push((async () => {
 
 pendingAsyncTests.push((async () => {
   const trustedIdentity = serverTestHooks.downloadImportCommand({
-    hash: 'trusted-work-download',
+    hash: 'trusted-work-download', source: 'zlibrary', zlibId: '9003',
     filename: 'out-of-the-silent-planet.epub',
     title: 'Out of the Silent Planet',
     author: 'C. S. Lewis',
@@ -2071,7 +1982,7 @@ pendingAsyncTests.push((async () => {
     'Download import preserves a trusted grouped-work identity for cover resolution'
   );
   const untrustedIdentity = serverTestHooks.downloadImportCommand({
-    hash: 'untrusted-work-download',
+    hash: 'untrusted-work-download', source: 'zlibrary', zlibId: '9003',
     filename: 'untrusted.epub',
     title: 'Untrusted Work',
     openLibraryWorkKey: '/works/OL99999W',
@@ -2097,7 +2008,7 @@ pendingAsyncTests.push((async () => {
     'Server rejects a constituent volume despite a forged matching client fallback-group ID'
   );
   const compatible = serverTestHooks.downloadImportCommand({
-    ...hemingwayCrossSourceResults[3],
+    ...hemingwayCrossSourceResults[3], source: 'internetarchive', iaIdentifier: 'complete', iaFile: 'complete.epub',
     filename: 'complete-works.epub',
     alternatives: [hemingwayCrossSourceResults[4]]
   });
@@ -2112,7 +2023,7 @@ pendingAsyncTests.push((async () => {
 // fetched from Anna's Archive while the record said the requested source.
 pendingAsyncTests.push((async () => {
   const md5 = 'b'.repeat(32);
-  for (const source of ['gutenberg', 1, 'upload']) {
+  for (const source of ['gutenberg', 1, 'upload', 'annas', undefined, null, '']) {
     let thrown;
     try {
       serverTestHooks.downloadImportCommand({ hash: md5, filename: 'x.epub', title: 'X', source });
@@ -2143,7 +2054,7 @@ pendingAsyncTests.push((async () => {
     ]
   });
   assertEqual(gutenbergCommand.downloadSource, 'gutenberg', 'a complete Gutenberg download records Gutenberg');
-  assertEqual(gutenbergCommand.alternatives.map(alternative => alternative.source).join(','), 'annas',
+  assertEqual(gutenbergCommand.alternatives.map(alternative => alternative.source).join(','), '',
     'alternatives with an unknown or incomplete source are dropped, not fetched from Anna\'s Archive');
 })());
 
@@ -2151,14 +2062,14 @@ pendingAsyncTests.push((async () => {
   const failure = new Error('alternative provider rejected download');
   let attemptedDestination;
   const command = serverTestHooks.downloadImportCommand({
-    hash: `primary-cleanup-${process.pid}-${Date.now()}`,
+    hash: `primary-cleanup-${process.pid}-${Date.now()}`, source: 'zlibrary', zlibId: '9003',
     filename: 'primary.epub',
     title: 'Primary Cleanup',
     alternatives: [{
       hash: `alternative-cleanup-${process.pid}-${Date.now()}`,
       format: 'epub',
       title: 'Alternative Cleanup',
-      source: 'annas'
+      source: 'zlibrary', zlibId: '9002'
     }]
   }, {
     download: async (_alternative, destination) => {
@@ -2531,8 +2442,8 @@ section('21. Error responses and bounded caches');
     let failed = false;
     try {
       await serverTestHooks.acquireDownloadSource(
-        { source: 'annas', hash: 'selected-annas-edition', title: 'Private query', author: 'Private author' },
-        '/tmp/unused-annas-download.epub',
+        { source: 'zlibrary', zlibId: '9003', hash: 'selected-zlib-edition', title: 'Private query', author: 'Private author' },
+        '/tmp/unused-zlib-download.epub',
         () => {},
         { download: async selection => {
           providerCalls.push(selection);
@@ -2542,9 +2453,9 @@ section('21. Error responses and bounded caches');
     } catch {
       failed = true;
     }
-    assert(failed, 'a failed Anna acquisition is returned to the caller for an explicit retry');
-    assertEqual(providerCalls.length, 1, 'a failed Anna acquisition does not silently contact another provider');
-    assertEqual(providerCalls[0].source, 'annas', 'the only attempted provider is the user-selected source');
+    assert(failed, 'a failed Z-Library acquisition is returned to the caller for an explicit retry');
+    assertEqual(providerCalls.length, 1, 'a failed Z-Library acquisition does not silently contact another provider');
+    assertEqual(providerCalls[0].source, 'zlibrary', 'the only attempted provider is the user-selected source');
   })());
 
   pendingAsyncTests.push((async () => {

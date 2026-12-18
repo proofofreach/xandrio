@@ -13,7 +13,7 @@ const { registerPreferencesRoutes } = require('../lib/routes/preferences-routes'
   const output = path.resolve(__dirname, '../output/playback-processing');
   await fs.mkdir(output, { recursive: true });
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'xandrio-configuration-rate-'));
-  const file = path.join(temp, 'annas.json');
+  const file = path.join(temp, 'zlibrary.json');
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -22,22 +22,23 @@ const { registerPreferencesRoutes } = require('../lib/routes/preferences-routes'
   });
   let writes = 0;
   registerPreferencesRoutes(app, {
-    annasAuthFile: file,
     configurationRateLimitMax: 2,
     configurationRateLimitWindowMs: 1000,
-    getAnnasConfig: () => fsSync.existsSync(file) ? JSON.parse(fsSync.readFileSync(file, 'utf8')) : {},
-    validateAnnasOrigin: async () => 'https://annas-archive.li',
-    saveJSON: async (target, value) => { writes++; await fs.writeFile(target, JSON.stringify(value)); }
+    zlibrary: {
+      connect: async () => { writes++; await fs.writeFile(file, '{}'); return { configured: true }; },
+      disconnect: async () => { await fs.rm(file, { force: true }); return { configured: false }; },
+      getStatus: async () => ({ configured: fsSync.existsSync(file) })
+    }
   });
   const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const evidence = [];
   let passed = false;
-  async function request(method, pathname = '/api/annas/configure', role = 'admin') {
+  async function request(method, pathname = '/api/zlibrary/configure', role = 'admin') {
     const response = await fetch(`${origin}${pathname}`, {
       method,
       headers: { 'content-type': 'application/json', 'x-fixture-role': role },
-      body: method === 'POST' ? JSON.stringify({ secretKey: 'fixture-key' }) : undefined
+      body: method === 'POST' ? JSON.stringify({ email: 'test@example.test', password: 'fixture' }) : undefined
     });
     const item = { method, pathname, role, status: response.status, retryAfter: response.headers.get('retry-after') };
     evidence.push(item); await response.arrayBuffer(); return item;
@@ -54,7 +55,7 @@ const { registerPreferencesRoutes } = require('../lib/routes/preferences-routes'
     assert(Number(blocked.retryAfter) > 0);
     assert.equal(writes, 1); assert(!fsSync.existsSync(file), 'a rejected save must not touch disk');
     assert.equal((await request('DELETE')).status, 429);
-    assert.equal((await request('GET', '/api/annas/status')).status, 200);
+    assert.equal((await request('GET', '/api/zlibrary/status')).status, 200);
     await new Promise(resolve => setTimeout(resolve, 1100));
     assert.equal((await request('POST')).status, 200);
     assert.equal(writes, 2); passed = true;

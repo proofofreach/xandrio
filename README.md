@@ -29,13 +29,12 @@ For Docker Compose, copy `.env.template` to `.env`, set `XANDRIO_TOKEN`, then ru
 
 - Node.js 24 LTS and npm 11
 - ffmpeg, unzip, and Poppler utilities
-- Chromium installed through Playwright for the Anna fallback
 - OCRmyPDF and Tesseract only when OCR is enabled for scanned PDFs
 - A local Python/model host only when using Kokoro or Chatterbox
 
 ## Providers and rights status
 
-Xandrio preserves every supported import path. The UI labels provider results so an operator can distinguish an upload, a source with reported rights metadata, a source with unverified rights status, and an operator-configured catalog. Those labels are not legal conclusions.
+The UI labels provider results so an operator can distinguish an upload, a source with reported rights metadata, a source with unverified rights status, and an operator-configured catalog. Those labels are not legal conclusions.
 
 | Source | Status | Configuration |
 | --- | --- | --- |
@@ -43,13 +42,13 @@ Xandrio preserves every supported import path. The UI labels provider results so
 | Standard Ebooks | Rights metadata available | Built-in source when reachable |
 | Project Gutenberg | Rights metadata available | Built-in source when enabled |
 | Internet Archive | Rights status unverified | Built-in source |
-| Anna's Archive | Rights status unverified | Optional secret key; provider acknowledgement required |
-| Z-Library | Rights status unverified | Anonymous search; account connection required for downloads |
+| Anna's Archive | Deprecated | Existing imports remain available. Search and new imports are disabled. |
+| Z-Library | Rights status unverified | Connect in Settings → Sources. Some mirrors require sign-in for search. |
 | OPDS | Operator-configured catalog | Configure the catalog and its credentials if needed |
 
-Providers are independent services. Their terms, availability, accounts, rate limits, and rights status can change. Sources with unverified rights status are disabled on a new instance until the operator separately enables them. A provider can be left unconfigured or excluded without disabling upload or any other provider. Anna browser search is disabled by default and runs only after its primary search returns no results when the operator sets `ANNAS_BROWSER_SEARCH_MODE=permitted`. It uses automation-fingerprint compatibility measures, can fail when upstream defenses change, does not solve interactive challenges, and must be enabled only when the operator has confirmed automated access is permitted.
+Providers are independent services. Their terms, availability, accounts, rate limits, and rights status can change. Sources with unverified rights status are disabled on a new instance until the operator separately enables them. A provider can be left unconfigured or excluded without disabling upload or any other provider.
 
-Xandrio does not include ebook DRM-removal functionality and rejects known DRM-protected Kindle imports. It does not provide project accounts, shared credentials, provider proxies, or content mirrors. Anna keys are managed in Settings, which is also the recommended path — a key entered there travels over TLS into the server's private auth file and never lands in shell history or terminal transcripts. A Settings key takes precedence over `ANNAS_SECRET_KEY`; removing it falls back to the environment key until that is deleted from `.env`. Neither action rotates or revokes a provider-side key.
+Xandrio does not include ebook DRM-removal functionality and rejects known DRM-protected Kindle imports. It does not provide project accounts, shared credentials, provider proxies, or content mirrors.
 
 ## Narration and voice references
 
@@ -77,7 +76,7 @@ Book Guides are disabled by default. V1 is for explicitly tagged English nonfict
 
 ## Configuration
 
-Copy [`.env.template`](.env.template) to `.env` and set only the features you use. `ANNAS_SECRET_KEY` is optional. The default Anna origin is allowed automatically; an operator-selected mirror must also appear in `ANNAS_ALLOWED_ORIGINS` so a browser client cannot redirect the fallback toward an internal service. Z-Library credentials are entered in Settings; a successful connection retains session data, not the submitted password. Search resolves only high-confidence cross-source work aliases; operators can temporarily set `SEARCH_WORK_GROUPING_MODE=exact` to disable typo and publisher/imprint alias resolution. The standard container defaults to Edge and disables local engine auto-start.
+Copy [`.env.template`](.env.template) to `.env` and set only the features you use. Choose a trusted Z-Library account origin with `ZLIBRARY_BASE_URL` if the default is unavailable. Connect in Settings → Sources. Only that origin receives the saved session. Changing origins requires a new login. See [search provider status](docs/SEARCH_PROVIDER_STATE.md) for cache behavior and legacy Anna key removal. Search resolves only high-confidence cross-source work aliases; operators can temporarily set `SEARCH_WORK_GROUPING_MODE=exact` to disable typo and publisher/imprint alias resolution. The standard container defaults to Edge and disables local engine auto-start.
 
 Common controls include `PORT`, `HOST`, `XANDRIO_TOKEN`, provider timeouts, upload/OCR limits, and local-engine URLs. The template is the current configuration reference.
 

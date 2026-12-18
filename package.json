@@ -122,6 +122,7 @@
     "verify:library-data-lifecycle": "node scripts/verify-library-data-lifecycle-e2e.js",
     "verify:settings-ordering": "node scripts/verify-settings-ordering-e2e.js",
     "verify:book-speed-races": "node scripts/verify-book-speed-races-e2e.js",
+    "verify:search-zlibrary": "node scripts/verify-zlibrary-search-e2e.js",
     "verify:search-import": "node scripts/verify-search-import-e2e.js",
     "verify:search-request-lifecycle": "node scripts/verify-search-request-lifecycle-e2e.js",
     "verify:search-resource-lifecycle": "node scripts/verify-search-resource-lifecycle-e2e.js",

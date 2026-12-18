@@ -394,10 +394,9 @@ async function trackDownloadFileHandle(run) {
       verifiedAt: '2026-01-01T00:00:00.000Z'
     }));
     const status = await client.getStatus();
-    assert.equal(status.state, 'connected');
-    assert.equal(mock.calls[0].url, 'https://z-library.test/eapi/user/profile');
-    assert.equal(mock.calls.some(call => call.url.startsWith('https://attacker.test/')), false);
-    assert.equal(JSON.parse(await fs.readFile(authFile, 'utf8')).baseUrl, 'https://z-library.test');
+    assert.equal(status.state, 'disconnected');
+    assert.equal(mock.calls.length, 0, 'neither the untrusted host nor a replacement receives the old token');
+    assert.equal(JSON.parse(await fs.readFile(authFile, 'utf8')).baseUrl, 'https://attacker.test');
     await fs.rm(directory, { recursive: true, force: true });
   });
 
@@ -478,7 +477,6 @@ async function trackDownloadFileHandle(run) {
     // that could only ever return zero results.
     const mock = queuedFetch(
       json({ message: 'down' }, 503),
-      json({ message: 'down' }, 503),
       json({ success: 1, books: [] }),
       json({ success: 1, books: [{ id: '5', hash: 'a'.repeat(32), title: 'Dracula', author: 'Stoker', extension: 'epub' }] })
     );
@@ -494,6 +492,50 @@ async function trackDownloadFileHandle(run) {
     assert.equal(searchHosts[searchHosts.length - 1], 'https://z-library.test',
       'the second search starts from the configured host rather than the unproven fallback');
     await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  await test('anonymous search deduplicates exact requests and isolates cached rows, limits and formats', async () => {
+    const response = () => json({ books: [{ id: 1, title: 'Dracula', hash: 'book', identifier: '9780316284820' }] });
+    const mock = queuedFetch(response(), response(), response());
+    const { client, directory } = await tempClient(mock.fetchImpl);
+    try {
+      const [first, other] = await Promise.all([client.search(' Dracula '), client.search('Dracula')]);
+      first[0].isbn.length = 0;
+      assert.equal(other[0].isbn.length, 1);
+      assert.equal((await client.search('Dracula'))[0].isbn.length, 1);
+      assert.equal(mock.calls.length, 1);
+      await client.search('Dracula', { limit: 1 });
+      await client.search('Dracula', { extensions: ['pdf'] });
+      assert.equal(mock.calls.length, 3);
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+  });
+
+  await test('a failed API can recover through domain discovery on a responsive fallback', async () => {
+    const mock = queuedFetch(
+      new Response('<html>Unavailable</html>', { status: 513 }),
+      json({ success: 0, error: 'Unavailable' }, 503),
+      json({ domains: ['localhost', 'discovered.test'] }),
+      json({ books: [{ id: 7, title: 'Dracula', hash: 'book' }] })
+    );
+    const { client, directory } = await tempClient(mock.fetchImpl, { fallbackBaseUrls: ['https://backup.test'] });
+    try {
+      assert.equal((await client.search('Dracula'))[0].title, 'Dracula');
+      assert.equal(mock.calls[2].url, 'https://backup.test/eapi/info/domains');
+      assert.equal(mock.calls[3].url, 'https://discovered.test/eapi/book/search');
+      assert.ok(mock.calls.every(call => !call.options.headers.Cookie));
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+  });
+
+  await test('a search deadline aborts all outstanding requests including stalled responses', async () => {
+    const calls = [];
+    const { client, directory } = await tempClient(async (_url, options) => {
+      calls.push(options.signal);
+      return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason)));
+    }, { searchTimeoutMs: 40, requestTimeoutMs: 1000, fallbackBaseUrls: ['https://backup.test'] });
+    try {
+      await assert.rejects(client.search('deadline'), error => error.code === 'ZLIB_TIMEOUT');
+      assert.ok(calls.length === 1 && calls.every(signal => signal.aborted));
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
   });
 
   await test('authenticated profile checks never send the session to an alternate origin', async () => {

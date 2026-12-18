@@ -277,6 +277,47 @@ function payload(title) {
       await page.locator('#download-error').waitFor();
       assert.match(await page.locator('#download-error').innerText(), /Check catalog access in Settings/);
     });
+    for (const width of [390, 1280]) {
+      await check(`retired source is dropped and a login refusal opens Sources at ${width}px`, async page => {
+        const contacted = [];
+        page.on('request', request => { if (request.url().includes('/api/annas/')) contacted.push(request.url()); });
+        await page.setViewportSize({ width, height: 844 });
+        await page.route('**/api/settings/client', route => route.fulfill({
+          json: { settings: { defaultSearchSources: ['annas', 'zlibrary'] } }
+        }));
+        await page.route('**/api/search/sources', route => route.fulfill({
+          json: { sources: [...sources, { id: 'zlibrary', label: 'Z-Library', configured: true, enabled: true }] }
+        }));
+        await page.route('**/api/zlibrary/status', route => route.fulfill({ json: { state: 'disconnected' } }));
+        await page.route('**/api/search', route => {
+          contacted.push(route.request().postDataJSON().sources);
+          return route.fulfill({ json: { works: [], sourceStatus: {
+            zlibrary: { ok: false, errorCode: 'ZLIB_SEARCH_LOGIN_REQUIRED' }
+          } } });
+        });
+        await page.goto(`${origin}/?sources=annas,zlibrary#/search`);
+        await page.locator('[data-search-source="zlibrary"][aria-pressed="true"]').waitFor({ state: 'attached' });
+        assert.equal(await page.locator('[data-search-source="annas"], [data-provider="annas"], #annas-form').count(), 0);
+        await page.locator('#search-input').fill('Pride and Prejudice');
+        await page.locator('#search-input').press('Enter');
+        const action = page.getByRole('button', { name: 'Open Z-Library account', exact: true });
+        await action.waitFor();
+        await page.screenshot({ path: path.join(output, `${phase}-login-${width}.png`) });
+        await action.click();
+        await page.waitForURL(/#\/settings\/sources$/);
+        const row = page.locator('[data-provider="zlibrary"]');
+        await page.locator('#zlib-account[open] #zlib-email').waitFor({ timeout: 3000 });
+        await page.waitForFunction(() => {
+          const field = document.querySelector('#zlib-email').getBoundingClientRect();
+          return field.top > 0 && field.bottom < innerHeight - 60;
+        }, null, { timeout: 3000 });
+        assert.match(await row.innerText(), /linked to the connected account/);
+        assert.equal(await row.locator('input').isChecked(), true);
+        assert.deepEqual(contacted, [['zlibrary']]);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.screenshot({ path: path.join(output, `${phase}-sources-${width}.png`) });
+      });
+    }
     await check('idle results do not announce an import that never started', async page => {
       await submit(page, 'Available book'); await page.locator('.result-card-title').waitFor();
       assert.equal(await page.locator('[data-result-import-status]').isVisible(), false);

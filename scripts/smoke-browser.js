@@ -268,7 +268,6 @@ async function installBrowserFixtures(page) {
       sources: [
         { id: 'standardebooks', label: 'Standard Ebooks', configured: true },
         { id: 'gutenberg', label: 'Project Gutenberg', configured: true },
-        { id: 'annas', label: "Anna's Archive", configured: true },
         { id: 'zlibrary', label: 'Z-Library', configured: false },
         { id: 'internetarchive', label: 'Internet Archive', configured: true }
       ]
@@ -282,11 +281,11 @@ async function installBrowserFixtures(page) {
       });
       const hemingwayVersions = [
         { ...result('search-hemingway', 'Complete Works of Ernest Hemingway', 'Ernest Hemingway', 'zlibrary', '/works/hemingway', 2022), publisher: 'Delphi Classics', fallbackGroupId: 'fallback-hemingway-full' },
-        { ...result('search-hemingway-alt', 'Delphi Complete Works of Ernest Hemingway', 'Ernest Hemingway', 'annas', '/works/hemingway', 2019), publisher: 'Delphi Classics', fallbackGroupId: 'fallback-hemingway-full' },
+        { ...result('search-hemingway-alt', 'Delphi Complete Works of Ernest Hemingway', 'Ernest Hemingway', 'internetarchive', '/works/hemingway', 2019), publisher: 'Delphi Classics', fallbackGroupId: 'fallback-hemingway-full' },
         { ...result('search-hemingway-mobi', 'Complete Works of Ernest Hemingway', 'Ernest Hemingway', 'zlibrary', '/works/hemingway', 2018), format: 'MOBI', publisher: 'Delphi Classics', fallbackGroupId: 'fallback-hemingway-full' },
-        { ...result('search-hemingway-azw3', 'Complete Works of Ernest Hemingway (Delphi Classics)', 'Ernest Hemingway', 'annas', '/works/hemingway', 2017), format: 'AZW3', publisher: 'Delphi Classics', fallbackGroupId: 'fallback-hemingway-full' },
+        { ...result('search-hemingway-azw3', 'Complete Works of Ernest Hemingway (Delphi Classics)', 'Ernest Hemingway', 'internetarchive', '/works/hemingway', 2017), format: 'AZW3', publisher: 'Delphi Classics', fallbackGroupId: 'fallback-hemingway-full' },
         { ...result('search-hemingway-epub-2', 'Delphi Complete Works of Ernest Hemingway (Illustrated)', 'Ernest Hemingway', 'zlibrary', '/works/hemingway', 2016), publisher: 'Delphi Classics', fallbackGroupId: 'fallback-hemingway-full' },
-        { ...result('search-hemingway-abridged', 'Complete Works of Ernest Hemingway (Abridged Edition)', 'Ernest Hemingway', 'annas', '/works/hemingway', 2015), publisher: 'Delphi Classics', fallbackGroupId: 'fallback-hemingway-abridged' }
+        { ...result('search-hemingway-abridged', 'Complete Works of Ernest Hemingway (Abridged Edition)', 'Ernest Hemingway', 'internetarchive', '/works/hemingway', 2015), publisher: 'Delphi Classics', fallbackGroupId: 'fallback-hemingway-abridged' }
       ];
       const seedWorks = [
         { id: 'work-hemingway', title: 'Complete Works of Ernest Hemingway', author: 'Ernest Hemingway', editions: hemingwayVersions, isBestMatch: false },
@@ -300,7 +299,7 @@ async function installBrowserFixtures(page) {
           id: `work-fixture-${index + 1}`,
           title,
           author,
-          editions: [result(`search-fixture-${index + 1}`, title, author, 'annas', `/works/fixture-${index + 1}`, 2021)],
+          editions: [result(`search-fixture-${index + 1}`, title, author, 'internetarchive', `/works/fixture-${index + 1}`, 2021)],
           isBestMatch: false
         };
       });
@@ -317,7 +316,7 @@ async function installBrowserFixtures(page) {
       const responseWorks = searchPayload.query === 'short smoke' ? works.slice(0, 17) : works;
       const sourceStatus = {
         gutenberg: { id: 'gutenberg', label: 'Project Gutenberg', ok: true, count: 1 },
-        annas: { id: 'annas', label: "Anna's Archive", ok: true, count: 25 }
+        internetarchive: { id: 'internetarchive', label: 'Internet Archive', ok: true, count: 25 }
       };
       if (searchPayload.query === 'source issue smoke') {
         sourceStatus.standardebooks = {

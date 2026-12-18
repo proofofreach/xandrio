@@ -22,8 +22,8 @@ function assertEqual(actual, expected, message) {
 console.log('\n━━━ Client settings ━━━');
 
 assertEqual(
-  sanitizeClientSettings({ defaultSearchSources: ['annas', 'internetarchive', 'annas', 'invalid'] }).defaultSearchSources,
-  ['annas', 'internetarchive'],
+  sanitizeClientSettings({ defaultSearchSources: ['annas', 'internetarchive', 'internetarchive', 'annas', 'invalid'] }).defaultSearchSources,
+  ['internetarchive'],
   'search source defaults are whitelisted and deduplicated'
 );
 assertEqual(
