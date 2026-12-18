@@ -17,6 +17,7 @@ import { loadClientSettings, getSkipInterval, isSmartRewindEnabled, isRollingOff
 import { initLibrary, loadLibrary, cacheBookMeta, getRecentInProgress, getLibraryBook } from './js/views/library.js';
 import { initShell, openUploadSection } from './js/ui/shell.js';
 import { initSearch } from './js/views/search.js';
+import { initImportActivity } from './js/features/import-activity.js';
 import { initSettings } from './js/views/settings.js';
 import { initStats } from './js/views/stats.js';
 import { initBookGuide, openBookGuide, refreshGuideState } from './js/views/book-guide.js';
@@ -1452,6 +1453,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     openGuide: openBookGuide,
     isBookOpen: (bookId) => currentBook?.id === bookId,
   });
+
+  // Search can start early, but a restored import's Open button needs the
+  // player, shell and router ready to handle the first click together.
+  initImportActivity({ openBook, loadLibrary });
 
   initBookmarks({
     containerId: 'chapter-sheet-bookmarks',
