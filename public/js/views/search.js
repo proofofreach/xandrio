@@ -1,7 +1,6 @@
 import { API_BASE, apiGet, apiSend, getCurrentUser, syncHeaders } from '../api.js';
 import { formatApiDetails, escapeHTML, safeAttr, encodeState, decodeState } from '../util/format.js';
-import { loadLibrary } from './library.js';
-import { activeImport, beginImport, initImportActivity, latestImport } from '../features/import-activity.js';
+import { activeImport, beginImport, latestImport } from '../features/import-activity.js';
 import { onActivate } from '../ui/keys.js';
 import { trapFocus } from '../ui/focus-trap.js';
 import { getDefaultSearchSources } from '../client-settings.js';
@@ -1475,7 +1474,6 @@ function handleDropZoneDrop(event) {
 
 export function initSearch(options = {}) {
   deps = options;
-  initImportActivity({ openBook: deps.openBook, loadLibrary });
   searchInput = document.getElementById('search-input');
   searchBtn = document.getElementById('search-btn');
   searchResults = document.getElementById('search-results');

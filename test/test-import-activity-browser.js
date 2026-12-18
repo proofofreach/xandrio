@@ -209,6 +209,14 @@ async function verifyCompletedImportActions(browser, environment, viewport) {
   });
   const page = await context.newPage();
   try {
+    if (viewport.width >= 1200) {
+      // A finished import can arrive before startup finishes loading the
+      // offline index. Open it at the first opportunity on a slow startup.
+      await page.route('**/offline-device.mjs*', async route => {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        await route.continue();
+      }, { times: 1 });
+    }
     await page.route('**/api/imports', route => route.fulfill({ json: { jobs: [{
       jobId: 'job-open', title: 'The Meridian Line', status: 'complete',
       result: { success: true, bookId: 'scn-meridian' }
