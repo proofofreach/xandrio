@@ -11,6 +11,31 @@ Legacy keys remain inactive. An administrator can remove the local key with
 `DELETE /api/annas/configure`. Remove any `ANNAS_SECRET_KEY` separately from
 the server environment. Neither action revokes a key at the provider.
 
+## Ocean of PDF and WeLib
+
+After an operator enables unverified sources, select either site in **Find →
+Filters → Libraries**. To include it in future searches, turn on **Search by
+default** in **Settings → Sources**. Removing that selection stops default
+searches. Disabling unverified sources blocks server searches and downloads.
+The API also requires an explicit source ID, `oceanofpdf` or `welib`.
+
+Both connectors read public web pages on demand. Neither site provides a
+supported integration contract here. Ocean of PDF lists EPUB and PDF versions.
+WeLib lists one primary format per file. Use **Any Language** for listings
+that omit the language. An import uses the selected site's own download link
+or form and the normal book validation pipeline. WeLib downloads also have
+to match the selected file's MD5.
+
+Sites can require an interactive check or refuse the server request. Find
+keeps results from other sources and offers links that open the same search
+in a new tab. A browser check applies only in that browser. To import a file
+you have permission to use, save it there and choose **Add file** in Find.
+Xandrio records this as a file upload. No reader session returns to the server.
+
+Run `node scripts/verify-web-catalogs-e2e.js` to exercise the real app against
+simulated catalog responses and a generated EPUB. The report and screenshots
+are in `output/web-catalogs/`. Set `CATALOG_BROWSER=webkit` to test WebKit.
+
 ## Z-Library
 
 Enable unverified sources only after reviewing the operator notice. Connect
