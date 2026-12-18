@@ -333,10 +333,13 @@ function payload(title, source = 'gutenberg') {
         });
         await page.goto(`${origin}/?sources=zlibrary#/search`);
         await page.locator('[data-search-source="zlibrary"][aria-pressed="true"]').waitFor({ state: 'attached' });
-        await page.locator('#search-input').fill('Pride and Prejudice');
+        await page.locator('#search-input').fill('Pride & Prejudice #1');
         await page.locator('#search-input').press('Enter');
         const action = page.getByRole('button', { name: 'Search Internet Archive' });
         await action.waitFor();
+        assert.equal(await page.locator('#search-results iframe, #search-results a[href^="http"]').count(), 0);
+        assert.equal(page.context().pages().length, 1, 'search stays inside Xandrio');
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         assert.equal(contacted.length, 1);
         await page.screenshot({ path: path.join(output, `${phase}-degraded-${width}.png`) });
         await action.click();
