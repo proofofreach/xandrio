@@ -1503,6 +1503,31 @@ function importCandidatePaths({ id, originalName, sourcePath, acquirePath }) {
   return paths;
 }
 
+// Limit optional catalog traffic independently from active imports. Do not
+// retain the book lock during a remote lookup or overwrite a newer record.
+const importDetailsGate = new ConcurrencyGate(CONCURRENCY_LIMITS.metadata, { name: 'import-details' });
+async function enrichAfterImport(record, seed) {
+  const release = importDetailsGate.tryAcquire();
+  if (!release) return;
+  try {
+    const details = await enrichBookMetadata(seed.title, seed.author);
+    await updateJSON(BOOKS_FILE, books => {
+      const book = books[record.id];
+      if (!book || book.addedAt !== record.addedAt || book.title !== record.title ||
+          book.author !== record.author || book.metadataRefreshed || book.calibre) return jsonStore.SKIP_SAVE;
+      const patch = {};
+      if (!book.description && details.description) patch.description = cleanBookDescription(details.description);
+      if (!book.publisher && details.publisher) patch.publisher = details.publisher;
+      if (!book.publishedDate && details.publishedDate) patch.publishedDate = details.publishedDate;
+      if (!book.subjects?.length && details.subjects?.length) patch.subjects = details.subjects;
+      if (!Object.keys(patch).length) return jsonStore.SKIP_SAVE;
+      Object.assign(book, patch);
+    });
+  } finally {
+    release();
+  }
+}
+
 const bookImporter = createBookImporter({
   normalizeBook: ({ sourcePath, originalName, id }) => normalizeBookFile(sourcePath, originalName, id),
   // An alternative download candidate is probed by writing it to its own
@@ -1537,6 +1562,7 @@ const bookImporter = createBookImporter({
   metadata: {
     resolveSeed: resolveMetadataSeed,
     enrich: enrichBookMetadata,
+    enrichAfterImport,
     trustedTitle: trustedEnrichedTitle,
     isGarbageTitle,
     isGarbageAuthor,
@@ -1553,7 +1579,13 @@ const bookImporter = createBookImporter({
     publishedYear: publishedYearFromMetadata
   },
   inferGutenbergId: inferGutenbergIdFromBook,
-  ensureBookCover,
+  // Preserve an uploaded EPUB's own cover. Other artwork is already loaded
+  // by the shared cover endpoint when the shelf or player requests it.
+  ensureBookCover: async book => {
+    if (book.downloadSource !== 'upload' || getBookFormatFromName(book.path) !== 'epub') return;
+    const steps = coverSourceSteps(book, 'epub', false).filter(step => step.id === 'embedded');
+    return ensureBookCover(book, { steps });
+  },
   persistBook: async record => {
     let existingBook = null;
     await updateJSON(BOOKS_FILE, books => {
@@ -3068,6 +3100,30 @@ app.post('/api/search', async (req, res) => {
     res.once('close', () => controller.abort());
     const searchContext = { language: normalizeLanguageCode(language), sources: selectedSources,
       signal: controller.signal, resolveQueryIdentity: resolveSearchIdentity };
+    const stream = req.get('accept')?.split(',').some(type => type.trim() === 'application/x-ndjson');
+    const sendWorks = (data, partial = false) => {
+      if (!res.headersSent) res.set({
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'private, no-store, no-transform',
+        'X-Accel-Buffering': 'no'
+      });
+      res.write(JSON.stringify({
+        works: data.works, sourceStatus: data.sourceStatus, partial,
+        searchIntent: data.searchIntent, searchCorrection: data.searchCorrection
+      }) + '\n');
+    };
+    // Older streaming clients only understand metadata patches. Clients that
+    // can reconcile editions get one early set, then the normal ranked union.
+    if (stream && selectedSources.length > 1 && req.get('X-Search-Progress') === 'sources') {
+      searchContext.onSource = async (term, { results, sourceStatus }) => {
+        if (res.headersSent) return;
+        const first = await buildCatalogSearchResponse({
+          query: term, requestedQuery: query, language: searchContext.language, results, sourceStatus,
+          projectEdition: edition => ({ ...edition, coverUrl: undefined })
+        });
+        if (first.works.length && !res.headersSent && !controller.signal.aborted) sendWorks(first, true);
+      };
+    }
     const providerSearch = await searchCatalogQuery({
       query,
       context: searchContext,
@@ -3094,23 +3150,20 @@ app.post('/api/search', async (req, res) => {
     };
     // When several providers have matches, resolve cross-catalog identities
     // before ranking. With one contributing source, stream usable rows first.
-    if (req.get('accept')?.split(',').some(type => type.trim() === 'application/x-ndjson') &&
-        new Set(input.results.map(result => result.source)).size === 1) {
+    if (res.headersSent) {
+      const complete = await buildCatalogSearchResponse(input);
+      if (controller.signal.aborted) return;
+      sendWorks(complete);
+      return res.end();
+    }
+    if (stream && new Set(input.results.map(result => result.source)).size === 1) {
       const initial = await buildCatalogSearchResponse({
         ...input, resolveOpenLibraryIdentity: undefined,
         projectEdition: edition => ({ ...edition, coverUrl: undefined })
       });
       if (controller.signal.aborted) return;
       if (!initial.works.length) return res.json(initial);
-      res.set({
-        'Content-Type': 'application/x-ndjson; charset=utf-8',
-        'Cache-Control': 'private, no-store, no-transform',
-        'X-Accel-Buffering': 'no'
-      });
-      res.write(JSON.stringify({
-        works: initial.works, sourceStatus: initial.sourceStatus,
-        searchIntent: initial.searchIntent, searchCorrection: initial.searchCorrection
-      }) + '\n');
+      sendWorks(initial);
       const enriched = await buildCatalogSearchResponse(input);
       if (controller.signal.aborted) return;
       const updates = enriched.results.map(({ source, hash, coverUrl, isbn, openLibraryWorkKey,
@@ -5469,7 +5522,8 @@ const shutdownController = createGracefulShutdown({
   isIdle: () => {
     const queue = ttsQueue.getQueueStatus();
     return requestConcurrencyLimiter.isIdle({ ignoreOpenEndedStreams: true }) &&
-      downloadImportGate.active === 0 && queue.active === 0 && bookGuideService.isIdle();
+      downloadImportGate.active === 0 && importDetailsGate.active === 0 &&
+      coverRefreshGate.active === 0 && queue.active === 0 && bookGuideService.isIdle();
   },
   cleanup: async ({ drained }) => {
     await offlineRecovery.close();
