@@ -298,6 +298,23 @@ same selected sources once. Successful correction is disclosed in
 
 Z-Library searches use the configured session only at its issuing origin. Other mirrors receive no account credentials. A guest refusal reports `ZLIB_SEARCH_LOGIN_REQUIRED`. An expired session reports `ZLIB_AUTH_EXPIRED`. During an outage `sourceStatus.zlibrary.cached` and `ok: false` can accompany previously retrieved results. See [search provider status](SEARCH_PROVIDER_STATE.md).
 
+If both a signed-in search and an unfiltered check for a known title return
+empty lists, the source reports `ZLIB_SEARCH_DEGRADED`. This does not require
+a new login. The search response can still contain matches from other sources.
+
+### Progressive results
+
+Send `Accept: application/x-ndjson, application/json` to request early results.
+Check the response content type. For `application/x-ndjson`, each line is one
+JSON object. The first contains `works`, `sourceStatus`, `searchIntent` and
+any `searchCorrection`. The second contains optional `updates` for covers and
+identifiers. Match each update by both `source` and `hash`. Keep the first
+results usable if the stream ends before the updates arrive.
+
+The default response is JSON. Empty searches, failures and searches with
+matches from multiple sources also use JSON so the server can finish
+cross-source grouping before it presents editions.
+
 ### Response — Success (200)
 
 Results are resolved by trusted Open Library work identity, exact canonical
