@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Internet Archive automatically searches title and creator fields. A
+  matching author from Open Library helps surface less popular editions.
 - Z-Library identifies Xandrio to the API and uses the connected account
   only on its issuing origin. Duplicate searches share a request. Slow
   mirrors get a bounded backup, and cached results are available during outages.
