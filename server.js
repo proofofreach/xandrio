@@ -756,6 +756,7 @@ const searchProviders = createSearchProviderRegistry({
   zlibrary,
   gutenberg,
   internetArchive,
+  webCatalogs: require('./lib/search-providers/web-catalogs'),
   opds,
   standardEbooks,
   searchFormats: SEARCH_FORMATS,
@@ -3069,7 +3070,7 @@ app.post('/api/search', async (req, res) => {
     }
     const availableSourceIds = new Set(searchProviders.providers().map(provider => provider.id));
     const requestedSources = sources === undefined
-      ? [...availableSourceIds]
+      ? [...availableSourceIds].filter(id => !searchProviders.get(id).explicitSelection)
       : [...new Set(sources.filter(source => typeof source === 'string' && availableSourceIds.has(source)))];
     if (requestedSources.length === 0) {
       return res.status(400).json({ error: 'Choose at least one search source' });
@@ -3228,6 +3229,8 @@ const DOWNLOAD_SOURCE_LABELS = Object.freeze({
   zlibrary: 'Z-Library',
   gutenberg: 'Project Gutenberg',
   internetarchive: 'Internet Archive',
+  oceanofpdf: 'Ocean of PDF',
+  welib: 'WeLib',
   standardebooks: 'Standard Ebooks'
 });
 
@@ -3256,6 +3259,18 @@ async function acquireDownloadSource(input, destination, progress, {
   const { hash, zlibId, gutenbergId, iaIdentifier, iaFile, downloadUrl } = input;
   progress(1, `Source: ${source}`);
   progress(2, `Downloading from ${DOWNLOAD_SOURCE_LABELS[source] || source}`);
+  if (source === 'oceanofpdf' || source === 'welib') {
+    try {
+      await download({ source, hash, url: input.url, format: input.format }, destination);
+      return destination;
+    } catch (error) {
+      if (error.code !== 'CATALOG_DOWNLOAD_UNAVAILABLE') throw error;
+      throw new BookImportError(error.message, {
+        statusCode: 502,
+        response: { code: error.code, error: error.message, suggestion: 'Open the book on the site, then add the saved file.' }
+      });
+    }
+  }
   if (source === 'zlibrary') {
     try {
       await download({ source, zlibId, hash }, destination);
