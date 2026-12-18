@@ -32,7 +32,7 @@ const OFFLINE_CONTRACT_MARKER = 'x-xandrio-offline-contract';
  * with OFFLINE_ROUTE_CONTRACT_VERSION instead of tying downloads to a build id.
  * This value MUST equal CACHE_VERSION in public/sw.js.
  */
-export const EXPECTED_OFFLINE_SW_VERSION = 'xandrio-v243';
+export const EXPECTED_OFFLINE_SW_VERSION = 'xandrio-v244';
 export const MINIMUM_OFFLINE_ROUTE_CONTRACT = 1;
 const BLOCK_OFFLINE_ROUTE_CONTRACT = 2;
 // A chapter is only ever invalidated after this many playback failures whose
@@ -3636,7 +3636,7 @@ async function cacheOfflineCover(book, signal) {
   return true;
 }
 
-export async function verifyOfflineEntry(cache, entry, scopeId = offlineScopeId(), { onChapterVerified = null } = {}) {
+export async function verifyOfflineEntry(cache, entry, scopeId = offlineScopeId(), { onChapterVerified = null, audit } = {}) {
   if (offlineState(entry) === 'incomplete' || !Array.isArray(entry?.chapterEntries)) return false;
   if (entry.mode === 'full' && !validTitleData(entry)) return false;
   if (entry.chapterEntries.length !== Number(entry.chapters)) return false;
@@ -3645,10 +3645,14 @@ export async function verifyOfflineEntry(cache, entry, scopeId = offlineScopeId(
     if (entry.titleData?.chapters?.[i]?.empty && !expected) continue;
     if (!expected?.variantKey || !expected.contentHash || !Number.isFinite(expected.size) || expected.size <= 0) return false;
     const request = offlineAudioRequest(entry.bookId, i, scopeId);
-    const response = await cache.match(request);
-    if (!response) return false;
     const needsBody = expected.bodyVerificationVersion !== OFFLINE_BODY_VERIFICATION_VERSION;
+    audit?.check();
+    if (!needsBody && audit?.urls?.has(request.url)) continue;
+    const response = await cache.match(request);
+    audit?.check();
+    if (!response) return false;
     const identity = await contentIdentity(response, { verifyBody: needsBody });
+    audit?.check();
     if (!canReuseChapter(expected, identity, expected.variantKey)) return false;
     expected.bodyVerificationVersion = OFFLINE_BODY_VERIFICATION_VERSION;
     await backfillContentIdentity(cache, request, response.headers, identity).catch(() => {});
@@ -3666,13 +3670,14 @@ export async function verifyOfflineEntry(cache, entry, scopeId = offlineScopeId(
   return true;
 }
 
-async function verifyOfflineEntryPresence(cache, entry, scopeId = offlineScopeId()) {
+async function verifyOfflineEntryPresence(cache, entry, scopeId, urls) {
   if (offlineState(entry) !== 'ready' || !Array.isArray(entry?.chapterEntries)) return false;
   if (entry.mode !== 'full' || !validTitleData(entry)) return false;
   if (entry.chapterEntries.length !== Number(entry.chapters)) return false;
   for (let i = 0; i < entry.chapterEntries.length; i++) {
     if (entry.titleData?.chapters?.[i]?.empty && !entry.chapterEntries[i]) continue;
-    if (!entry.chapterEntries[i] || !await cache.match(offlineAudioRequest(entry.bookId, i, scopeId))) {
+    const request = offlineAudioRequest(entry.bookId, i, scopeId);
+    if (!entry.chapterEntries[i] || (!urls?.has(request.url) && !await cache.match(request))) {
       return false;
     }
   }
@@ -3687,7 +3692,7 @@ async function pruneUnavailableChapterEntries(
   cache,
   bookId,
   scopeId,
-  { presenceOnly = false } = {}
+  { presenceOnly = false, audit } = {}
 ) {
   // A running transfer owns its title's cache entries and checks them itself.
   // An audit that read the manifest before the transfer replaced a chapter
@@ -3702,12 +3707,17 @@ async function pruneUnavailableChapterEntries(
     const expected = entry.chapterEntries[index];
     if (!expected) continue;
     const request = offlineAudioRequest(bookId, index, scopeId);
+    audit?.check();
+    if ((presenceOnly || expected.bodyVerificationVersion === OFFLINE_BODY_VERIFICATION_VERSION)
+      && audit?.urls?.has(request.url)) continue;
     const response = await cache.match(request);
+    audit?.check();
     const identity = response && !presenceOnly
       ? await contentIdentity(response, {
           verifyBody: expected.bodyVerificationVersion !== OFFLINE_BODY_VERIFICATION_VERSION
         })
       : null;
+    audit?.check();
     if (transferring()) return false;
     if (response && (presenceOnly || canReuseChapter(expected, identity, expected.variantKey))) {
       if (!presenceOnly && expected.bodyVerificationVersion !== OFFLINE_BODY_VERIFICATION_VERSION) {
@@ -3731,6 +3741,12 @@ async function pruneUnavailableChapterEntries(
   return true;
 }
 
+// A restored player can start streaming before the first play event. Treat
+// the entire open book as busy, including buffering and background playback.
+function deferManifestAudit() {
+  return document.hidden || Boolean(deps.getCurrentBook?.());
+}
+
 function scheduleOfflineManifestAudit() {
   if (manifestAudit) return manifestAudit;
   const sincePageStart = globalThis.performance?.now?.() ?? MANIFEST_AUDIT_SETTLE_MS;
@@ -3738,11 +3754,12 @@ function scheduleOfflineManifestAudit() {
   const settled = wait > 0 ? new Promise(resolve => setTimeout(resolve, wait)) : Promise.resolve();
   manifestAudit = settled
     .then(async () => {
+      if (deferManifestAudit()) return false;
       manifestAuditRunning = true;
       const startedAt = globalThis.performance?.now?.() ?? Date.now();
       telemetryMark('offline:audit-start', { urgent: true });
       try {
-        return await auditOfflineManifest();
+        return await auditOfflineManifest({ scheduled: true });
       } finally {
         manifestAuditRunning = false;
         telemetryMark('offline:audit-end', {
@@ -3769,7 +3786,7 @@ function persistChapterBodyVerification(scopeId, bookId, downloadedAt, index) {
 
 // Cache storage can evict entries independently of localStorage. Audit ready
 // manifests on render, but never download from the audit path.
-export async function auditOfflineManifest({ presenceOnly = false } = {}) {
+export async function auditOfflineManifest({ presenceOnly = false, scheduled = false } = {}) {
   if (!('caches' in window)) return false;
   const scope = offlineScopeId();
   const entries = Object.values(getOfflineManifest(scope))
@@ -3779,14 +3796,33 @@ export async function auditOfflineManifest({ presenceOnly = false } = {}) {
     ));
   if (entries.length === 0) return false;
   const cache = await caches.open(offlineCacheName(OFFLINE_AUDIO_CACHE, scope));
+  // Cache.match can materialize multi-megabyte responses in WebKit. For an
+  // eviction check, inventory request keys once. Recheck misses against the
+  // live cache before removing anything. Explicit integrity checks still
+  // read each chapter, as do upgrades for chapters never verified.
+  const audit = {
+    urls: null,
+    check() {
+      // Throw out of the scheduled pass. Returning false from verification
+      // would mark the interrupted download as damaged.
+      if (scheduled && (deferManifestAudit() || offlineScopeId() !== scope)) {
+        throw new DOMException('Offline audit interrupted', 'AbortError');
+      }
+    }
+  };
+  audit.check();
+  if ((scheduled || presenceOnly) && typeof cache.keys === 'function') {
+    audit.urls = new Set((await cache.keys()).map(request => request.url));
+  }
   let changed = false;
   for (const entry of entries) {
+    audit.check();
     if (entry.mode === 'rolling' || offlineState(entry) !== 'ready') {
       changed = await pruneUnavailableChapterEntries(
         cache,
         entry.bookId,
         scope,
-        { presenceOnly }
+        { presenceOnly, audit }
       ) || changed;
       continue;
     }
@@ -3806,10 +3842,12 @@ export async function auditOfflineManifest({ presenceOnly = false } = {}) {
       });
     }
     const valid = presenceOnly
-      ? await verifyOfflineEntryPresence(cache, entry, scope)
+      ? await verifyOfflineEntryPresence(cache, entry, scope, audit.urls)
       : await verifyOfflineEntry(cache, entry, scope, {
+          audit,
           onChapterVerified: index => persistChapterBodyVerification(scope, entry.bookId, entry.downloadedAt, index)
         });
+    audit.check();
     if (valid) {
       if (!presenceOnly && needsBodyVerificationUpgrade) {
         const latestManifest = getOfflineManifest(scope);
@@ -3844,7 +3882,7 @@ export async function auditOfflineManifest({ presenceOnly = false } = {}) {
         cache,
         entry.bookId,
         scope,
-        { presenceOnly }
+        { presenceOnly, audit }
       ) || changed;
     }
   }
