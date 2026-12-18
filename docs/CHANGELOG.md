@@ -23,9 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   mirrors get a bounded backup, and cached results are available during outages.
 - When one source finds books, readers can select an edition while covers and
   identifiers load. The results keep their order as details arrive.
-- Xandrio checks for a known title before reporting a signed-in Z-Library
-  search miss. During an outage, readers can retry on Internet Archive if
-  it is enabled.
+- When the signed-in Z-Library API returns no books even for a known title,
+  Xandrio automatically tries General Search on the server. If both fail,
+  readers can retry on Internet Archive where enabled.
 
 ### Removed
 
