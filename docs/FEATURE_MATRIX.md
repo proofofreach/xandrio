@@ -10,8 +10,8 @@ This matrix records the v1.1.0 release surface. Release preparation preserves ev
 | Source | Standard Ebooks public OPDS | Retained; enabled when reachable | Provider unit tests |
 | Source | Project Gutenberg | Retained; rights metadata available | Provider and server tests |
 | Source | Internet Archive | Retained; unverified-rights acknowledgement applies | Provider unit tests |
-| Source | Anna's Archive primary and browser fallback | Retained; optional configuration and unverified-rights acknowledgement apply | Provider, fallback, redaction, and server tests |
-| Source | Z-Library anonymous search and account download | Retained; unverified-rights acknowledgement applies | Provider, auth-state, quota, redaction, and server tests |
+| Source | Anna's Archive | Deprecated. Existing books retain provenance. | Retired route, source selection and download checks |
+| Source | Z-Library search and account download | Retained; unverified-rights acknowledgement applies | Provider, auth-state, quota, redaction, and server tests |
 | Source | Generic operator-configured OPDS | Retained | OPDS parser, registry, and client-settings tests |
 | Metadata | Deterministic cross-source work resolution, bounded title/creator typo handling, version ranking, fallback compatibility, cover lookup, provenance | Implemented | Resolver fixtures, catalog, query-correction, grouping, server fallback, browser, cover SSRF, metadata, and provenance tests |
 | Search | Work-first desktop grid and mobile shelf rows; sticky controls, modal filters, bounded misspelling ranking, and one disclosed catalog-validated retry after a healthy zero-result search | Implemented | Query orchestration, catalog ranking, metadata adapter, Pixel-sized browser geometry, focus, touch-target, mini-player clearance, and browser smoke tests |

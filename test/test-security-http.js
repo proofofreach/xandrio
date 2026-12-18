@@ -246,10 +246,11 @@ async function main() {
     const annasStatus = await request(server, {
       path: '/api/annas/status', headers: { Authorization: 'Bearer security-test-token' }
     });
-    test('documented Anna environment configuration is active but redacted', () => {
+    test('legacy Anna environment keys are inactive and redacted', () => {
       assert.strictEqual(annasStatus.status, 200);
       const status = JSON.parse(annasStatus.body);
-      assert.strictEqual(status.configured, true);
+      assert.strictEqual(status.configured, false);
+      assert.strictEqual(status.deprecated, true);
       assert.strictEqual(status.hasKey, true);
       assert(!annasStatus.body.includes('environment-test-secret'));
     });

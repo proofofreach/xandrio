@@ -21,6 +21,7 @@ async function test(name, fn) {
 (async () => {
   const dataDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'xandrio-data-dir-'));
   process.env.DATA_DIR = dataDir;
+  process.env.ZLIBRARY_BASE_URL = 'https://z-library.sk';
   try {
     await fsp.writeFile(path.join(dataDir, 'zlibrary-auth.json'), JSON.stringify({
       version: 2,

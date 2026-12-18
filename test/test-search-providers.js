@@ -257,7 +257,8 @@ async function testDownloadRefusesUnknownOrIncompleteSources() {
     assertEqual(error?.statusCode, 400, `refused ${JSON.stringify(selection.source)} download is a client error`);
   }
   assertEqual(calls.length, 0, 'a refused download contacts no provider, Anna\'s Archive included');
-  assertEqual(registry.resolveDownloadSource({ hash: md5 }), 'annas', 'an absent source still defaults to Anna\'s Archive');
+  assertEqual((await rejection(registry.download({ hash: md5 }, '/tmp/unused.epub')))?.code,
+    'INVALID_DOWNLOAD_SOURCE', 'an absent source never selects a legacy provider');
   assertEqual(registry.resolveDownloadSource({ source: 'gutenberg', gutenbergId: '1', downloadUrl: 'https://x.test/ebooks/1.epub' }),
     'gutenberg', 'a complete Gutenberg selection resolves to Gutenberg');
 }

@@ -626,7 +626,7 @@
               <label class="settings-row settings-row-switch">
                 <span class="settings-label">
                   <span class="settings-label-text">Sources with unverified rights status</span>
-                  <span class="settings-label-hint">Off keeps this server from contacting Anna's Archive, Z-Library, and Internet Archive.</span>
+                  <span class="settings-label-hint">Off keeps this server from contacting Z-Library and Internet Archive for searches.</span>
                 </span>
                 <input id="unverified-sources-enabled" class="switch" type="checkbox" role="switch" aria-describedby="unverified-sources-error">
               </label>
@@ -666,49 +666,13 @@
               <div class="provider-group">
                 <h3>Libraries</h3>
                 <div class="settings-card">
-                  <div class="provider-row" data-provider="annas">
-                    <div class="provider-copy">
-                      <div class="provider-heading">
-                        <strong>Anna's Archive</strong>
-                        <span id="annas-status" class="provider-status-badge" data-provider-status="annas">Checking…</span>
-                      </div>
-                      <small data-provider-detail="annas">Broad coverage; rights unverified. Downloads need a secret key.</small>
-                    </div>
-                    <label class="provider-default"><span class="provider-default-label" aria-hidden="true">Search by default</span><input class="switch" type="checkbox" role="switch" value="annas" aria-label="Search Anna's Archive by default"></label>
-                  </div>
-                  <details class="provider-account" id="annas-account">
-                    <summary><span>Secret key</span><span id="annas-account-summary" class="settings-menu-value"></span></summary>
-                    <div id="annas-connected-info" class="settings-info" style="display:none">
-                      <span class="settings-info-text"><span id="annas-base-url"></span><span id="annas-key-updated"></span></span>
-                      <div class="settings-actions">
-                        <button id="annas-edit-btn" class="btn-ghost btn-sm" type="button">Replace local key</button>
-                        <button id="annas-disconnect-btn" class="btn-ghost btn-ghost-danger btn-sm" type="button">Disconnect</button>
-                      </div>
-                    </div>
-                    <form id="annas-form" class="settings-form" style="display:none" autocomplete="off">
-                      <div class="settings-field">
-                        <label for="annas-secret-key">Secret key</label>
-                        <input type="password" id="annas-secret-key" autocomplete="off" aria-describedby="annas-error" />
-                      </div>
-                      <div class="settings-field">
-                        <label for="annas-base-url-input">Base URL <span class="settings-field-optional">optional</span></label>
-                        <input type="text" id="annas-base-url-input" placeholder="annas-archive.gl" autocomplete="off" inputmode="url" />
-                      </div>
-                      <div class="settings-form-buttons">
-                        <button id="annas-save-btn" class="btn-primary btn-sm" type="submit">Save</button>
-                        <button id="annas-cancel-edit-btn" class="btn-ghost btn-sm" type="button" style="display:none">Cancel</button>
-                      </div>
-                      <p class="settings-hint">This only replaces Xandrio's local copy. It does not rotate or revoke the provider-side key.</p>
-                    </form>
-                    <p id="annas-error" class="settings-error" role="alert" style="display:none"></p>
-                  </details>
                   <div class="provider-row" data-provider="zlibrary">
                     <div class="provider-copy">
                       <div class="provider-heading">
                         <strong>Z-Library</strong>
                         <span id="zlib-status" class="provider-status-badge" data-provider-status="zlibrary">Checking…</span>
                       </div>
-                      <small data-provider-detail="zlibrary">Broad coverage; search works without an account, downloads need one.</small>
+                      <small data-provider-detail="zlibrary">Searches and downloads can be linked to the connected account.</small>
                     </div>
                     <label class="provider-default"><span class="provider-default-label" aria-hidden="true">Search by default</span><input class="switch" type="checkbox" role="switch" value="zlibrary" aria-label="Search Z-Library by default"></label>
                   </div>
@@ -1720,6 +1684,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=6"></script>
-  <script type="module" src="app.js?v=185"></script>
+  <script type="module" src="app.js?v=187"></script>
 </body>
 </html>
