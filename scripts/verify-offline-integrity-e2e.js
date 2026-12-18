@@ -87,6 +87,21 @@ async function waitFor(check, description, timeoutMs = 5000) {
       bitrateKbps: 48
     });
   });
+  // Serve the transfer descriptor so these tests reach the real cache
+  // writer and exercise their intended audio failures.
+  app.get('/api/offline/preparation/:bookId/manifest', (req, res) => {
+    const contentHash = sha(fullBody);
+    const variantKey = 'fixture:offline-mp3-v1:br48k';
+    res.json({
+      schemaVersion: 1, bookId: req.params.bookId, state: 'ready',
+      packageVariantKey: variantKey, totalChapters: 1,
+      bytesPrepared: fullBody.length, bytesTotal: fullBody.length,
+      chapters: [{
+        index: 0, state: 'ready', artifactId: contentHash, contentHash, variantKey,
+        size: fullBody.length, blockSize: 1024 * 1024, blockHashes: [contentHash]
+      }]
+    });
+  });
   app.get('/api/offline/deletions', (_req, res) => res.json({ revision: 0, deletions: [] }));
   app.post('/api/position', async (req, res) => {
     positionRequests.push(structuredClone(req.body));
