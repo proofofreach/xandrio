@@ -149,6 +149,10 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | depd | 2.0.0 | MIT | dougwilson/nodejs-depd |
 | detect-libc | 2.1.2 | Apache-2.0 | git://github.com/lovell/detect-libc.git |
 | discontinuous-range | 1.0.0 | MIT | https://github.com/dtudury/discontinuous-range.git |
+| dom-serializer | 3.2.0 | MIT | https://github.com/cheeriojs/dom-serializer.git |
+| domelementtype | 3.0.0 | BSD-2-Clause | git://github.com/fb55/domelementtype.git |
+| domhandler | 6.0.1 | BSD-2-Clause | git://github.com/fb55/domhandler.git |
+| domutils | 4.1.2 | BSD-2-Clause | git://github.com/fb55/domutils.git |
 | dunder-proto | 1.0.1 | MIT | https://github.com/es-shims/dunder-proto.git |
 | eastasianwidth | 0.2.0 | MIT | git://github.com/komagata/eastasianwidth.git |
 | ecdsa-sig-formatter | 1.0.11 | Apache-2.0 | ssh://git@github.com/Brightspace/node-ecdsa-sig-formatter.git |
@@ -158,6 +162,8 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | encodeurl | 2.0.0 | MIT | pillarjs/encodeurl |
 | encoding | 0.1.13 | MIT | https://github.com/andris9/encoding.git |
 | end-of-stream | 1.4.5 | MIT | git://github.com/mafintosh/end-of-stream.git |
+| entities | 8.1.0 | BSD-2-Clause | https://github.com/fb55/entities.git |
+| entities | 9.0.0 | BSD-2-Clause | https://github.com/fb55/entities.git |
 | env-paths | 2.2.1 | MIT | sindresorhus/env-paths |
 | epub | 2.1.1 | MIT | http://github.com/julien-c/epub.git |
 | err-code | 2.0.3 | MIT | git://github.com/IndigoUnited/js-err-code.git |
@@ -213,6 +219,7 @@ This file is generated from the locked installed Node dependency tree by `npm ru
 | hasown | 2.0.2 | MIT | https://github.com/inspect-js/hasOwn.git |
 | hasown | 2.0.4 | MIT | https://github.com/inspect-js/hasOwn.git |
 | hosted-git-info | 9.0.3 | ISC | https://github.com/npm/hosted-git-info.git |
+| htmlparser2 | 12.0.0 | MIT | git://github.com/fb55/htmlparser2.git |
 | http_ece | 1.2.0 | MIT | https://github.com/martinthomson/encrypted-content-encoding.git |
 | http-cache-semantics | 4.2.0 | BSD-2-Clause | https://github.com/kornelski/http-cache-semantics.git |
 | http-errors | 2.0.1 | MIT | jshttp/http-errors |
