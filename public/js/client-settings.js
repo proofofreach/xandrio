@@ -17,7 +17,7 @@ const DEFAULTS = {
 const ALLOWED_SKIP_INTERVALS = new Set([10, 15, 30]);
 const ALLOWED_PROGRESS_MODES = new Set(['elapsed', 'remaining']);
 const ALLOWED_ROW_DENSITIES = new Set(['compact', 'comfortable']);
-const ALLOWED_SEARCH_SOURCES = new Set(['standardebooks', 'gutenberg', 'annas', 'zlibrary', 'internetarchive', 'opds']);
+const ALLOWED_SEARCH_SOURCES = new Set(['standardebooks', 'gutenberg', 'zlibrary', 'internetarchive', 'opds']);
 
 // The local copy belongs to one account (account-preferences.mjs). `settings`
 // is always the copy of `settingsScope`, so a write after an account change

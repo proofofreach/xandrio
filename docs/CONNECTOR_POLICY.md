@@ -8,7 +8,7 @@ This policy describes how Xandrio ships optional acquisition connectors. It is a
 - Sources whose rights status is unverified are disabled on a new instance. First-run acknowledgement does not enable them. The operator must enable them separately and may exclude each source from searches.
 - A connector being available or enabled is not a legal determination. Xandrio does not geolocate operators or claim that use is permitted because of country, ownership, accessibility needs, or personal-use intent.
 - Xandrio does not supply project accounts, shared credentials, provider proxies, or mirrors. Credentials and sessions are supplied by and stored on the operator's instance.
-- Xandrio does not include ebook DRM removal. Known DRM-protected Kindle imports are rejected. Browser fallbacks are disabled by default and do not solve interactive challenges or bypass authentication, paywalls, or ebook DRM. The Anna fallback changes automation fingerprints and requires a separate operator setting and a prior determination that the provider permits automated access.
+- Xandrio does not include ebook DRM removal. Known DRM-protected Kindle imports are rejected. Browser fallbacks are disabled by default and do not solve interactive challenges or bypass authentication, paywalls, or ebook DRM. Anna's Archive is deprecated. Its browser, CLI, LibGen and member download paths are inactive.
 - Imported books, provenance, and generated playback data remain local. Xandrio has no cross-user sharing, public catalog publishing, or audiobook publishing feature.
 
 ## Connector requirements

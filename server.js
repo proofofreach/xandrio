@@ -6,7 +6,6 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 const net = require('net');
-const os = require('os');
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const { execFile, execFileSync, spawn } = require('child_process');
@@ -15,14 +14,9 @@ const execFileAsync = promisify(execFile);
 const multer = require('multer');
 const crypto = require('crypto');
 const webPush = require('web-push');
-const { pipeline } = require('stream/promises');
-const { Readable } = require('stream');
-const { requestRemote, declaredLength, readBoundedBuffer, byteLimit } = require('./lib/remote-fetch');
 const { resolveRuntimeRevision } = require('./lib/runtime-revision');
 const TTSQueue = require('./lib/tts-queue');
 const ChunkedTTS = require('./lib/chunked-tts');
-const { searchAnnas: searchAnnasDirect, closeBrowser: closeAnnasBrowser } = require('./lib/annas-scraper');
-const { searchLibgen } = require('./lib/libgen');
 const zlibrary = require('./lib/zlibrary');
 const gutenberg = require('./lib/gutenberg');
 const { isSafeBookId: requestGuardIsSafeBookId, parseNonNegativeInteger } = require('./lib/request-guards');
@@ -161,10 +155,6 @@ const {
   operatorPolicyStatus
 } = require('./lib/operator-policy');
 const { sourceProvenanceFromSelection } = require('./lib/source-provenance');
-const { DEFAULT_ANNAS_ORIGIN, normalizeAnnasOrigin } = require('./lib/annas-origin');
-const {
-  parseAnnasResults
-} = require('./lib/search-utils');
 const {
   shouldFilterChapter,
   stripHTML,
@@ -214,7 +204,6 @@ const {
   fetchCoverFromOpenLibrary,
   fetchCoverByOpenLibraryWorkKey,
   fetchCoverFromGutenbergId,
-  fetchCoverFromAnnasPage,
   extractCover
 } = require('./lib/cover-service');
 const { inspectCoverVisualQuality } = require('./lib/cover-visual-quality');
@@ -512,11 +501,6 @@ const searchCoverService = createSearchCoverService({
   fetchCoverFromGutenbergId,
   fetchCoverFromGoogleBooks,
   inspectVisualQuality: inspectCoverVisualQuality,
-  // The configured origin is resolved at fetch time so changing Anna's
-  // Archive settings cannot leave the cover proxy trusting a prior mirror.
-  fetchCoverFromAnnasPage: (pageUrl, outputPath) => fetchCoverFromAnnasPage(pageUrl, outputPath, {
-    expectedOrigin: getAnnasConfig().baseUrl
-  }),
   resolveOpenLibraryIdentity
 });
 // bookId -> token of the deletion that owns the guard.
@@ -569,256 +553,14 @@ const bookArtifactCleaner = createBookArtifactCleaner({
 // so the DI wiring and __test exports below are untouched.
 const { sendServerError } = require('./lib/http-error');
 
-// Anna's Archive config — read from file, fallback to hardcoded defaults
-// An unusable baseUrl must not cost the operator their configured key. The
-// origin was previously normalized inside the same object literal that read
-// secretKey, so normalizeAnnasOrigin() rejecting a non-allowlisted mirror threw
-// past the whole literal and fell back to an env-only config — silently
-// dropping a key stored in settings and reporting the provider unconfigured.
-// The two are resolved independently now.
-function safeAnnasOrigin(candidate) {
-  try {
-    return normalizeAnnasOrigin(candidate || DEFAULT_ANNAS_ORIGIN);
-  } catch (err) {
-    console.warn(`Ignoring unusable Anna's Archive origin (${err.message}); using the default mirror`);
-    return DEFAULT_ANNAS_ORIGIN;
-  }
-}
-
+// Legacy settings are read only to report whether there is a local key to remove.
 function getAnnasConfig() {
-  let cfg = {};
+  let localKey = false;
   try {
-    cfg = JSON.parse(fsSync.readFileSync(ANNAS_AUTH_FILE, 'utf8')) || {};
-  } catch {
-    // No settings file yet, or it is unreadable: fall back to the environment.
-    cfg = {};
-  }
-  const fileHasKey = typeof cfg.secretKey === 'string' && cfg.secretKey.length > 0;
-  return {
-    secretKey: (fileHasKey ? cfg.secretKey : process.env.ANNAS_SECRET_KEY) || '',
-    baseUrl: safeAnnasOrigin(cfg.baseUrl || process.env.ANNAS_BASE_URL),
-    keySource: fileHasKey ? 'settings' : (process.env.ANNAS_SECRET_KEY ? 'environment' : null),
-    updatedAt: fileHasKey ? (cfg.updatedAt || null) : null
-  };
-}
-
-// Only what an external process legitimately needs to run and reach the
-// network. Everything else is withheld by construction.
-const ANNAS_CLI_ENV_ALLOWLIST = [
-  'PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'TEMP', 'TMP',
-  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
-  'http_proxy', 'https_proxy', 'no_proxy'
-];
-
-// BOOK_PROXY_URL is the egress every other book request already uses: Z-Library,
-// Gutendex, and Anna's own download path all pass it to requestRemote. The search
-// path is a third-party binary that takes its proxy from the environment rather
-// than from an option, so the same egress has to be handed to it as HTTP(S)_PROXY.
-// Without this, Anna's *search* is the single book request that still leaves from
-// the server's own address -- and that address is exactly what gets bot-walled,
-// so a correctly configured proxy still produced zero results.
-//
-// This does hand the CLI the proxy URL, which may embed proxy credentials. That
-// is inherent in routing its traffic at all, and the allowlist below already
-// forwards an operator-set HTTPS_PROXY for the same reason.
-function annasCliProxyEnv(baseEnv = process.env) {
-  const configured = String(baseEnv.BOOK_PROXY_URL || '').trim();
-  if (!configured) return {};
-  let parsed;
-  // A malformed value must not be forwarded: the CLI would fail every search on
-  // it. Falling through to a direct request is the same behaviour as today.
-  try { parsed = new URL(configured); } catch { return {}; }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return {};
-  return {
-    HTTP_PROXY: configured, HTTPS_PROXY: configured,
-    http_proxy: configured, https_proxy: configured
-  };
-}
-
-function buildAnnasCliEnv(cfg = getAnnasConfig(), baseEnv = process.env) {
-  // Previously this spread all of process.env into the child, handing a
-  // third-party binary every secret the server holds — XANDRIO_TOKEN, the
-  // VAPID private key, PPQ_API_KEY and the provider credentials among them.
-  // The CLI needs exactly one secret, so it receives exactly one.
-  const cliEnv = {};
-  for (const [name, value] of Object.entries(baseEnv)) {
-    if (value === undefined) continue;
-    // The CLI's own namespace is its configuration surface, so it keeps that —
-    // minus ANNAS_BASE_URL (see below). Everything else must be explicitly
-    // listed; unrelated variables, and every unrelated secret, stay behind.
-    const ownNamespace = name.startsWith('ANNAS_') && name !== 'ANNAS_BASE_URL';
-    if (ownNamespace || ANNAS_CLI_ENV_ALLOWLIST.includes(name)) cliEnv[name] = value;
-  }
-  cliEnv.ANNAS_SECRET_KEY = cfg.secretKey;
-  cliEnv.ANNAS_DOWNLOAD_PATH = CACHE_DIR;
-  // Applied last: the book-specific egress is the more deliberate setting, so it
-  // wins over a general-purpose proxy inherited through the allowlist above.
-  Object.assign(cliEnv, annasCliProxyEnv(baseEnv));
-  // annas-mcp performs its own current-mirror discovery. A stale app mirror
-  // suppresses that discovery and turns a healthy search into an empty result.
-  // ANNAS_BASE_URL is simply never copied in.
-  return cliEnv;
-}
-
-async function downloadFromAnnasDirect(hash, outputPath) {
-  const cfg = getAnnasConfig();
-  if (!cfg.secretKey) {
-    throw new Error('Anna\'s Archive secret key is not configured');
-  }
-
-  const origin = normalizeAnnasOrigin(cfg.baseUrl);
-  const apiUrl = `${origin}/dyn/api/fast_download.json?md5=${encodeURIComponent(hash)}&key=${encodeURIComponent(cfg.secretKey)}`;
-  const headers = {
-    'Accept': 'application/json',
-    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-  };
-  const apiRemote = await requestRemote(apiUrl, {
-    timeoutMs: 30000,
-    maxRedirects: 3,
-    proxyUrl: process.env.BOOK_PROXY_URL || undefined,
-    headersForUrl: () => headers
-  });
-  let data;
-  try {
-    const { response: apiResp } = apiRemote;
-    if (!apiResp.ok) {
-      // The request URL contains the operator's key. Do not include an
-      // upstream response body that could reflect it in local logs.
-      throw new Error(`Anna's API failed (${apiResp.status})`);
-    }
-    data = JSON.parse((await readBoundedBuffer(apiResp, byteLimitFromEnv('ANNAS_API_MAX_JSON_BYTES', 2 * 1024 * 1024))).toString('utf8'));
-  } finally {
-    apiRemote.close();
-  }
-  if (data.error) throw new Error('Anna\'s API rejected the request');
-  if (!data.download_url) throw new Error('Anna\'s API returned no download URL');
-
-  const downloadRemote = await requestRemote(data.download_url, {
-    timeoutMs: 120000,
-    maxRedirects: 3,
-    proxyUrl: process.env.BOOK_PROXY_URL || undefined,
-    headersForUrl: () => ({ 'User-Agent': headers['User-Agent'] })
-  });
-  try {
-    const { response: downloadResp } = downloadRemote;
-    if (!downloadResp.ok) {
-      throw new Error(`Anna's file download failed (${downloadResp.status})`);
-    }
-    if (!downloadResp.body) throw new Error('Anna\'s file download returned an empty response');
-    const maxDownloadBytes = byteLimitFromEnv('ANNAS_MAX_DOWNLOAD_BYTES', 1024 * 1024 * 1024);
-    const length = declaredLength(downloadResp);
-    if (length !== null && length > maxDownloadBytes) {
-      throw new Error('Anna\'s file download exceeds the allowed size');
-    }
-    const partPath = `${outputPath}.part`;
-    await fs.mkdir(path.dirname(outputPath), { recursive: true });
-    try {
-      await pipeline(Readable.fromWeb(downloadResp.body), byteLimit(maxDownloadBytes), fsSync.createWriteStream(partPath));
-      await fs.rename(partPath, outputPath);
-    } catch (error) {
-      await fs.unlink(partPath).catch(() => {});
-      throw error;
-    }
-  } finally {
-    downloadRemote.close();
-  }
-}
-
-function annasBrowserSearchPermitted(env = process.env) {
-  return env.ANNAS_BROWSER_SEARCH_MODE === 'permitted';
-}
-
-function annasSearchTimeoutMs(env = process.env) {
-  const configured = Number(env.ANNAS_SEARCH_TIMEOUT_MS);
-  if (Number.isFinite(configured) && configured >= 15000 && configured <= 120000) return configured;
-  return annasBrowserSearchPermitted(env) ? 75000 : 20000;
-}
-
-function annasMcpSearchArgs(query) {
-  // The query is user-supplied and lands in argv position. Without the POSIX
-  // end-of-options terminator, a query beginning with `-` is parsed as a flag
-  // by the CLI rather than as the search text.
-  return ['book-search', '--', query];
-}
-
-function annasMcpExecutable(env = process.env, {
-  homeDir = os.homedir(),
-  existsSync = fsSync.existsSync
-} = {}) {
-  const configured = typeof env.ANNAS_MCP_BIN === 'string' ? env.ANNAS_MCP_BIN.trim() : '';
-  if (configured) return configured;
-  const userLocal = path.join(homeDir, '.local', 'bin', 'annas-mcp');
-  return existsSync(userLocal) ? userLocal : 'annas-mcp';
-}
-
-// annas-mcp exits 0 and prints "No books found." even when the upstream search
-// was refused -- Anna's Archive currently answers an anonymous client with a
-// DDoS-Guard JS challenge (302 to ?check=1, then 403). Only the CLI's stderr
-// distinguishes a refused search from a genuinely empty one, and without that
-// signal every blocked search is reported to the client as a healthy zero-result
-// source. Treat an ERROR-level log line as a failed search; the CLI's own
-// non-error diagnostics (a missing .env, for example) are logged at WARN.
-function annasCliReportedFailure(stderr) {
-  return /^\S+\s+ERROR\s/m.test(String(stderr || ''));
-}
-
-async function searchAnnasProvider(query) {
-  // Primary search: the open Library Genesis index. Anna's Archive aggregates
-  // LibGen, so a LibGen md5 is the same content address the member download API
-  // expects. Unlike the anonymous annas-archive.gl search -- which answers a
-  // server with a DDoS-Guard JS challenge it cannot clear -- LibGen serves
-  // ordinary results. A transport failure across every mirror is remembered so
-  // a refused search is still reported as unavailable, never as empty.
-  let libgenFailed = false;
-  try {
-    const libgenResults = await searchLibgen(query, { limit: 25, timeoutMs: 10000 });
-    if (libgenResults.length > 0) return libgenResults;
-  } catch {
-    console.log('libgen search unavailable');
-    libgenFailed = true;
-  }
-
-  let cliResults = [];
-  let cliFailed = false;
-  try {
-    const { stdout, stderr } = await execFileAsync(
-      annasMcpExecutable(), annasMcpSearchArgs(query),
-      { timeout: 15000, env: buildAnnasCliEnv() }
-    );
-    cliResults = parseAnnasResults(stdout);
-    // The stderr text can carry the discovered mirror and the operator's key,
-    // so it is only ever read as a boolean signal and never logged.
-    cliFailed = cliResults.length === 0 && annasCliReportedFailure(stderr);
-  } catch {
-    // External CLI errors can contain endpoints or credentials. Keep logs stable.
-    console.log('annas-mcp search unavailable');
-    cliFailed = true;
-  }
-  if (cliResults.length > 0) return cliResults;
-  if (!annasBrowserSearchPermitted()) {
-    // Nothing else can answer this query. Report the refusal so the source is
-    // marked unavailable instead of silently claiming the catalogue is empty.
-    if (cliFailed || libgenFailed) throw new Error("Anna's Archive search is unavailable");
-    return cliResults;
-  }
-
-  try {
-    const annasConfig = getAnnasConfig();
-    const directResults = await Promise.allSettled(
-      SEARCH_FORMATS.map(format => searchAnnasDirect(query, {
-        format,
-        limit: 8,
-        baseUrl: annasConfig.baseUrl
-      }))
-    );
-    const fulfilled = directResults.filter(result => result.status === 'fulfilled');
-    if (fulfilled.length === 0) throw new Error("Anna's Archive search is unavailable");
-    return fulfilled.flatMap(result => result.value);
-  } catch (err) {
-    console.error('Anna browser fallback unavailable');
-    if (cliFailed || libgenFailed) throw err;
-    return [];
-  }
+    const saved = JSON.parse(fsSync.readFileSync(ANNAS_AUTH_FILE, 'utf8'));
+    localKey = typeof saved?.secretKey === 'string' && Boolean(saved.secretKey);
+  } catch { /* No readable local key. */ }
+  return { keySource: localKey ? 'settings' : (process.env.ANNAS_SECRET_KEY ? 'environment' : null) };
 }
 
 function bookRecordOpenLibraryFields(identity) {
@@ -1011,10 +753,6 @@ const opds = createOpdsProvider({
 });
 const searchProviders = createSearchProviderRegistry({
   downloadDir: CACHE_DIR,
-  annas: {
-    search: searchAnnasProvider,
-    download: downloadFromAnnasDirect
-  },
   zlibrary,
   gutenberg,
   internetArchive,
@@ -1022,7 +760,6 @@ const searchProviders = createSearchProviderRegistry({
   standardEbooks,
   searchFormats: SEARCH_FORMATS,
   sourceTimeoutMs: positiveInteger(process.env.SEARCH_SOURCE_TIMEOUT_MS, 12000),
-  sourceTimeoutMsByProvider: { annas: annasSearchTimeoutMs() },
   withTimeout
 });
 const BOOK_MIME_TYPES = new Map([
@@ -3226,9 +2963,7 @@ function sanitizeDownloadFilename(filename, fallbackStem = 'book', bookId = '') 
 }
 
 
-// API: Search books on Anna's Archive. The shared endpoint rate limiter above
-// bounds this route because it may fan out to remote services or Chromium.
-
+// API: Search enabled catalog providers.
 app.get('/api/search/sources', (req, res) => {
   const operatorPolicy = operatorPolicyStatus(readSettingsSync());
   res.json({
@@ -3270,6 +3005,24 @@ function resultWithSearchCover(result) {
       ? result.otherEditions.map(resultWithSearchCover)
       : result.otherEditions
   };
+}
+
+// A provider cache hit should not repeat every optional Open Library request.
+// Keep only completed matches. The resolver inputs include language, author,
+// and the query identity, all of which can change the confidence score.
+const searchIdentities = new Map();
+async function resolveSearchIdentity(input, options) {
+  const key = JSON.stringify(input);
+  const cached = searchIdentities.get(key);
+  if (cached?.until > Date.now()) return cached.identity;
+  const identity = await resolveOpenLibraryIdentity(input, options);
+  if (!options.signal.aborted && identity.openLibraryWorkKey &&
+      key.length <= 4096 && JSON.stringify(identity).length <= 8192) {
+    searchIdentities.delete(key);
+    searchIdentities.set(key, { identity, until: Date.now() + 120_000 });
+    if (searchIdentities.size > 256) searchIdentities.delete(searchIdentities.keys().next().value);
+  }
+  return identity;
 }
 
 app.post('/api/search', async (req, res) => {
@@ -3334,7 +3087,9 @@ app.post('/api/search', async (req, res) => {
       sourceStatus: providerSearch.sourceStatus,
       projectEdition: resultWithSearchCover,
       signal: controller.signal,
-      resolveOpenLibraryIdentity
+      // Retain the full grouping budget when reconciling multiple catalogs.
+      identityTimeoutMs: selectedSources.length === 1 && selectedSources[0] === 'zlibrary' ? 600 : 4000,
+      resolveOpenLibraryIdentity: resolveSearchIdentity
     }));
   } catch (err) {
     console.error('Search error:', err);
@@ -3387,7 +3142,6 @@ function zlibraryDownloadPreflightResponse(status) {
 }
 
 const DOWNLOAD_SOURCE_LABELS = Object.freeze({
-  annas: 'Anna\'s Archive',
   zlibrary: 'Z-Library',
   gutenberg: 'Project Gutenberg',
   internetarchive: 'Internet Archive',
@@ -3432,15 +3186,6 @@ async function acquireDownloadSource(input, destination, progress, {
         });
       }
       throw error;
-    }
-  }
-  if (source === 'annas') {
-    try {
-      await download({ source: 'annas', hash }, destination);
-      return destination;
-    } catch {
-      console.error('Anna\'s Archive download unavailable');
-      throw new Error('Download service unavailable');
     }
   }
   await download({ source, gutenbergId, iaIdentifier, iaFile, downloadUrl, hash }, destination);
@@ -5353,7 +5098,6 @@ const preferencesRoutes = registerPreferencesRoutes(app, {
   onVoiceSelected: startProviderServersForVoice,
   prepareVoiceProvider: startProviderServersForVoice,
   sampleText: SAMPLE_TEXT,
-  saveJSON,
   settingsFile: SETTINGS_FILE,
   TTSQueue,
   updateSettingsCache,
@@ -5713,13 +5457,6 @@ const shutdownController = createGracefulShutdown({
     bookGuideNarrationTTS.stopReconcileLoop?.();
     await audioCacheBudget.stop().catch(err => console.warn(`Audio cache usage flush failed: ${err.message}`));
     await hlsAudioStreamer.dispose();
-    // Give the scraper's Chromium a moment to close, but never block exit.
-    try {
-      await Promise.race([
-        closeAnnasBrowser(),
-        new Promise(resolve => setTimeout(resolve, 2000))
-      ]);
-    } catch {}
     // Last: a successor waiting on the instance lock may now start.
     await instanceLock?.release().catch(() => {});
   }
@@ -5893,14 +5630,7 @@ module.exports.__test = {
   sweepDeletedBookArtifacts,
   concurrencyLimits: CONCURRENCY_LIMITS,
   getAnnasConfig,
-  annasBrowserSearchPermitted,
-  annasCliProxyEnv,
-  annasCliReportedFailure,
-  annasSearchTimeoutMs,
-  annasMcpSearchArgs,
   configuredTrustProxy,
-  annasMcpExecutable,
-  buildAnnasCliEnv,
   acquireDownloadSource,
   readSettingsSync,
   updateSettingsCache,
