@@ -58,3 +58,22 @@ the app with local provider fixtures. It writes timings, request counts,
 cancellation evidence and assertions to `output/search-performance/verified.json`.
 These measurements cover the application path. Live latency and availability
 depend on the operator's network, account and selected providers.
+
+## Internet Archive
+
+For plain searches, Xandrio asks Internet Archive for up to 160 title and
+creator records. It asks Open Library for a likely author in parallel, with
+a 1.5-second deadline. A matching title and author help rank editions. Other
+authors remain eligible. If the likely author is missing from a full page,
+Xandrio can make one narrower title and creator request. A title search with
+no candidates falls back to keywords. Explicit Archive queries keep their
+original syntax.
+
+The app checks files for up to 12 candidates by default. After confirming a
+matching title, author and usable file in the requested language, it allows
+500 ms for remaining file checks. Late alternatives may be absent. The app
+keeps no local catalog.
+
+Run `npm run verify:search-archive` to exercise the production search route
+with simulated provider responses. The results go to
+`output/search-performance/archive-targeting.json`.

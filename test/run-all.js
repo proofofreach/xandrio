@@ -176,6 +176,7 @@ const tests = [
   '../scripts/verify-pdf-fallback-e2e.js',
   'test-kindle-extraction.js',
   'test-internet-archive-provider.js',
+  '../scripts/verify-archive-targeting-e2e.js',
   'test-opds-provider.js',
   'test-search-providers.js',
   'test-operator-policy.js',
