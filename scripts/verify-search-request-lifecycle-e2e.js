@@ -28,6 +28,24 @@ function payload(title, source = 'gutenberg') {
     const item = { query: req.body.query, language: req.body.language, closed: false, completed: false, startedAt: performance.now() };
     requests.push(item);
     res.on('close', () => { item.closed = true; item.closedAfterMs = performance.now() - item.startedAt; });
+    if (item.query === 'two catalogs') {
+      const first = payload('First title');
+      const other = { ...first.works[0].bestEdition, hash: 'other', format: 'PDF' };
+      first.works[0].editions.push(other);
+      res.type('application/x-ndjson');
+      res.write(JSON.stringify({ ...first, partial: true }) + '\n');
+      item.release = () => {
+        const late = payload('Later title', 'internetarchive');
+        const work = first.works[0];
+        work.editions.reverse();
+        work.bestEdition = other;
+        work.id = 'merged-id';
+        res.end(JSON.stringify({ works: [...late.works, work],
+          sourceStatus: { ...first.sourceStatus, ...late.sourceStatus } }) + '\n');
+        item.completed = true;
+      };
+      return;
+    }
     if (item.query.startsWith('stream-') && req.get('accept')?.includes('application/x-ndjson')) {
       const first = payload(item.query);
       const edition = first.works[0].bestEdition;
@@ -114,6 +132,18 @@ function payload(title, source = 'gutenberg') {
       requests[3].release();
       await pause(150);
       assert.equal(await page.locator('.result-card-title').textContent(), 'stream-broken');
+    });
+    await check('late catalogs preserve the selected edition and focus when results merge', async page => {
+      await submit(page, 'two catalogs');
+      await page.locator('.edition-count').click();
+      await page.locator('[data-edition-choice="1"]').focus();
+      requests[0].release();
+      await page.locator('.result-card-title').filter({ hasText: 'Later title' }).waitFor();
+      assert.equal(await page.locator('.result-card').count(), 2);
+      assert.equal(await page.locator('details[open] .edition-option:focus').count(), 1);
+      assert.match(await page.locator('details[open] .edition-option:focus').innerText(), /PDF/);
+      assert.equal(await page.locator('.is-searching').count(), 0);
+      await page.screenshot({ path: path.join(output, phase + '-merged.png') });
     });
     await check('repeated Enter shares one active search', async page => {
       await submit(page, 'held-repeat');

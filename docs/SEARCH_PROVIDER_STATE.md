@@ -57,10 +57,28 @@ This action leaves saved defaults unchanged.
   results for two minutes. After a temporary failure, the app can show cached
   results up to 15 minutes old with the failure status. Changing the connected
   account clears this cache. There is no persistent query index.
-- When one source provides matches, the browser shows editions before
-  Open Library metadata and covers arrive. Z-Library-only searches allow
-  600 ms for metadata. Multi-source searches retain the four-second grouping
-  budget. Other selected providers can still affect total latency.
+- For a single source, readers can choose editions before Open Library
+  metadata and covers arrive. Z-Library-only searches allow 600 ms for
+  metadata.
+- For several sources, the client requests NDJSON with
+  `X-Search-Progress: sources`. The first usable provider supplies a partial
+  list. The final list includes all responding providers and uses the same
+  four-second grouping budget and ranking as a JSON search. Open edition
+  lists and keyboard focus follow the source and edition through the merge.
+
+### From Add to the first chapter
+
+The server validates the file, extracts the chapters, checks work identity
+and rules out duplicates before it reports success. If the file supplies a
+reliable title and author that match the selection, the server can fill in
+missing descriptions, subjects, publisher and year after saving the book.
+These lookups are optional and can be skipped when all metadata slots are
+busy. Ambiguous metadata still goes through the full checks during import.
+
+The library and player request covers on demand. A cover lookup uses a
+temporary file and takes the book lock only to publish the result. A
+concurrent deletion or replacement invalidates the pending cover. Uploaded
+EPUBs retain their embedded cover preference.
 
 ### Verification
 
@@ -69,6 +87,13 @@ the app with local provider fixtures. It writes timings, request counts,
 cancellation evidence and assertions to `output/search-performance/verified.json`.
 These measurements cover the application path. Live latency and availability
 depend on the operator's network, account and selected providers.
+
+Run `npm run verify:search-to-read` to measure first results, final ranking,
+import completion, readable chapter text and playback metadata over HTTP.
+It uses a synthetic EPUB and simulated remote services. It also verifies
+that a delayed cover cannot block book deletion or restore discarded data.
+The report is in `output/search-performance/search-to-read-after.json`.
+Playback metadata timing excludes speech synthesis and device startup.
 
 ## Internet Archive
 
