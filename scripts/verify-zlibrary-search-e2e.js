@@ -3,6 +3,9 @@
 // cancellation kills a second reader or leaves network work running, filters
 // mix, stale results hide an outage, empty signed-in responses masquerade as
 // misses, slow metadata blocks first results, or old Anna links invoke a provider.
+// General Search failures: wrong form encoding, following a redirect outside
+// search, leaking card/account attributes, accepting ads or unsupported files,
+// treating verification as no matches, or delaying a healthy search.
 // Run with --baseline on the original revision to record comparable timings.
 'use strict';
 const assert = require('node:assert/strict');
@@ -18,6 +21,23 @@ const report = { baseline, timings: {}, checks: [], passed: false };
 const calls = [];
 const primary = 'primary.test';
 const backup = 'backup.test';
+const webQuery = 'second coming of christ & light';
+const card = (id, { language = 'English', extension = 'epub' } = {}, href = '/book/' + id + '/a05bdf/title.html?private=hidden-fixture') => `
+  <div class="book-item resItemBoxBooks"><z-bookcard id="${id}" href="${href}"
+    extension="${extension}" language="${language}" filesize="1.24 MB" isbn="9780876125557"
+    user_token="hidden-fixture" download="/dl/${id}/hidden-fixture">
+    <img data-src="https://images.test/token/hidden-fixture">
+    <div slot="title"><a href="${href}">The <b>Second Coming</b> of Christ &amp; Light</a></div>
+    <div slot="author"><a>Paramahansa Yogananda</a></div>
+  </z-bookcard></div>`;
+const webPage = `<!doctype html><body>${card(11)}
+  <div id="searchResultBox">
+    <script>${card(12)}</script>
+    ${card(13, { language: 'German' })}${card(14, { extension: 'exe' })}
+    ${card(15, {}, '/book/100/abcd12/')}${card(16, {}, '/dl/16/hidden-fixture')}
+    ${card(17, {}, 'https://outside.test/book/17/abcd12/')}
+    ${card(1165937)}${card(1165937)}
+  </div></body>`;
 const book = { title: 'Pride and Prejudice', author: 'Jane Austen', extension: 'epub',
   id: 123, hash: 'a'.repeat(32), filesize: 1200000, language: 'English' };
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () =>
@@ -31,6 +51,9 @@ async function run() {
   process.env.XANDRIO_TOKEN = 'fixture-reader';
   process.env.ZLIBRARY_BASE_URL = 'https://' + primary;
   process.env.SEARCH_SOURCE_TIMEOUT_MS = '6500';
+  // Exercise more than 30 searches across distinct scenarios on loopback.
+  // Keep the per-window request cap and use a short fixture window.
+  process.env.RATE_LIMIT_WINDOW = '500';
   process.env.ANNAS_SECRET_KEY = 'inactive-fixture';
   await fs.mkdir(process.env.CACHE_DIR);
   await fs.writeFile(path.join(root, 'settings.json'), JSON.stringify(policy));
@@ -62,6 +85,24 @@ async function run() {
         author_name: [book.author], language: ['eng'] }] });
     }
     if (endpoint === 'eapi/info/domains') return send(5, { domains: [] });
+    if (endpoint.startsWith('s/')) {
+      call.query = new URL(req.url, 'https://fixture.test').searchParams.get('q');
+      call.method = req.method;
+      call.signed = req.headers.cookie?.includes('remix_userkey=private-fixture') === true;
+      call.html = req.headers.accept === 'text/html';
+      if (mode === 'web-redirect') return res.writeHead(302, { location: 'https://outside.test/s/leak' }).end();
+      if (mode === 'web-path') return res.writeHead(302, { location: '/account/delete' }).end();
+      if (mode === 'web-loop') return res.writeHead(302, { location: '/s/loop' }).end();
+      if (mode === 'web-limited') return send(0, {}, 429);
+      if (mode === 'web' && endpoint === 's/') {
+        call.form = req.url.split('?')[1];
+        return res.writeHead(302, { location: '/s/' + encodeURIComponent(webQuery) }).end();
+      }
+      res.writeHead(200, { 'content-type': 'text/html' });
+      if (mode === 'web-stall') return res.write('<html>');
+      return res.end(mode === 'web' ? webPage : '<html><h1>Verify your browser</h1></html>');
+    }
+    if (mode.startsWith('web')) return send(5, { success: 1, books: [] });
     if (mode === 'slow' && host === primary) return send(2300, {}, 503);
     if (mode === 'offline') return send(10, {}, 503);
     if (mode === 'login') return send(10, { error: 'Access denied' }, 400);
@@ -92,8 +133,9 @@ async function run() {
       fetchImpl: (target, options) => {
         if (target.pathname.startsWith('/eapi/') && options.headers.source !== 'xandrio') missingSource.push(target.hostname);
         if (/remix|private-fixture/i.test(JSON.stringify(options.headers))) {
-          if (target.hostname !== primary || target.pathname !== '/eapi/book/search') leaks.push(target.hostname);
-          else signed.push(new URLSearchParams(options.body).get('message'));
+          if (target.hostname !== primary) leaks.push(target.hostname);
+          else if (target.pathname === '/eapi/book/search') signed.push(new URLSearchParams(options.body).get('message'));
+          else if (!target.pathname.startsWith('/s/') || options.headers['remix-userkey']) leaks.push(target.pathname);
         }
         return fetch(fixture + '/' + target.hostname + target.pathname + target.search, options);
       }
@@ -238,6 +280,43 @@ async function run() {
     assert.equal(miss.sourceStatus.zlibrary.ok, true);
     assert.equal(miss.totalWorks, 0);
     check('signed-in blank catalog, shared health check, stale recovery and genuine miss');
+    const webCalls = () => calls.filter(c => c.mode === mode && c.endpoint.startsWith('s/'));
+    assert.equal(webCalls().length, 0, 'a healthy catalog miss needs no General Search');
+    mode = 'web';
+    clock += 180000;
+    const recovered = await search(webQuery);
+    assert.equal(recovered.sourceStatus.zlibrary.count, 1, JSON.stringify(recovered.sourceStatus));
+    assert.equal(recovered.recommended?.zlibId, '1165937');
+    assert.equal(recovered.recommended?.hash, 'a05bdf');
+    assert.equal(recovered.recommended?.title, 'The Second Coming of Christ & Light');
+    assert.equal(recovered.recommended?.author, 'Paramahansa Yogananda');
+    assert.doesNotMatch(JSON.stringify(recovered), /hidden-fixture|private-fixture|user_token/);
+    assert.deepEqual(webCalls().map(c => c.endpoint), ['s/', 's/' + encodeURIComponent(webQuery)]);
+    assert.equal(webCalls()[0].form, 'q=second+coming+of+christ+%26+light');
+    assert.ok(webCalls().every(c => c.host === primary && c.signed && c.html && c.method === 'GET'));
+    assert.equal((await search(webQuery)).recommended.hash, 'a05bdf');
+    assert.equal(webCalls().length, 2, 'repeat uses normalized books');
+    check('General Search GET, canonical redirect, filtered cards and no page tokens');
+    for (mode of ['web-redirect', 'web-path', 'web-loop', 'web-check', 'web-limited']) {
+      clock += 180000;
+      const failed = await search('Uncached ' + mode);
+      assert.equal(failed.sourceStatus.zlibrary.errorCode, mode === 'web-limited' ? 'ZLIB_RATE_LIMITED' : 'ZLIB_SEARCH_DEGRADED');
+      assert.ok(webCalls().length >= 1 && webCalls().length <= (mode === 'web-loop' ? 3 : 1));
+      const before = webCalls().length;
+      await search('Next ' + mode);
+      assert.equal(webCalls().length, before, 'unavailable General Search backs off');
+    }
+    assert.ok(!calls.some(c => c.host === 'outside.test' || c.endpoint.startsWith('account/')));
+    check('General Search rejects unsafe redirects, verification and rate limits with a cooldown');
+    mode = 'web-stall';
+    clock += 180000;
+    const stopped = new AbortController();
+    const stalled = search('Cancel web search', 'en', stopped.signal).catch(e => e.name);
+    await until(() => webCalls().length);
+    stopped.abort();
+    assert.equal(await stalled, 'AbortError');
+    await until(() => webCalls()[0].cancelled);
+    check('last disconnect cancels the web response body');
     mode = 'healthy';
     await search('Connected');
     assert.ok(signed.includes('Connected'));

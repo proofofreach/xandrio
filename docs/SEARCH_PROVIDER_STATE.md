@@ -29,8 +29,19 @@ outage. After an empty signed-in search with no other matches from Z-Library,
 Xandrio checks for `Dracula` without filters at the session origin. The
 check has a 1.5-second limit. Concurrent searches share the check, and the
 app reuses the health result for two minutes. A successful signed-in search
-refreshes it immediately. If the check also returns no books, Xandrio reports
-`ZLIB_SEARCH_DEGRADED`. When Internet Archive is available, a reader can
+refreshes it immediately.
+
+If the check also returns no books, the server tries Z-Library General Search
+at the account origin. It sends the query in `GET /s/?q=…` and follows at most
+two redirects within that origin's `/s/` path. It reads book cards from the
+results section and applies the language and format filters. It discards
+the page without running scripts or opening a browser. The request has a
+2.5-second budget within the original search deadline.
+
+If neither route supplies usable editions, Xandrio reports
+`ZLIB_SEARCH_DEGRADED`. A verification page or failed web request pauses
+General Search attempts for two minutes. A rate limit keeps its own status.
+The next search still tries the API. When Internet Archive is available,
 choose **Search Internet Archive** to retry there with the same language.
 This action leaves saved defaults unchanged.
 
