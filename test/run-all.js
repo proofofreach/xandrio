@@ -232,6 +232,7 @@ const tests = [
   'test-service-worker-media-routing.js',
   'test-offline-range.js',
   'test-offline-cache.js',
+  '../scripts/verify-library-audio-audit-e2e.js',
   'test-client-telemetry.js',
   'test-sw-update.js',
   'test-library-offline-snapshot.js',

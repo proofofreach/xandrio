@@ -679,13 +679,6 @@ export async function loadLibrary() {
   telemetryMark('library:load', { generation, warm: hasRenderedBooks });
 
   try {
-    // Verify local downloads concurrently, but do not make a successful online
-    // library wait for a sequential Cache Storage audit. The verified result is
-    // only required when the network library itself is unavailable.
-    const verifiedOfflineBooks = getVerifiedOfflineLibraryBooks().catch(error => {
-      console.warn('Could not verify local downloads:', error);
-      return [];
-    });
     let data, positions;
     let offlineFallback = false;
     try {
@@ -703,6 +696,12 @@ export async function loadLibrary() {
     } catch (err) {
       if (generation !== libraryLoadGeneration) return;
       console.error('Failed to load library:', err);
+      // Restoring the player can load the library twice. Inspect downloaded
+      // audio only if this generation actually needs the offline shelf.
+      const verifiedOfflineBooks = getVerifiedOfflineLibraryBooks().catch(error => {
+        console.warn('Could not verify local downloads:', error);
+        return [];
+      });
       const offlineBooks = await verifiedOfflineBooks;
       if (generation !== libraryLoadGeneration) return;
       if (offlineBooks.length > 0) {
