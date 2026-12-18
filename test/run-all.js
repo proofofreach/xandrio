@@ -183,6 +183,7 @@ const tests = [
   'test-zlibrary.js',
   '../scripts/verify-zlibrary-search-e2e.js',
   '../scripts/verify-search-to-read-e2e.js',
+  '../scripts/verify-web-catalogs-e2e.js',
   'test-zlibrary-routes.js',
   'test-remote-fetch.js',
   'test-remote-download.js',
