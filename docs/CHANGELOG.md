@@ -21,8 +21,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Z-Library identifies Xandrio to the API and uses the connected account
   only on its issuing origin. Duplicate searches share a request. Slow
   mirrors get a bounded backup, and cached results are available during outages.
-- When one source finds books, readers can select an edition while covers and
-  identifiers load. The results keep their order as details arrive.
+- Readers can select an edition as soon as the first catalog returns usable
+  books. The remaining catalogs finish in the background. The final list
+  preserves keyboard focus and open version lists across ranking changes.
+- Imports with reliable title and author information can open while optional
+  descriptions and covers load. Fetching artwork no longer blocks reading.
 - When the signed-in Z-Library API returns no books even for a known title,
   Xandrio automatically tries General Search on the server. If both fail,
   readers can retry on Internet Archive where enabled.

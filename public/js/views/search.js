@@ -666,8 +666,8 @@ function effectiveDefaultSources() {
 // Chip status is always words: "Z-Library · offline", "Gutenberg · 12 found".
 function sourceValue(source, selected, configured) {
   if (!configured) return 'not set up';
-  if (searchInProgress && selected) return '<span class="source-spinner" aria-hidden="true"></span>searching';
   const status = latestSourceStatus[source.id];
+  if (searchInProgress && selected && !status) return '<span class="source-spinner" aria-hidden="true"></span>searching';
   if (!selected || !status) return '';
   if (status.cached) return escapeHTML(`${status.count} cached`);
   if (status.ok) return escapeHTML(`${status.count || 0} found`);
@@ -790,7 +790,7 @@ function sourcePillHTML(source) {
     selected ? 'is-selected' : '',
     !configured ? 'is-off' : '',
     status && selected && !status.ok ? 'is-issue' : '',
-    searchInProgress && selected ? 'is-searching' : ''
+    searchInProgress && selected && !status ? 'is-searching' : ''
   ].filter(Boolean).join(' ');
   const title = !configured
     ? (source.id === 'opds' && availability?.configured === false
@@ -876,7 +876,48 @@ function searchErrorNeedsSettings(err) {
   return err?.status === 403 || code === 'NO_ENABLED_SOURCES' || /POLICY|ACKNOWLEDG|CONFIG|OPERATOR|SOURCE.*DISABLED/.test(`${code} ${message}`);
 }
 
-function presentSearchWorks(data) {
+// A second source can change ranking, group IDs and the recommended edition.
+// Restore an open version list and focus by provider + edition, never by rank.
+function finishSourceSearch(frame) {
+  const key = edition => JSON.stringify([edition.source, edition.hash]);
+  const expanded = new Set();
+  const active = document.activeElement;
+  const shown = visibleWorkCount;
+  let focus;
+  for (const card of searchResults.querySelectorAll('.result-card[data-work-id]')) {
+    const work = workById.get(card.dataset.workId);
+    if (!work) continue;
+    if (card.querySelector('details[open]')) expanded.add(key(work.bestEdition));
+    if (card.contains(active)) {
+      const choice = active.dataset.editionChoice;
+      const edition = work.editions[Number(choice)] || work.bestEdition;
+      focus = { id: key(edition), choice: choice !== undefined, summary: active.matches('summary'),
+        cover: active.hasAttribute('data-work-add'), top: active.getBoundingClientRect().top };
+    }
+  }
+  presentSearchWorks(frame, { reconcile: true });
+  const sorted = sortedSearchWorks();
+  const index = focus ? sorted.findIndex(w => w.editions.some(e => key(e) === focus.id)) : -1;
+  while (visibleWorkCount < Math.min(sorted.length, Math.max(shown, index + 1))) appendSearchResultBatch();
+  for (const card of searchResults.querySelectorAll('.result-card[data-work-id]')) {
+    const work = workById.get(card.dataset.workId);
+    const details = card.querySelector('details');
+    if (details && work.editions.some(e => expanded.has(key(e)))) details.open = true;
+    if (!focus) continue;
+    const choice = work.editions.findIndex(e => key(e) === focus.id);
+    if (choice === -1) continue;
+    let next;
+    if (details && focus.summary) next = details.querySelector('summary');
+    else if (details && (focus.choice || choice > 0)) {
+      details.open = true;
+      next = details.querySelector('[data-edition-choice="' + choice + '"]');
+    } else next = card.querySelector(focus.cover ? '[data-work-add]' : '[data-result-add]');
+    next?.focus({ preventScroll: true });
+    if (next) window.scrollBy(0, next.getBoundingClientRect().top - focus.top);
+  }
+}
+
+function presentSearchWorks(data, { reconcile = false } = {}) {
   lastSearchWorks = data.works.map((work, index) => {
     let editions = Array.isArray(work.editions) && work.editions.length
       ? work.editions
@@ -917,7 +958,7 @@ function presentSearchWorks(data) {
   }
   updateSearchUrl();
   renderSearchResults();
-  if (isMobileSearchLayout()) setFilterPanelExpanded(false);
+  if (!reconcile && isMobileSearchLayout()) setFilterPanelExpanded(false);
 }
 
 async function searchBooks() {
@@ -959,19 +1000,24 @@ async function searchBooks() {
   let displayed = false;
   try {
     const data = await apiSend('POST', '/api/search', { query, language: selectedLanguage, sources }, {
+      headers: { 'X-Search-Progress': 'sources' },
       signal: controller.signal,
       timeoutMs: 60000,
       onRecord(frame) {
         if (requestVersion !== searchRequestVersion) return;
         if (displayed) {
           if (Array.isArray(frame.updates)) applySearchMetadata(frame.updates);
+          if (frame.works?.length && !frame.partial) {
+            latestSourceStatus = frame.sourceStatus || {};
+            finishSourceSearch(frame);
+          }
           return;
         }
         if (!Array.isArray(frame.works) || !frame.works.length) throw new Error('Missing initial search results');
         latestSourceStatus = frame.sourceStatus || {};
         presentSearchWorks(frame);
         displayed = true;
-        searchInProgress = false;
+        searchInProgress = Boolean(frame.partial);
         searchBtn.disabled = false;
         renderSourceShelf();
       }
