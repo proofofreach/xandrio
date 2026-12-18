@@ -3066,7 +3066,8 @@ app.post('/api/search', async (req, res) => {
 
     const controller = new AbortController();
     res.once('close', () => controller.abort());
-    const searchContext = { language: normalizeLanguageCode(language), sources: selectedSources, signal: controller.signal };
+    const searchContext = { language: normalizeLanguageCode(language), sources: selectedSources,
+      signal: controller.signal, resolveQueryIdentity: resolveSearchIdentity };
     const providerSearch = await searchCatalogQuery({
       query,
       context: searchContext,
