@@ -13,9 +13,9 @@ const phase = process.env.SEARCH_REQUEST_PHASE || `search-${browserName}`;
 const output = path.join(root, 'output/server-performance/browser');
 const sources = [{ id: 'gutenberg', label: 'Gutenberg', configured: true, enabled: true, searchAvailable: true }];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-function payload(title) {
-  const edition = { hash: `hash-${title}`, title, author: 'Fixture Author', source: 'gutenberg', format: 'EPUB' };
-  return { works: [{ id: `work-${title}`, title, author: edition.author, sources: ['gutenberg'], bestEdition: edition, editions: [edition] }], sourceStatus: { gutenberg: { ok: true, count: 1 } } };
+function payload(title, source = 'gutenberg') {
+  const edition = { hash: `hash-${title}`, title, author: 'Fixture Author', source, format: 'EPUB' };
+  return { works: [{ id: `work-${title}`, title, author: edition.author, sources: [source], bestEdition: edition, editions: [edition] }], sourceStatus: { [source]: { ok: true, count: 1 } } };
 }
 (async () => {
   await fs.mkdir(output, { recursive: true });
@@ -28,6 +28,24 @@ function payload(title) {
     const item = { query: req.body.query, language: req.body.language, closed: false, completed: false, startedAt: performance.now() };
     requests.push(item);
     res.on('close', () => { item.closed = true; item.closedAfterMs = performance.now() - item.startedAt; });
+    if (item.query.startsWith('stream-') && req.get('accept')?.includes('application/x-ndjson')) {
+      const first = payload(item.query);
+      const edition = first.works[0].bestEdition;
+      first.works[0].editions.push({ ...edition, hash: 'other', format: 'PDF' });
+      res.type('application/x-ndjson');
+      res.write(JSON.stringify(first) + '\n');
+      const update = JSON.stringify({ updates: [
+        { source: 'zlibrary', hash: edition.hash, coverUrl: '/wrong.jpg' },
+        { source: edition.source, hash: edition.hash, coverUrl: '/cover.jpg', openLibraryWorkKey: '/works/OL456W', title: 'Do not replace' }
+      ] });
+      res.write(update.slice(0, 5));
+      item.release = () => {
+        if (res.destroyed || res.writableEnded) return;
+        item.completed = true;
+        res.end(item.query.endsWith('broken') ? 'broken' : update.slice(5) + '\n');
+      };
+      return;
+    }
     item.release = () => { if (!res.destroyed && !res.writableEnded) { item.completed = true; res.json(payload(item.query)); } };
     if (failNext) { failNext = false; item.completed = true; return res.status(503).json({ error: 'Fixture search unavailable' }); }
     if (!item.query.startsWith('held')) item.release();
@@ -75,6 +93,28 @@ function payload(title) {
       await page.locator('#search-input').fill(query); await page.locator('#search-input').press('Enter');
       await until(() => requests.some(item => item.query === query), 'search reaches HTTP server');
     }
+    await check('first frame is interactive, metadata preserves choices and an edit cancels the stream', async page => {
+      await submit(page, 'stream-fast');
+      await page.locator('.edition-count').click();
+      assert.equal(await page.locator('#search-btn').isEnabled(), true);
+      assert.equal(requests[0].completed, false);
+      const option = page.locator('[data-edition-choice="1"]');
+      await option.focus();
+      requests[0].release();
+      await page.locator('[data-result-cover][src$="/cover.jpg"]').waitFor({ state: 'attached' });
+      assert.ok(await option.evaluate(el => document.activeElement === el));
+      assert.equal(await page.locator('.result-card-title').textContent(), 'stream-fast');
+      await submit(page, 'stream-obsolete');
+      await page.getByText('stream-obsolete', { exact: true }).first().waitFor();
+      await submit(page, 'Changed query');
+      await until(() => requests[1].closed, 'unused metadata request was cancelled');
+      await page.locator('.result-card-title').filter({ hasText: 'Changed query' }).waitFor();
+      await submit(page, 'stream-broken');
+      await page.locator('.result-card-title').filter({ hasText: 'stream-broken' }).waitFor();
+      requests[3].release();
+      await pause(150);
+      assert.equal(await page.locator('.result-card-title').textContent(), 'stream-broken');
+    });
     await check('repeated Enter shares one active search', async page => {
       await submit(page, 'held-repeat');
       await page.locator('#search-input').press('Enter'); await page.locator('#search-input').press('Enter');
@@ -278,6 +318,33 @@ function payload(title) {
       assert.match(await page.locator('#download-error').innerText(), /Check catalog access in Settings/);
     });
     for (const width of [390, 1280]) {
+      await check(`an unhealthy Z-Library search offers a deliberate Internet Archive retry at ${width}px`, async page => {
+        await page.setViewportSize({ width, height: 844 });
+        const contacted = [];
+        await page.route('**/api/search/sources', route => route.fulfill({
+          json: { sources: ['zlibrary', 'internetarchive'].map(id => ({ id, configured: true, enabled: true })) }
+        }));
+        await page.route('**/api/search', route => {
+          const body = route.request().postDataJSON();
+          contacted.push(body);
+          return route.fulfill({ json: body.sources.includes('zlibrary') ? {
+            works: [], sourceStatus: { zlibrary: { ok: false, errorCode: 'ZLIB_SEARCH_DEGRADED' } }
+          } : payload('Alternate edition', 'internetarchive') });
+        });
+        await page.goto(`${origin}/?sources=zlibrary#/search`);
+        await page.locator('[data-search-source="zlibrary"][aria-pressed="true"]').waitFor({ state: 'attached' });
+        await page.locator('#search-input').fill('Pride and Prejudice');
+        await page.locator('#search-input').press('Enter');
+        const action = page.getByRole('button', { name: 'Search Internet Archive' });
+        await action.waitFor();
+        assert.equal(contacted.length, 1);
+        await page.screenshot({ path: path.join(output, `${phase}-degraded-${width}.png`) });
+        await action.click();
+        await page.locator('.result-card-title').waitFor();
+        assert.match(await page.locator('.result-card').innerText(), /Internet Archive/i);
+        assert.deepEqual(contacted[1], { ...contacted[0], sources: ['internetarchive'] });
+        assert.equal(new URL(page.url()).searchParams.get('sources'), 'internetarchive');
+      });
       await check(`retired source is dropped and a login refusal opens Sources at ${width}px`, async page => {
         const contacted = [];
         page.on('request', request => { if (request.url().includes('/api/annas/')) contacted.push(request.url()); });

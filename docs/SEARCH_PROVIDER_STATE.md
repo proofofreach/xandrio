@@ -24,6 +24,16 @@ independently before changing `ZLIBRARY_BASE_URL`. Restart the server and
 reconnect. Xandrio will not transfer the previous session to a new origin.
 The optional `BOOK_PROXY_URL` setting applies to Z-Library and Gutendex.
 
+An authenticated account can still receive empty search pages during an
+outage. After an empty signed-in search with no other matches from Z-Library,
+Xandrio checks for `Dracula` without filters at the session origin. The
+check has a 1.5-second limit. Concurrent searches share the check, and the
+app reuses the health result for two minutes. A successful signed-in search
+refreshes it immediately. If the check also returns no books, Xandrio reports
+`ZLIB_SEARCH_DEGRADED`. When Internet Archive is available, a reader can
+choose **Search Internet Archive** to retry there with the same language.
+This action leaves saved defaults unchanged.
+
 ### Search timing
 
 - One request starts immediately. If it stalls, a second mirror can start
@@ -36,9 +46,10 @@ The optional `BOOK_PROXY_URL` setting applies to Z-Library and Gutendex.
   results for two minutes. After a temporary failure, the app can show cached
   results up to 15 minutes old with the failure status. Changing the connected
   account clears this cache. There is no persistent query index.
-- Z-Library-only searches allow 600 ms for optional Open Library metadata.
-  Multi-source searches retain the four-second grouping budget. Other selected
-  providers can still affect total latency.
+- When one source provides matches, the browser shows editions before
+  Open Library metadata and covers arrive. Z-Library-only searches allow
+  600 ms for metadata. Multi-source searches retain the four-second grouping
+  budget. Other selected providers can still affect total latency.
 
 ### Verification
 

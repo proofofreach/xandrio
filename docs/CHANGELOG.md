@@ -19,6 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Z-Library identifies Xandrio to the API and uses the connected account
   only on its issuing origin. Duplicate searches share a request. Slow
   mirrors get a bounded backup, and cached results are available during outages.
+- When one source finds books, readers can select an edition while covers and
+  identifiers load. The results keep their order as details arrive.
+- Xandrio checks for a known title before reporting a signed-in Z-Library
+  search miss. During an outage, readers can retry on Internet Archive if
+  it is enabled.
 
 ### Removed
 
