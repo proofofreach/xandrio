@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Deprecated
+
+- Anna's Archive is inactive for search, cover lookup and new imports.
+  Existing books retain their source history. Older clients can still
+  remove the local key. Download requests now require an explicit source.
+
+### Changed
+
+- Z-Library identifies Xandrio to the API and uses the connected account
+  only on its issuing origin. Duplicate searches share a request. Slow
+  mirrors get a bounded backup, and cached results are available during outages.
+
 ### Removed
 
 - Umbrel packaging: the app-store manifest, digest-pinned bundle renderer,

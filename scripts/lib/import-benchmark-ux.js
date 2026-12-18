@@ -110,7 +110,6 @@ async function installApiFixtures(page, state) {
     if (pathname === '/api/search/sources') {
       return json(route, {
         sources: [
-          { id: 'annas', enabled: true, searchAvailable: true },
           { id: 'zlibrary', enabled: true, searchAvailable: true },
           { id: 'gutenberg', enabled: true, searchAvailable: true }
         ]
