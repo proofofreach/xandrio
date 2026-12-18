@@ -9,7 +9,7 @@ export const API_BASE = window.location.origin;
 // lockstep with sw.js CACHE_VERSION. The server compares it with its minimum
 // supported build (lib/deployment-origin.js) and answers 409 CLIENT_STALE when
 // this copy is too old to talk to it.
-export const CLIENT_BUILD = 'xandrio-v241';
+export const CLIENT_BUILD = 'xandrio-v242';
 
 // ---- Access token (XANDRIO_TOKEN) ----
 // The token is exchanged once for a server-signed, HttpOnly session cookie.
@@ -355,9 +355,30 @@ export function serverNow() {
   return Date.now() - serverClockOffsetMs;
 }
 
+// A network chunk can split a UTF-8 character or contain several records.
+async function readJsonLines(response, onRecord) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      pending += decoder.decode(value, { stream: !done });
+      const lines = pending.split('\n');
+      pending = done ? '' : lines.pop();
+      for (const line of lines) if (line.trim()) onRecord(JSON.parse(line));
+      if (done) return;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 export async function apiSend(method, path, body = null, options = {}) {
-  const { headers: optionHeaders = {}, timeoutMs, signal, ...fetchOptions } = options;
+  const { headers: optionHeaders = {}, timeoutMs, signal, onRecord, ...fetchOptions } = options;
   const headers = syncHeaders(optionHeaders);
+  if (onRecord) headers.Accept = 'application/x-ndjson, application/json';
   const init = { ...fetchOptions, method, headers };
   if (body !== null && body !== undefined) {
     if (body instanceof FormData) {
@@ -377,6 +398,9 @@ export async function apiSend(method, path, body = null, options = {}) {
     // POST responses can carry actionable source or account instructions.
     if (method === 'GET' && timeoutMs && [401, 403, 404].includes(response.status)) {
       throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+    }
+    if (response.ok && onRecord && response.headers.get('content-type')?.startsWith('application/x-ndjson')) {
+      return readJsonLines(response, onRecord);
     }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {

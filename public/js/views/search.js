@@ -371,10 +371,15 @@ function sortedSearchWorks() {
   return items.sort((a, b) => Number(a._searchOrder) - Number(b._searchOrder));
 }
 
+function coverImage(result, eager) {
+  const url = safeResultCoverUrl(result);
+  const loading = eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+  return url ? `<img class="result-cover" data-result-cover src="${safeAttr(url)}" alt="" width="200" height="300" ${loading} decoding="async" referrerpolicy="no-referrer" />` : '';
+}
+
 function buildResultCard(work, eagerCover = false) {
   const result = work.bestEdition || work;
   const isBest = Boolean(work.isBestMatch);
-  const coverUrl = safeResultCoverUrl(result);
   const editions = Array.isArray(work.editions) && work.editions.length ? work.editions : [result];
   const sources = Array.isArray(work.sources) && work.sources.length
     ? work.sources
@@ -422,7 +427,6 @@ function buildResultCard(work, eagerCover = false) {
   ].filter(Boolean).map(value => `<span>${escapeHTML(String(value))}</span>`).join(' · ');
   const title = work.title || result.title || 'Untitled';
   const author = work.author || result.author || 'Unknown';
-  const coverLoading = eagerCover ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
   const recommendedVersion = [
     result.format ? String(result.format).toUpperCase() : '',
     result.source ? `from ${getSourceLabel(result.source)}` : ''
@@ -438,7 +442,7 @@ function buildResultCard(work, eagerCover = false) {
           </svg>
           <span>${escapeHTML(String(result.format || 'Book').toUpperCase())}</span>
         </span>
-        ${coverUrl ? `<img class="result-cover" data-result-cover src="${safeAttr(coverUrl)}" alt="" width="200" height="300" ${coverLoading} decoding="async" referrerpolicy="no-referrer" />` : ''}
+        ${coverImage(result, eagerCover)}
       </button>
       <div class="result-card-copy">
         ${isBest ? `<p class="result-best-match">${STAR_ICON}<span>Best match</span></p>` : ''}
@@ -498,6 +502,12 @@ function appendSearchResultBatch() {
     eagerCover = false;
   }
   visibleWorkCount += batch.length;
+  bindSearchCovers();
+  updateSearchLoadMore(sorted);
+  updateImportActions();
+}
+
+function bindSearchCovers() {
   searchResults.querySelectorAll('[data-result-cover]').forEach(image => {
     if (image.dataset.coverBound) return;
     image.dataset.coverBound = 'true';
@@ -513,8 +523,28 @@ function appendSearchResultBatch() {
       }, SEARCH_COVER_RETRY_DELAY_MS);
     });
   });
-  updateSearchLoadMore(sorted);
-  updateImportActions();
+}
+
+// Keep order, focus, open version lists and import targets exactly as shown.
+// Hash alone is insufficient when two providers carry the same edition.
+function applySearchMetadata(updates) {
+  const key = edition => JSON.stringify([edition.source, edition.hash]);
+  const byEdition = new Map(updates.map(update => [key(update), update]));
+  for (const work of lastSearchWorks) {
+    for (const edition of [work.bestEdition, ...work.editions]) {
+      const update = byEdition.get(key(edition));
+      if (!update) continue;
+      for (const name of ['coverUrl', 'isbn', 'openLibraryWorkKey', 'openLibraryEditionKey', 'metadataConfidence']) {
+        if (update[name] != null) edition[name] = update[name];
+      }
+    }
+  }
+  searchResults.querySelectorAll('.result-card[data-work-id]').forEach((card, index) => {
+    const work = workById.get(card.dataset.workId);
+    if (!work || card.querySelector('[data-result-cover]')) return;
+    card.querySelector('.result-cover-shell')?.insertAdjacentHTML('beforeend', coverImage(work.bestEdition, index === 0));
+  });
+  bindSearchCovers();
 }
 
 function observeSearchLoadMore() {
@@ -655,6 +685,7 @@ const SOURCE_ISSUE_LABELS = {
   SEARCH_TIMEOUT: 'Timed out',
   ZLIB_TIMEOUT: 'Timed out',
   ZLIB_UNAVAILABLE: 'Temporarily unavailable',
+  ZLIB_SEARCH_DEGRADED: 'Search unavailable',
   ZLIB_RATE_LIMITED: 'Rate limited',
   ZLIB_PROTOCOL: 'Unexpected response',
   GUTENBERG_SEARCH_UNAVAILABLE: 'Unavailable',
@@ -718,7 +749,20 @@ function renderSourceFailure(sourceIds) {
     });
     return true;
   }
-  if (['SEARCH_TIMEOUT', 'ZLIB_TIMEOUT', 'ZLIB_UNAVAILABLE', 'ZLIB_RATE_LIMITED',
+  if (failure.id === 'zlibrary' && !sourceIds.includes('internetarchive') &&
+      sourceAvailability.has('internetarchive') && sourceSearchAvailable('internetarchive') &&
+      ['ZLIB_SEARCH_DEGRADED', 'ZLIB_RATE_LIMITED', 'ZLIB_UNAVAILABLE', 'ZLIB_TIMEOUT',
+        'SEARCH_TIMEOUT'].includes(failure.status.errorCode)) {
+    renderSearchActionState({
+      icon: ERROR_ICON,
+      title: failure.status.errorCode === 'ZLIB_RATE_LIMITED' ? 'Z-Library is limiting searches' : 'Z-Library search is unavailable',
+      message: 'Try this search on Internet Archive or retry Z-Library later.',
+      action: 'internetarchive',
+      actionLabel: 'Search Internet Archive'
+    });
+    return true;
+  }
+  if (['SEARCH_TIMEOUT', 'ZLIB_TIMEOUT', 'ZLIB_UNAVAILABLE', 'ZLIB_RATE_LIMITED', 'ZLIB_SEARCH_DEGRADED',
     'GUTENBERG_SEARCH_UNAVAILABLE', 'INTERNET_ARCHIVE_SEARCH_UNAVAILABLE',
     'SEARCH_PROVIDER_UNAVAILABLE'].includes(failure.status.errorCode)) {
     renderSearchState({ icon: ERROR_ICON, title: `${sourceLabel}: ${label}`,
@@ -832,6 +876,50 @@ function searchErrorNeedsSettings(err) {
   return err?.status === 403 || code === 'NO_ENABLED_SOURCES' || /POLICY|ACKNOWLEDG|CONFIG|OPERATOR|SOURCE.*DISABLED/.test(`${code} ${message}`);
 }
 
+function presentSearchWorks(data) {
+  lastSearchWorks = data.works.map((work, index) => {
+    let editions = Array.isArray(work.editions) && work.editions.length
+      ? work.editions
+      : work.bestEdition ? [work.bestEdition] : [];
+    const bestEdition = work.bestEdition || editions[0];
+    if (!bestEdition?.hash) throw new Error('Missing edition');
+    if (editions[0]?.hash !== bestEdition.hash || editions[0]?.source !== bestEdition.source) {
+      editions = [bestEdition, ...editions.filter(item => item.hash !== bestEdition.hash || item.source !== bestEdition.source)];
+    }
+    return {
+      ...work,
+      id: work.id || work.workIdentity || `search-work-${index}`,
+      title: work.title || bestEdition?.title || 'Untitled',
+      author: work.author || bestEdition?.author || 'Unknown',
+      bestEdition,
+      editions,
+      editionCount: Number(work.editionCount) || editions.length,
+      versionCount: Number(work.versionCount) || Number(work.editionCount) || editions.length,
+      sources: Array.isArray(work.sources) && work.sources.length
+        ? work.sources
+        : [...new Set(editions.map(edition => edition.source).filter(Boolean))],
+      sourceCount: Number(work.sourceCount) || new Set(editions.map(edition => edition.source).filter(Boolean)).size,
+      _searchOrder: index
+    };
+  });
+  lastSearchIntent = data.searchIntent || null;
+  lastSearchCorrection = data.searchCorrection || null;
+  workById = new Map(lastSearchWorks.map(work => [work.id, work]));
+  editionAlternativesByHash = new Map();
+  for (const work of lastSearchWorks) {
+    for (const edition of work.editions) {
+      if (!edition?.hash) continue;
+      editionAlternativesByHash.set(edition.hash, work.editions.filter(other =>
+        other !== edition && other.hash !== edition.hash &&
+        edition.fallbackGroupId && other.fallbackGroupId === edition.fallbackGroupId
+      ));
+    }
+  }
+  updateSearchUrl();
+  renderSearchResults();
+  if (isMobileSearchLayout()) setFilterPanelExpanded(false);
+}
+
 async function searchBooks() {
   const query = searchInput.value.trim();
   if (!query) return;
@@ -868,12 +956,28 @@ async function searchBooks() {
   searchBtn.disabled = true;
   renderSourceShelf();
 
+  let displayed = false;
   try {
     const data = await apiSend('POST', '/api/search', { query, language: selectedLanguage, sources }, {
       signal: controller.signal,
-      timeoutMs: 60000
+      timeoutMs: 60000,
+      onRecord(frame) {
+        if (requestVersion !== searchRequestVersion) return;
+        if (displayed) {
+          if (Array.isArray(frame.updates)) applySearchMetadata(frame.updates);
+          return;
+        }
+        if (!Array.isArray(frame.works) || !frame.works.length) throw new Error('Missing initial search results');
+        latestSourceStatus = frame.sourceStatus || {};
+        presentSearchWorks(frame);
+        displayed = true;
+        searchInProgress = false;
+        searchBtn.disabled = false;
+        renderSourceShelf();
+      }
     });
-    if (requestVersion !== searchRequestVersion) return;
+    if (requestVersion !== searchRequestVersion || displayed) return;
+    if (!data) throw new Error('Incomplete search response');
     latestSourceStatus = data.sourceStatus || {};
 
     if (data.error === 'No quality versions found, try different search') {
@@ -893,49 +997,10 @@ async function searchBooks() {
       return;
     }
 
-    lastSearchWorks = data.works.map((work, index) => {
-      let editions = Array.isArray(work.editions) && work.editions.length
-        ? work.editions
-        : work.bestEdition ? [work.bestEdition] : [];
-      const bestEdition = work.bestEdition || editions[0];
-      if (!bestEdition?.hash) throw new Error('Missing edition');
-      if (editions[0]?.hash !== bestEdition.hash || editions[0]?.source !== bestEdition.source) {
-        editions = [bestEdition, ...editions.filter(item => item.hash !== bestEdition.hash || item.source !== bestEdition.source)];
-      }
-      return {
-        ...work,
-        id: work.id || work.workIdentity || `search-work-${index}`,
-        title: work.title || bestEdition?.title || 'Untitled',
-        author: work.author || bestEdition?.author || 'Unknown',
-        bestEdition,
-        editions,
-        editionCount: Number(work.editionCount) || editions.length,
-        versionCount: Number(work.versionCount) || Number(work.editionCount) || editions.length,
-        sources: Array.isArray(work.sources) && work.sources.length
-          ? work.sources
-          : [...new Set(editions.map(edition => edition.source).filter(Boolean))],
-        sourceCount: Number(work.sourceCount) || new Set(editions.map(edition => edition.source).filter(Boolean)).size,
-        _searchOrder: index
-      };
-    });
-    lastSearchIntent = data.searchIntent || null;
-    lastSearchCorrection = data.searchCorrection || null;
-    workById = new Map(lastSearchWorks.map(work => [work.id, work]));
-    editionAlternativesByHash = new Map();
-    for (const work of lastSearchWorks) {
-      for (const edition of work.editions) {
-        if (!edition?.hash) continue;
-        editionAlternativesByHash.set(edition.hash, work.editions.filter(other =>
-          other !== edition && other.hash !== edition.hash &&
-          edition.fallbackGroupId && other.fallbackGroupId === edition.fallbackGroupId
-        ));
-      }
-    }
-    updateSearchUrl();
-    renderSearchResults();
-    if (isMobileSearchLayout()) setFilterPanelExpanded(false);
+    presentSearchWorks(data);
   } catch (err) {
-    if (requestVersion !== searchRequestVersion) return;
+    // Optional metadata can fail or be cancelled after the reader starts using results.
+    if (requestVersion !== searchRequestVersion || displayed) return;
     console.error('Search failed:', err);
     latestSourceStatus = Object.fromEntries(sources.map(id => [id, { id, ok: false, error: err.message }]));
     if (searchErrorNeedsSettings(err)) {
@@ -1346,6 +1411,7 @@ export function initSearch(options = {}) {
   searchSortWrap = document.getElementById('search-sort-wrap');
 
   setFilterPanelExpanded(false, { moveFocus: false });
+  const hasLinkedSources = isSearchRoute() && new URL(window.location.href).searchParams.has('sources');
   const initialUrlQuery = hydrateSearchWorkspaceFromUrl();
 
   loadSearchSources().then(() => {
@@ -1443,6 +1509,9 @@ export function initSearch(options = {}) {
     }
   });
   document.addEventListener('xandrio:client-settings', (e) => {
+    // The profile can arrive after a deep link or a submitted search.
+    // Do not silently replace that query's explicit choice with the defaults.
+    if (e.detail.key === '*' && isSearchRoute() && (hasLinkedSources || activeSearchRequest || lastSearchWorks.length)) return;
     if (e.detail.key === 'defaultSearchSources' || e.detail.key === '*') {
       resetSourceShelf();
       updateSearchUrl();
@@ -1459,6 +1528,13 @@ export function initSearch(options = {}) {
 
     const searchAction = e.target.closest('[data-search-action]');
     if (searchAction && searchResults?.contains(searchAction)) {
+      if (searchAction.dataset.searchAction === 'internetarchive' && sourceSearchAvailable('internetarchive')) {
+        selectedSources = new Set(['internetarchive']);
+        sourceSelectionMessage = '';
+        invalidateSubmittedSearch();
+        updateSearchUrl();
+        searchBooks();
+      }
       if (searchAction.dataset.searchAction === 'zlibrary') openZLibraryAccount();
       if (searchAction.dataset.searchAction === 'settings') deps.navigateTo?.('settings');
       if (searchAction.dataset.searchAction === 'filters') setFilterPanelExpanded(true);
