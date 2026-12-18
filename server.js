@@ -3078,7 +3078,7 @@ app.post('/api/search', async (req, res) => {
       .map(status => `${status.label}: ${status.count}`)
       .join(', ')}`);
 
-    return res.json(await buildCatalogSearchResponse({
+    const input = {
       query: providerSearch.effectiveQuery,
       requestedQuery: query,
       searchCorrection: providerSearch.searchCorrection,
@@ -3090,9 +3090,38 @@ app.post('/api/search', async (req, res) => {
       // Retain the full grouping budget when reconciling multiple catalogs.
       identityTimeoutMs: selectedSources.length === 1 && selectedSources[0] === 'zlibrary' ? 600 : 4000,
       resolveOpenLibraryIdentity: resolveSearchIdentity
-    }));
+    };
+    // When several providers have matches, resolve cross-catalog identities
+    // before ranking. With one contributing source, stream usable rows first.
+    if (req.get('accept')?.split(',').some(type => type.trim() === 'application/x-ndjson') &&
+        new Set(input.results.map(result => result.source)).size === 1) {
+      const initial = await buildCatalogSearchResponse({
+        ...input, resolveOpenLibraryIdentity: undefined,
+        projectEdition: edition => ({ ...edition, coverUrl: undefined })
+      });
+      if (controller.signal.aborted) return;
+      if (!initial.works.length) return res.json(initial);
+      res.set({
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'private, no-store, no-transform',
+        'X-Accel-Buffering': 'no'
+      });
+      res.write(JSON.stringify({
+        works: initial.works, sourceStatus: initial.sourceStatus,
+        searchIntent: initial.searchIntent, searchCorrection: initial.searchCorrection
+      }) + '\n');
+      const enriched = await buildCatalogSearchResponse(input);
+      if (controller.signal.aborted) return;
+      const updates = enriched.results.map(({ source, hash, coverUrl, isbn, openLibraryWorkKey,
+        openLibraryEditionKey, metadataConfidence }) => ({
+        source, hash, coverUrl, isbn, openLibraryWorkKey, openLibraryEditionKey, metadataConfidence
+      }));
+      return res.end(JSON.stringify({ updates }) + '\n');
+    }
+    return res.json(await buildCatalogSearchResponse(input));
   } catch (err) {
     console.error('Search error:', err);
+    if (res.headersSent) return res.end();
     sendServerError(res, err, "Search failed");
   }
 });

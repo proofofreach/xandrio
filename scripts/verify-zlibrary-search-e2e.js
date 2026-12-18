@@ -1,7 +1,8 @@
 // Failures to catch: slow primary consumes the search budget, broken or empty
 // mirrors win, stored credentials leak, repeated searches hit both catalogs,
 // cancellation kills a second reader or leaves network work running, filters
-// mix, stale results hide an outage, and old Anna links still invoke a provider.
+// mix, stale results hide an outage, empty signed-in responses masquerade as
+// misses, slow metadata blocks first results, or old Anna links invoke a provider.
 // Run with --baseline on the original revision to record comparable timings.
 'use strict';
 const assert = require('node:assert/strict');
@@ -43,7 +44,7 @@ async function run() {
     let body = '';
     for await (const chunk of req) body += chunk;
     const form = new URLSearchParams(body);
-    const call = { host, endpoint, query: form.get('message'), language: form.get('languages[]'), mode };
+    const call = { host, endpoint, query: form.get('message'), language: form.get('languages[]'), limit: form.get('limit'), mode };
     calls.push(call);
     active++;
     maxActive = Math.max(maxActive, active);
@@ -56,6 +57,7 @@ async function run() {
       res.once('close', () => clearTimeout(timer));
     }
     if (host === 'openlibrary.org') {
+      if (mode === 'stream') return send(130, { docs: [{ key: '/works/OL456W', title: 'Persuasion', author_name: [book.author] }] });
       return send(mode === 'metadata' ? 5000 : 35, { docs: [{ key: '/works/OL123W', title: book.title,
         author_name: [book.author], language: ['eng'] }] });
     }
@@ -63,8 +65,13 @@ async function run() {
     if (mode === 'slow' && host === primary) return send(2300, {}, 503);
     if (mode === 'offline') return send(10, {}, 503);
     if (mode === 'login') return send(10, { error: 'Access denied' }, 400);
+    if (mode === 'blank' || mode === 'miss' && call.limit !== '1') {
+      if (host !== primary) return send(5, { error: 'Access denied' }, 400);
+      return send(call.limit === '1' ? 75 : 10, { success: 1, books: [], pagination: { total_items: 0 } });
+    }
     if (mode === 'limited') return send(10, {}, 429);
     if (mode === 'hung') return send(15000, {}, 503);
+    if (mode === 'stream') return send(30, { books: [{ ...book, title: 'Persuasion' }] });
     if (mode === 'empty' && host === backup) return send(5, { books: [] });
     if (mode === 'invalid' && host === primary) return send(5, { books: [null, { title: 'Invalid' }] });
     if (mode === 'bad-fields') return send(5, { books: [{ ...book, author: {}, publisher: [], language: {}, href: {} }] });
@@ -189,6 +196,48 @@ async function run() {
     clock += 3600000;
     assert.equal((await search(book.title)).recommended, null);
     check('bounded stale fallback and honest outage status');
+    mode = 'stream';
+    const start = performance.now();
+    const streamed = await fetch(origin + '/api/search', {
+      method: 'POST', headers: { authorization: 'Bearer fixture-reader', 'content-type': 'application/json', accept: 'application/x-ndjson' },
+      body: JSON.stringify({ sources: ['zlibrary'], query: 'Persuasion', language: 'en' })
+    });
+    assert.match(streamed.headers.get('content-type'), /application\/x-ndjson/);
+    const frames = [];
+    let buffer = '';
+    for await (const chunk of streamed.body.pipeThrough(new TextDecoderStream())) {
+      buffer += chunk;
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) frames.push({ ...JSON.parse(line), elapsedMs: Math.round(performance.now() - start) });
+    }
+    assert.equal(frames.length, 2);
+    assert.equal(frames[0].works[0].bestEdition.hash, book.hash);
+    assert.equal(frames[1].updates[0].hash, book.hash);
+    assert.equal(frames[1].updates[0].openLibraryWorkKey, '/works/OL456W');
+    assert.match(frames[1].updates[0].coverUrl, /^\/api\/search-cover\//);
+    assert.ok(frames[1].elapsedMs - frames[0].elapsedMs >= 100, 'first frame arrived before metadata');
+    assert.equal(calls.filter(c => c.mode === 'stream' && c.endpoint === 'eapi/book/search').length, 1);
+    report.stream = { firstMs: frames[0].elapsedMs, enrichedMs: frames[1].elapsedMs };
+    check('first results and enriched covers share a single provider request');
+    mode = 'blank';
+    clock += 180000;
+    const blanks = await Promise.all([search('Unknown title'), search('Another title')]);
+    for (const blank of blanks) {
+      assert.equal(blank.sourceStatus.zlibrary.errorCode, 'ZLIB_SEARCH_DEGRADED');
+      assert.equal(blank.sourceStatus.zlibrary.ok, false);
+    }
+    const saved = await search('Persuasion');
+    assert.equal(saved.sourceStatus.zlibrary.cached, true);
+    assert.equal(saved.recommended.hash, book.hash);
+    assert.equal(calls.filter(c => c.mode === 'blank' && c.limit === '1').length, 1);
+    assert.ok(calls.filter(c => c.mode === 'blank' && c.limit === '1').every(c => c.host === primary && !c.language));
+    clock += 180000;
+    mode = 'miss';
+    const miss = await search('Nonexistent book');
+    assert.equal(miss.sourceStatus.zlibrary.ok, true);
+    assert.equal(miss.totalWorks, 0);
+    check('signed-in blank catalog, shared health check, stale recovery and genuine miss');
     mode = 'healthy';
     await search('Connected');
     assert.ok(signed.includes('Connected'));
