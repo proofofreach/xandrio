@@ -1487,7 +1487,10 @@ function shouldRefreshCachedCover(book, force = false, cachedCover = null) {
   if (!book) return false;
   const source = String(book.coverSource || '');
   if (cachedCover && (source === 'manual' || source === 'calibre')) return false;
-  if (source === 'embedded' && isDisplayQualityCover(cachedCover)) return false;
+  // A downloaded EPUB can have a full-size blank binding as its fallback.
+  // Recheck the embedded image first when due so real artwork still wins.
+  const uploaded = book.downloadSource === 'upload' || book.sourceProvenance?.provider === 'upload';
+  if (source === 'embedded' && uploaded && isDisplayQualityCover(cachedCover)) return false;
   if (force) return true;
   if (cachedCover && needsEmbeddedCoverCheck(book)) return true;
   if (cachedCover && coverRecentlyChecked(book)) return false;

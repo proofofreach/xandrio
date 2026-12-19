@@ -75,6 +75,11 @@ async function verify() {
     await seed('tiny', tiny, 'google-books');
     await seed('blank', blank, 'gutenberg');
     await seed('fallback', null, null);
+    for (const id of ['retry', 'forced', 'recent']) {
+      const coverCheckedAt = id === 'retry' ? new Date(Date.now() - 8 * 864e5).toISOString() : initialCheck;
+      await seed(id, blank, 'embedded', { coverCheckedAt, embeddedCoverChecked: true });
+      await fs.writeFile(cached(id), blank);
+    }
     await fs.writeFile(db, JSON.stringify(books));
     let remoteCalls = 0;
     const extractions = {};
@@ -144,6 +149,15 @@ async function verify() {
     assert.equal((await read('fallback')).coverSource, 'openlibrary-work');
     assert.equal(remoteCalls, 1);
     checks.push('Coverless new EPUB retains normal catalog fallback');
+    assert.equal(digest(await cover('recent')), digest(blank));
+    assert.equal(digest(await cover('forced', 'size=original&force=1')), digest(other), 'forced refresh must retry a blank scan');
+    assert.equal((await read('forced')).coverSource, 'openlibrary-work');
+    assert.equal(digest(await cover('retry')), digest(blank), 'serve cached scan during background refresh');
+    for (let i = 0; i < 150 && (await read('retry')).coverSource === 'embedded'; i++) await delay(20);
+    assert.equal(digest(await cover('retry')), digest(other), 'scheduled refresh must replace a blank scan');
+    assert.equal(extractions.recent, undefined);
+    assert.equal(remoteCalls, 3);
+    checks.push('Blank embedded scans respect cooldown and recover on forced and weekly refresh');
     const output = path.join(__dirname, '../output/edition-covers');
     await fs.mkdir(output, { recursive: true });
     await fs.writeFile(path.join(output, 'report.json'), JSON.stringify({ checks, extractions, remoteCalls,
