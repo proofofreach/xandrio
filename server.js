@@ -691,8 +691,11 @@ const AVAILABLE_VOICES = [
   { id: 'kokoro:bm_fable', name: 'Kokoro Fable', gender: 'Male', language: 'English', accent: 'UK', depth: 'Expressive', provider: 'Kokoro', tags: ['Local', 'UK', 'Story'], tier: 'kokoro' },
   { id: 'kokoro:bm_george', name: 'Kokoro George', gender: 'Male', language: 'English', accent: 'UK', depth: 'Classic', provider: 'Kokoro', tags: ['Local', 'UK', 'Classic'], tier: 'kokoro', top: true },
   { id: 'kokoro:bm_daniel', name: 'Kokoro Daniel', gender: 'Male', language: 'English', accent: 'UK', depth: 'Clear', provider: 'Kokoro', tags: ['Local', 'UK', 'Clear'], tier: 'kokoro' },
-  ...['Xiaobei', 'Xiaoni', 'Xiaoxiao', 'Xiaoyi'].map(name => ({
-    id: `kokoro:zf_${name.toLowerCase()}`, name: `Kokoro ${name}`, gender: 'Female',
+  ...[
+    ['zf_xiaobei', 'Xiaobei'], ['zf_xiaoni', 'Xiaoni'], ['zf_xiaoxiao', 'Xiaoxiao'], ['zf_xiaoyi', 'Xiaoyi'],
+    ['zm_yunjian', 'Yunjian'], ['zm_yunxi', 'Yunxi'], ['zm_yunxia', 'Yunxia']
+  ].map(([id, name]) => ({
+    id: `kokoro:${id}`, name: `Kokoro ${name}`, gender: id.startsWith('zm_') ? 'Male' : 'Female',
     language: 'Chinese', languageCode: 'zh', accent: 'Mandarin', provider: 'Kokoro',
     tags: ['Local', 'Mandarin'], tier: 'kokoro'
   })),
