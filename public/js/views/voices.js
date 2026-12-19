@@ -11,6 +11,7 @@ const SAVED_VOICES_KEY = 'xandrio_saved_voices';
 const VOICE_FILTERS_KEY = 'xandrio_voice_filters';
 const VOICE_FILTER_PRESETS = {
   'us-deep-male': { language: 'english', gender: 'male', accent: 'us', depth: 'deep' },
+  chinese: { language: 'chinese', provider: 'all', gender: 'all', accent: 'all', depth: 'all' },
   english: { language: 'english', gender: 'all', accent: 'all', depth: 'all' },
   all: { language: 'all', gender: 'all', accent: 'all', depth: 'all' }
 };
@@ -150,6 +151,16 @@ function voiceIsPremium(voice) {
 function providerId(voice) { return String(voice?.providerId || voice?.provider || '').toLowerCase(); }
 function voiceFilterValue(voice, key) { return key === 'provider' ? providerId(voice) : voice[key]; }
 
+function hasChineseVoices() {
+  return voices.some(v => v.language === 'Chinese');
+}
+
+// Keep the instant Mandarin options together ahead of prepare-ahead voices.
+function chineseFirst(a, b) {
+  const instantMandarin = v => v.language === 'Chinese' && providerId(v) === 'kokoro';
+  return Number(instantMandarin(b)) - Number(instantMandarin(a));
+}
+
 function filterVoicesForSheet(list) {
   const query = voiceSheetQuery.trim().toLowerCase();
   return list.filter(voice => {
@@ -158,7 +169,9 @@ function filterVoicesForSheet(list) {
     if (voiceSheetFacets.engine !== 'all' && providerId(voice) !== voiceSheetFacets.engine) return false;
     if (voiceSheetFacets.gender !== 'all' && String(voice.gender || '').toLowerCase() !== voiceSheetFacets.gender) return false;
     if (query) {
-      const haystack = [voice.name, voice.provider, voice.language, voice.accent, voice.depth, ...(voice.tags || [])]
+      const haystack = [voice.name, voice.provider, voice.language,
+        voice.language === 'Chinese' && '中文 汉语 漢語', voice.accent === 'Mandarin' && '普通话 普通話',
+        voice.accent, voice.depth, ...(voice.tags || [])]
         .filter(Boolean).join(' ').toLowerCase();
       if (!haystack.includes(query)) return false;
     }
@@ -194,6 +207,7 @@ function renderVoiceFacetChips(filterBarId) {
       <div class="voice-facets voice-tier-seg" role="group" aria-label="Voice tier">
         ${tierChips.map(([value, label]) => chip('tier', value, label, voiceSheetFacets.tier === value)).join('')}
       </div>
+      ${hasChineseVoices() ? '<button type="button" class="voice-facet-chip" data-browse-chinese>中文</button>' : ''}
     </div>
     <details class="voice-more-disclosure" data-voice-more${voiceSheetMoreOpen ? ' open' : ''}>
       <summary class="voice-more-toggle"><svg class="voice-filters-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span>More filters</span>${moreActiveLabels.length ? `<span class="voice-filters-active">${escapeHTML(moreActiveLabels.join(' · '))}</span>` : ''}</summary>
@@ -217,6 +231,14 @@ function renderVoiceFacetChips(filterBarId) {
       renderVoiceFacetChips(filterBarId);
       renderVoiceSheetSections(listId);
     });
+  });
+  bar.querySelector('[data-browse-chinese]')?.addEventListener('click', () => {
+    voiceSheetFacets = { tier: 'all', engine: 'all', gender: 'all' };
+    voiceSheetQuery = '中文';
+    saveVoiceSheetFacets();
+    renderVoiceFacetChips(filterBarId);
+    renderVoiceSheetSections(listId);
+    bar.querySelector('[data-browse-chinese]')?.focus();
   });
   // Native disclosure: the summary exposes its expanded state; only the
   // remembered open state needs updating, not a re-render.
@@ -393,6 +415,7 @@ function renderVoiceSurface(filterBarId, listId, refreshFilters = true) {
 
   if (refreshFilters) renderVoiceFilters(filterBarId);
   const filteredVoices = filterVoices(voices).filter(v => v.id !== defaultVoice);
+  if (voiceFilters.language === 'chinese') filteredVoices.sort(chineseFirst);
   const nanoCandidates = nanoVoicesToPreview().filter(v => v.id !== defaultVoice);
   const savedVoices = filteredVoices.filter(v => savedVoiceIds.includes(v.id));
   const savedSet = new Set(savedVoices.map(v => v.id));
@@ -443,6 +466,7 @@ function renderVoiceSheetSections(listId) {
   const sections = [];
 
   if (query) {
+    if (filtered.every(v => v.language === 'Chinese')) filtered.sort(chineseFirst);
     if (filtered.length > 0) {
       sections.push(renderVoiceSection(`Results (${filtered.length})`, filtered));
     } else {
@@ -603,7 +627,7 @@ function renderVoiceFilters(filterBarId = 'voice-filter-bar') {
   const activeDetails = ['gender', 'accent', 'depth'].map(key => voiceFilters[key]).filter(value => value !== 'all').map(formatVoiceFilterLabel);
   filterBar.innerHTML = `
     <div class="voice-browse-presets" role="group" aria-label="Voice preferences">
-      ${[['us-deep-male', 'US deep male'], ['english', 'English voices'], ['all', 'All voices']].map(([key, label]) => {
+      ${[['us-deep-male', 'US deep male'], ['english', 'English voices'], ...(hasChineseVoices() ? [['chinese', '中文']] : []), ['all', 'All voices']].map(([key, label]) => {
         const active = Object.entries(VOICE_FILTER_PRESETS[key]).every(([field, value]) => voiceFilters[field] === value);
         return `<button type="button" class="voice-facet-chip ${active ? 'active' : ''}" data-voice-preset="${key}" aria-pressed="${active}">${label}</button>`;
       }).join('')}
