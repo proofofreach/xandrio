@@ -65,6 +65,11 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     for (const [model, label] of [['edge', 'Edge'], ['kokoro', 'Kokoro'], ['moss-nano', 'MOSS Nano']]) {
       assert.equal(await filter('provider').locator(`option[value="${model}"]`).textContent(), label);
     }
+    await filter('provider').selectOption('kokoro');
+    await filter('language').selectOption('chinese');
+    await expectIds(['kokoro:zf_xiaoxiao', 'kokoro:zf_xiaobei', 'kokoro:zm_yunjian', 'kokoro:zm_yunxi']);
+    report.checks.push('Switching from US deep male to Chinese shows all four Kokoro Mandarin voices');
+    await preset('us-deep-male').click();
     await filter('provider').focus(); await filter('provider').selectOption('moss-nano');
     assert.equal(await filter('provider').evaluate(el => el === document.activeElement), true);
     assert.equal(await filter('provider').inputValue(), 'moss-nano');
@@ -112,6 +117,47 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     }
     assert.equal((await catalog()).current, 'kokoro:am_onyx'); assert.deepEqual(writes, []); assert.deepEqual(errors, []);
     report.checks.push('Desktop, 390px and 320px layouts, touch targets, keyboard focus, and unchanged narrator pass');
+    await page.goto(`${origin}/#/settings/language`);
+    const systemLanguage = page.locator('#system-language');
+    await systemLanguage.waitFor({ timeout: 4000 });
+    const searchLanguage = await page.locator('#settings-language').inputValue();
+    const saveLanguage = async value => {
+      const saved = page.waitForResponse(r => r.url().endsWith('/api/settings/client') && r.request().method() === 'PUT');
+      await systemLanguage.selectOption(value);
+      assert.equal((await (await saved).json()).settings.systemLanguage, value);
+    };
+    const phone = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 },
+      serviceWorkers: 'block', extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
+    const fresh = await phone.newPage();
+    await fresh.goto(`${origin}/#/settings/language`);
+    await fresh.locator('#system-language').waitFor();
+    assert.equal(await fresh.locator('#system-language').inputValue(), 'auto');
+    assert.equal(await fresh.locator('html').getAttribute('lang'), 'zh-CN');
+    await fresh.goto(`${origin}/#/settings`);
+    await fresh.locator('[data-settings-link="language"]').waitFor();
+    await fresh.screenshot({ path: path.join(output, 'settings-zh.png'), animations: 'disabled' });
+    await phone.close();
+    await saveLanguage('zh-CN');
+    assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
+    assert.equal(await page.locator('#settings-language').inputValue(), searchLanguage);
+    await page.reload();
+    await page.locator('html[lang="zh-CN"]').waitFor();
+    assert.equal(await systemLanguage.inputValue(), 'zh-CN');
+    assert.equal(await page.locator('#settings-pane-title-language').innerText(), '语言');
+    await page.screenshot({ path: path.join(output, 'language-zh.png') });
+    await page.goto(`${origin}/#/settings/voice`);
+    await filter('language').selectOption('chinese');
+    await filter('provider').selectOption('kokoro');
+    await expectIds(['kokoro:zf_xiaoxiao', 'kokoro:zf_xiaobei', 'kokoro:zm_yunjian', 'kokoro:zm_yunxi']);
+    assert.equal(await page.locator('#settings-pane-title-voice').innerText(), '默认朗读者');
+    await page.setViewportSize({ width: 390, height: 940 });
+    await page.screenshot({ path: path.join(output, 'voices-zh.png'), animations: 'disabled' });
+    report.screenshots.push('language-zh.png', 'settings-zh.png', 'voices-zh.png');
+    await page.goto(`${origin}/#/settings/language`);
+    await saveLanguage('en');
+    assert.equal(await page.locator('#settings-pane-title-language').innerText(), 'Language');
+    assert.deepEqual(errors, []);
+    report.checks.push('System language persists, leaves search language intact and switches back to English');
     report.passed = true;
     console.log(JSON.stringify(report, null, 2));
   } catch (error) { report.error = error.stack; throw error; }

@@ -1,0 +1,110 @@
+import { getClientSettings } from './client-settings.js';
+import chinese from './zh-CN.js';
+
+// Static copy belongs to the shell. After boot only translate known interface
+// controls, never arbitrary content such as a book or chapter named "Home".
+const dynamicCopy = [
+  'button', 'button > .label', '[role="menuitem"]', '.sheet-done',
+  '.voice-filter > span', '.voice-filter option', '.voice-facet-label', '.voice-empty',
+  '.voice-more-toggle span', '.voice-settings-filters summary span', '.voice-pill',
+  '.voice-readiness', '.voice-card-meta', '.voice-section-title', '#voice-filter-count',
+  '#settings-voice-hint', '#settings-identity-detail', '#app-version-status', '.provider-status-badge',
+  '.settings-menu-value:not(#settings-voice-summary)', '.settings-badge', '.settings-status',
+  '.pl-card-title', '.pl-card-sub', '#chapter-trigger-ordinal', '#chapter-sheet-title',
+  '#library-title-text', '#library-count', '#search-results-count', '#search-filter-summary',
+  '.stat-tile-label', '.rail-heading', '.stats-recent-badge', '.status-state', '.book-status',
+  '.empty-state-modern h2', '.empty-state-modern p', '.toast', '.search-error h3',
+  '.search-error p', '.book-menu-label', '.pl-tool-label', '.settings-pane-back'
+].join(',');
+const attributes = ['aria-label', 'placeholder', 'title'];
+const replacements = new WeakMap();
+const shellText = new WeakSet();
+
+function translate(source) {
+  const key = source.trim().replace(/\s+/g, ' ');
+  if (!key || key.length > 600) return source;
+  const value = Object.hasOwn(chinese, key) ? chinese[key] : key
+    .replace(/^(\d+) enabled · (\d+) need setup$/, '已启用 $1 个，待设置 $2 个')
+    .replace(/^(\d+) enabled$/, '已启用 $1 个')
+    .replace(/^(\d+) paired$/, '已配对 $1 台')
+    .replace(/^Admin · @/, '管理员 · @')
+    .replace(/^Member · @/, '成员 · @')
+    .replace(/^Chapter (\d+) of (\d+)$/, '第 $1 章，共 $2 章')
+    .replace(/^Preparing (\d+) of (\d+) segments$/, '正在准备音频片段 $1 / $2')
+    .replace(/^(\d+) books?$/, '$1 本书')
+    .replace(/^(\d+) devices?$/, '$1 台设备')
+    .replace(/^(\d+) accounts?$/, '$1 个账号')
+    .replace(/^(\d+) minutes?$/, '$1 分钟')
+    .replace(/^(\d+) works? · (\d+) versions?$/, '$1 部作品 · $2 个版本')
+    .replace(/^(\d+) matching voices?$/, '$1 个匹配的声音')
+    .replace(/^Preview (.+)$/, '试听 $1')
+    .replace(/^Use (Kokoro .+)$/, '使用 $1')
+    .replace(/^Skip back (\d+) seconds$/, '后退 $1 秒')
+    .replace(/^Skip forward (\d+) seconds$/, '前进 $1 秒')
+    .replace(/^(.+×) · Skip (\d+) s$/, '$1 · 快进快退 $2 秒');
+  return value === key ? source : source.replace(source.trim(), () => value);
+}
+
+function render(node, enabled) {
+  const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node.ownerElement;
+  if (!element || element.closest('[translate="no"]')) return;
+  const last = replacements.get(node);
+  if (last && last.translated === node.nodeValue) {
+    if (!enabled) {
+      node.nodeValue = last.source;
+      replacements.delete(node);
+    }
+    return;
+  }
+  if (!enabled || (node.nodeType === Node.TEXT_NODE && !shellText.has(node) && !element.matches(dynamicCopy))) return;
+  const source = node.nodeValue;
+  const translated = element.matches('.voice-card-meta, .voice-filters-active')
+    ? source.split(' · ').map(translate).join(' · ') : translate(source);
+  if (source === translated) return;
+  replacements.set(node, { source, translated });
+  node.nodeValue = translated;
+}
+
+function visit(root, enabled, initial = false) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let node = root; node; node = walker.nextNode()) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (!node.data.trim()) continue;
+      if (initial) shellText.add(node);
+      render(node, enabled);
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      for (const name of attributes) {
+        const attr = node.getAttributeNode(name);
+        if (attr) render(attr, enabled);
+      }
+    }
+  }
+}
+
+export function initSystemLanguage() {
+  let current;
+  const observer = new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === 'attributes') {
+        const attr = record.target.getAttributeNode(record.attributeName);
+        if (attr) render(attr, true);
+      } else if (record.type === 'characterData') render(record.target, true);
+      else for (const node of record.addedNodes) visit(node, true);
+    }
+  });
+  function apply() {
+    const choice = getClientSettings().systemLanguage;
+    const enabled = choice === 'zh-CN' || (choice === 'auto' && /^zh(?:-|$)/i.test(navigator.language));
+    if (enabled === current) return;
+    observer.disconnect();
+    document.documentElement.lang = enabled ? 'zh-CN' : 'en';
+    visit(document.documentElement, enabled, current === undefined);
+    current = enabled;
+    if (enabled) observer.observe(document.body, {
+      subtree: true, childList: true, characterData: true, attributeFilter: attributes
+    });
+  }
+  document.addEventListener('xandrio:client-settings', apply);
+  window.addEventListener('languagechange', apply);
+  apply();
+}

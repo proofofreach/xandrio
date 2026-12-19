@@ -174,6 +174,8 @@ export function initSettings(options = {}) {
   const operatorNoticeError = document.getElementById('operator-notice-error');
 
   // Language
+  const systemLanguage = document.getElementById('system-language');
+  systemLanguage.addEventListener('change', () => setClientSetting('systemLanguage', systemLanguage.value));
   const settingsLanguage = document.getElementById('settings-language');
 
   if (!settingsBtn) return;
@@ -1697,6 +1699,8 @@ export function initSettings(options = {}) {
 
   function renderClientSettings() {
     const settings = getClientSettings();
+    systemLanguage.value = settings.systemLanguage;
+    updateLanguageSummary();
     renderSegmentedControl(skipIntervalControl, settings.skipIntervalSeconds || getSkipInterval(), 'skipInterval');
     renderSegmentedControl(progressModeControl, settings.progressDisplayMode || getProgressDisplayMode(), 'progressMode');
     const density = settings.shelfRowDensity === 'comfortable' ? 'comfortable' : 'compact';
@@ -1821,9 +1825,10 @@ export function initSettings(options = {}) {
 
   function updateLanguageSummary() {
     const summary = document.getElementById('settings-language-summary');
-    if (summary) summary.textContent = settingsLanguage.selectedOptions[0]?.textContent || '';
+    if (summary) summary.textContent = document.documentElement.lang === 'zh-CN' ? '简体中文' : 'English';
   }
 
+  window.addEventListener('languagechange', updateLanguageSummary);
   settingsLanguage.addEventListener('change', () => {
     updateLanguageSummary();
     writeText('xandrio_default_language', settingsLanguage.value);

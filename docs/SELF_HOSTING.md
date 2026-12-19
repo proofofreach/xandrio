@@ -104,7 +104,7 @@ first, then use the platform-specific lock in `python/`:
 ```bash
 brew install espeak-ng libsndfile
 python3.12 -m venv kokoro-venv
-kokoro-venv/bin/python -m pip install --require-hashes --only-binary=:all: -r python/requirements-kokoro-macos-arm64.txt
+kokoro-venv/bin/python -m pip install --require-hashes --only-binary=:all: --no-binary=jieba -r python/requirements-kokoro-macos-arm64.txt
 KOKORO_HOST=127.0.0.1 KOKORO_PORT=8766 kokoro-venv/bin/python m4-server/kokoro-server.py
 ```
 
@@ -112,7 +112,7 @@ Set `KOKORO_TTS_URL=http://127.0.0.1:8766` in `.env`. On Linux x86_64, install
 the distribution equivalents of `espeak-ng` and `libsndfile`, create a
 CPython 3.12 virtual environment, and install
 `python/requirements-kokoro.txt` with the same `--require-hashes
---only-binary=:all:` options.
+--only-binary=:all: --no-binary=jieba` options.
 
 ### Chatterbox (native PyTorch)
 

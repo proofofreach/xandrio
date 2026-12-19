@@ -158,7 +158,7 @@ function filterVoicesForSheet(list) {
     if (voiceSheetFacets.engine !== 'all' && providerId(voice) !== voiceSheetFacets.engine) return false;
     if (voiceSheetFacets.gender !== 'all' && String(voice.gender || '').toLowerCase() !== voiceSheetFacets.gender) return false;
     if (query) {
-      const haystack = [voice.name, voice.provider, voice.accent, voice.depth, ...(voice.tags || [])]
+      const haystack = [voice.name, voice.provider, voice.language, voice.accent, voice.depth, ...(voice.tags || [])]
         .filter(Boolean).join(' ').toLowerCase();
       if (!haystack.includes(query)) return false;
     }
@@ -618,6 +618,10 @@ function renderVoiceFilters(filterBarId = 'voice-filter-bar') {
 
   filterBar.querySelectorAll('[data-voice-filter]').forEach(select => {
     select.addEventListener('change', () => {
+      // The default US accent and tone would hide every Mandarin voice.
+      if (select.dataset.voiceFilter === 'language') {
+        Object.assign(voiceFilters, VOICE_FILTER_PRESETS.all);
+      }
       voiceFilters[select.dataset.voiceFilter] = select.value;
       saveAndRenderVoiceFilters();
     });
