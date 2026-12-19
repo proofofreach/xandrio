@@ -691,7 +691,11 @@ const AVAILABLE_VOICES = [
   { id: 'kokoro:bm_fable', name: 'Kokoro Fable', gender: 'Male', language: 'English', accent: 'UK', depth: 'Expressive', provider: 'Kokoro', tags: ['Local', 'UK', 'Story'], tier: 'kokoro' },
   { id: 'kokoro:bm_george', name: 'Kokoro George', gender: 'Male', language: 'English', accent: 'UK', depth: 'Classic', provider: 'Kokoro', tags: ['Local', 'UK', 'Classic'], tier: 'kokoro', top: true },
   { id: 'kokoro:bm_daniel', name: 'Kokoro Daniel', gender: 'Male', language: 'English', accent: 'UK', depth: 'Clear', provider: 'Kokoro', tags: ['Local', 'UK', 'Clear'], tier: 'kokoro' },
-  { id: 'kokoro:zf_xiaoxiao', name: 'Kokoro Xiaoxiao', gender: 'Female', language: 'Chinese', languageCode: 'zh', accent: 'Mandarin', provider: 'Kokoro', tags: ['Local', 'Mandarin'], tier: 'kokoro' },
+  ...['Xiaobei', 'Xiaoni', 'Xiaoxiao', 'Xiaoyi'].map(name => ({
+    id: `kokoro:zf_${name.toLowerCase()}`, name: `Kokoro ${name}`, gender: 'Female',
+    language: 'Chinese', languageCode: 'zh', accent: 'Mandarin', provider: 'Kokoro',
+    tags: ['Local', 'Mandarin'], tier: 'kokoro'
+  })),
 ].map(voice => {
   if (isKokoroVoice(voice.id)) {
     return {
