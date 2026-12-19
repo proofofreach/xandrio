@@ -117,7 +117,7 @@ const {
   canonicalStorageDirectory,
   reconcileBookArtifactPaths
 } = require('./lib/book-artifact-paths');
-const { createBooksStore } = require('./lib/books-store');
+const { createBooksStore, decodeUploadName } = require('./lib/books-store');
 const { registerUserDataStores } = require('./lib/user-data-stores');
 const { computeListeningStats } = require('./lib/listening-stats');
 const { removeBookFromAllQueues } = require('./lib/listening-queue');
@@ -2949,8 +2949,9 @@ async function ensureDirectories() {
 // whole-value replacement.
 // books.json and the user data stores are registered critical stores, so
 // json-store itself routes them through validation, backups, and fail-closed
-// reads; these wrappers add nothing per path.
+// reads. Use the catalog adapter for legacy language and filename repairs.
 async function loadJSON(filePath, defaultValue = {}) {
+  if (filePath === BOOKS_FILE) return booksStore.load(defaultValue);
   return jsonStore.load(filePath, defaultValue);
 }
 
@@ -2959,6 +2960,7 @@ async function saveJSON(filePath, data) {
 }
 
 function updateJSON(filePath, mutator, defaultValue = {}) {
+  if (filePath === BOOKS_FILE) return booksStore.update(mutator);
   return jsonStore.update(filePath, mutator, defaultValue);
 }
 const downloadImportGate = new ConcurrencyGate(CONCURRENCY_LIMITS.download, { name: 'download' });
@@ -3688,7 +3690,7 @@ app.get('/api/imports', (req, res) => {
 
 async function handleUploadImport(req, res) {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-  const originalName = req.file.originalname;
+  const originalName = decodeUploadName(req.file.originalname);
   const bookId = crypto.randomUUID();
   const uploadUserId = positionUserId(req);
   const importUpload = async (progress = () => {}) => {
