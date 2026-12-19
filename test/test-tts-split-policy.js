@@ -29,6 +29,8 @@ async function test(name, fn) {
     const limits = engineTextLimitsForVoice('kokoro:zf_xiaoxiao');
     const plan = text => planSplitChunks(text, 70, LEGACY_SPLIT_POLICY, limits, { language: 'zh' }).map(c => c.text);
     assert.deepStrictEqual(plan('版权页'), ['版权页']);
+    const annotation = '【注释】 (1)木（mù）：指“树”。 (2)曰（yuē）：说。';
+    assert.deepStrictEqual(plan(annotation), [annotation], 'punctuation in glosses must not suppress Chinese words');
     const text = '南山之首曰䧿山。其首曰招摇之山，临于西海之上，多桂，多金玉。'.repeat(5);
     const chunks = plan(text);
     assert.strictEqual(chunks.join(''), text);
