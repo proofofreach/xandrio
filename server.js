@@ -1349,14 +1349,20 @@ async function ensureBookCover(book, options = {}) {
   }
 
   const bookFormat = (book.sourceFormat || getBookFormatFromName(book.path || book.filename) || '').toLowerCase();
+  // A previous resolver may have cached a different edition. For that
+  // one-time check, the existing cover is the fallback. Do not replace it
+  // with a thumbnail, a blank binding scan or another catalog guess.
+  const checkEditionOnly = options.cachedCover && !force && needsEmbeddedCoverCheck(book);
   const steps = Array.isArray(options.steps)
     ? options.steps
     : coverSourceSteps(book, bookFormat, force);
   let fallback = null;
 
   for (const step of steps) {
+    if (checkEditionOnly && step.id !== 'embedded') continue;
     await removeFileIfExists(coverPath);
     const coverExtracted = await step.fetch(coverPath);
+    if (step.id === 'embedded') book.embeddedCoverChecked = true;
     if (!coverExtracted) continue;
     const candidate = await readValidatedLibraryCover(coverPath);
     if (!candidate) {
@@ -1390,7 +1396,7 @@ async function ensureBookCover(book, options = {}) {
     return coverPath;
   }
 
-  if (fallback) {
+  if (fallback && !checkEditionOnly) {
     await fs.writeFile(coverPath, fallback.buffer);
     book.coverPath = coverPath;
     book.coverSource = fallback.source;
@@ -1429,13 +1435,6 @@ function coverSourceSteps(book, bookFormat, force = false) {
   const steps = [];
   const openLibraryWorkKey = trustedOpenLibraryWorkKey(book);
   const hasCatalogIdentity = Boolean(book.gutenbergId || openLibraryWorkKey);
-  const isManualUpload = book?.downloadSource === 'upload' ||
-    book?.sourceProvenance?.provider === 'upload';
-  // A catalog work cover is not edition-specific. For operator-supplied EPUBs,
-  // the validated embedded cover belongs to the exact imported artifact and
-  // must remain authoritative even when metadata resolves to a known work.
-  const preferCatalog = hasCatalogIdentity && !isManualUpload;
-
   const embedded = bookFormat === 'epub' && book.path
     ? { id: 'embedded', label: 'embedded EPUB', fetch: outputPath => extractCover(book.path, outputPath) }
     : null;
@@ -1455,10 +1454,11 @@ function coverSourceSteps(book, bookFormat, force = false) {
     { id: 'google-books', label: 'Google Books', fetch: outputPath => fetchCoverFromGoogleBooks(book.title, book.author, outputPath) }
   ].filter(Boolean);
 
+  // A work can group many translations. The EPUB identifies the edition
+  // the reader actually imported, regardless of how it arrived.
+  if (embedded) steps.push(embedded);
   if (selectedSearchCover) steps.push(selectedSearchCover);
-  if (!preferCatalog && embedded) steps.push(embedded);
   steps.push(...trustedCatalog);
-  if (preferCatalog && embedded) steps.push(embedded);
   steps.push(...genericCatalog);
   return steps;
 }
@@ -1474,24 +1474,28 @@ function coverRecentlyChecked(book, now = Date.now()) {
   return Number.isFinite(checkedAt) && now - checkedAt < COVER_RECHECK_MS;
 }
 
+const AUTOMATIC_COVER_SOURCES = new Set([
+  '', 'openlibrary-work', 'openlibrary-search', 'google-books', 'gutenberg', 'selected-search-result'
+]);
+
+function needsEmbeddedCoverCheck(book) {
+  return !book.embeddedCoverChecked && AUTOMATIC_COVER_SOURCES.has(book.coverSource || '') &&
+    book.path && getBookFormatFromName(book.path) === 'epub';
+}
+
 function shouldRefreshCachedCover(book, force = false, cachedCover = null) {
   if (!book) return false;
   const source = String(book.coverSource || '');
-  const isManualUpload = book.downloadSource === 'upload' ||
-    book.sourceProvenance?.provider === 'upload';
-  if (source === 'embedded' && isManualUpload && isDisplayQualityCover(cachedCover)) {
-    return false;
-  }
+  if (cachedCover && (source === 'manual' || source === 'calibre')) return false;
+  if (source === 'embedded' && isDisplayQualityCover(cachedCover)) return false;
   if (force) return true;
+  if (cachedCover && needsEmbeddedCoverCheck(book)) return true;
   if (cachedCover && coverRecentlyChecked(book)) return false;
   const openLibraryWorkKey = trustedOpenLibraryWorkKey(book);
   if (book.openLibraryWorkKey && !openLibraryWorkKey && source === 'openlibrary-work') return true;
   const hasCatalogIdentity = Boolean(book.gutenbergId || openLibraryWorkKey);
   if (!hasCatalogIdentity) return false;
-  if (source === 'embedded' && isManualUpload) {
-    return Boolean(cachedCover && !isDisplayQualityCover(cachedCover));
-  }
-  if (!source || source === 'embedded') return true;
+  if ((!source && !book.embeddedCoverChecked) || source === 'embedded') return true;
   return Boolean(cachedCover && !isDisplayQualityCover(cachedCover));
 }
 

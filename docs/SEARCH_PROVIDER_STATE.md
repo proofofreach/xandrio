@@ -102,10 +102,18 @@ busy. Ambiguous metadata still goes through the full checks during import.
 
 The library and player request covers on demand. A cover lookup uses a
 temporary file and takes the book lock only to publish the result. A
-concurrent deletion or replacement invalidates the pending cover. Uploaded
-EPUBs retain their embedded cover preference.
+concurrent deletion or replacement invalidates the pending cover. Every
+EPUB import tries its embedded artwork before any search or catalog cover.
+Open Library work records can group editions in different languages.
+For an existing automatic cover, the next view checks the EPUB once in the
+background. Only a usable, display-quality image replaces the cached copy.
+The check leaves manual and Calibre artwork alone and makes no network calls.
 
 ### Verification
+
+Run `node scripts/verify-edition-covers-e2e.js` to check EPUB 2 and EPUB 3
+cover selection and repair through the library API. The report is in
+`output/edition-covers/report.json`.
 
 Run `npm run verify:search-zlibrary`. The check sends real HTTP requests to
 the app with local provider fixtures. It writes timings, request counts,
