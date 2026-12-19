@@ -14,6 +14,7 @@ import { initOffline, prepareOfflineStorage, renderOfflineState, queuePendingPos
 import { initPronunciationRepair } from './js/features/pronunciations.js';
 import { initQueueStatus } from './js/features/queue-status.js';
 import { loadClientSettings, getSkipInterval, isSmartRewindEnabled, isRollingOfflineEnabled } from './js/client-settings.js';
+import { initSystemLanguage } from './js/system-language.js';
 import { initLibrary, loadLibrary, cacheBookMeta, getRecentInProgress, getLibraryBook } from './js/views/library.js';
 import { initShell, openUploadSection } from './js/ui/shell.js';
 import { initSearch } from './js/views/search.js';
@@ -1206,6 +1207,7 @@ function initClientStaleness() {
 // Initialize when DOM is ready
 document.addEventListener('DOMContentLoaded', async () => {
   telemetryMark('boot:dom');
+  initSystemLanguage();
   initCoverImages();
   console.log('Xandrio initialized');
   const deploymentPromise = initDeploymentGuard({
