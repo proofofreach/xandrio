@@ -5,10 +5,12 @@ hash-checked production locks. They support only CPython 3.12 on Linux x86_64
 with CPU-only PyTorch. The Dockerfiles fail before installation on every other
 target rather than allowing pip to resolve a different graph.
 
+Jieba ships only as source. Kokoro builds its hash-pinned archive for Mandarin segmentation. All other packages require wheels.
+
 Install a lock exactly as the images do:
 
 ```sh
-python3.12 -m pip install --require-hashes --only-binary=:all: \
+python3.12 -m pip install --require-hashes --only-binary=:all: --no-binary=jieba \
   -r python/requirements-kokoro.txt
 python3.12 -m pip install --no-deps --require-hashes --only-binary=:all: \
   -r python/requirements-chatterbox.txt
@@ -26,7 +28,7 @@ unqualified compile on macOS and commit its result.
 ```sh
 uv pip compile python/requirements-kokoro.in --python 3.12 \
   --python-platform x86_64-unknown-linux-gnu --torch-backend cpu \
-  --index-strategy unsafe-best-match --only-binary :all: --generate-hashes --emit-index-url \
+  --index-strategy unsafe-best-match --only-binary :all: --no-binary jieba --generate-hashes --emit-index-url \
   --output-file python/requirements-kokoro.txt
 
 uv pip compile python/requirements-chatterbox.in --override python/overrides-chatterbox.txt \
@@ -51,7 +53,7 @@ Apple Silicon lock. Regenerate them only on a macOS 14+ Apple Silicon host:
 
 ```sh
 uv pip compile python/requirements-kokoro-macos-arm64.in --python 3.12 \
-  --only-binary :all: --generate-hashes --emit-index-url \
+  --only-binary :all: --no-binary jieba --generate-hashes --emit-index-url \
   --output-file python/requirements-kokoro-macos-arm64.txt
 
 uv pip compile python/requirements-chatterbox-mlx.in --python 3.14 \
