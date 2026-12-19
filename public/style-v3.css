@@ -5579,12 +5579,13 @@ body.has-mini-player #stats-view { padding-bottom: calc(80px + var(--safe-bottom
 
 .voice-tier-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 4px;
 }
-.voice-tier-seg { display: flex; gap: 6px; }
+.voice-tier-seg { display: flex; gap: 6px; margin-bottom: 0; }
 
 /* More filters is a disclosure, the same pattern as the Settings voice
    page: an amber summary with a chevron that turns when open. The summary

@@ -194,6 +194,7 @@ const tests = [
   'test-pinned-browser-proxy.js',
   'test-search-cover-service.js',
   'test-cover-selection.js',
+  '../scripts/verify-edition-covers-e2e.js',
   '../scripts/verify-padded-epub-cover-e2e.js',
   'test-cover-service-security.js',
   'test-search-work-groups.js',
