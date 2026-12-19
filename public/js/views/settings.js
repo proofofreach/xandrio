@@ -1825,9 +1825,10 @@ export function initSettings(options = {}) {
 
   function updateLanguageSummary() {
     const summary = document.getElementById('settings-language-summary');
-    if (summary) summary.textContent = systemLanguage.value === 'auto' ? 'Follow device' : systemLanguage.selectedOptions[0]?.textContent || '';
+    if (summary) summary.textContent = document.documentElement.lang === 'zh-CN' ? '简体中文' : 'English';
   }
 
+  window.addEventListener('languagechange', updateLanguageSummary);
   settingsLanguage.addEventListener('change', () => {
     updateLanguageSummary();
     writeText('xandrio_default_language', settingsLanguage.value);
