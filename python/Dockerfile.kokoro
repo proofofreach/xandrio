@@ -28,7 +28,7 @@ ARG TARGETOS
 ARG TARGETARCH
 RUN test "$TARGETOS" = linux \
   && test "$TARGETARCH" = amd64 \
-  && python -m pip install --require-hashes --only-binary=:all: -r python/requirements-kokoro.txt
+  && python -m pip install --require-hashes --only-binary=:all: --no-binary=jieba -r python/requirements-kokoro.txt
 
 COPY --chown=xandrio:xandrio m4-server/kokoro-server.py /app/kokoro-server.py
 

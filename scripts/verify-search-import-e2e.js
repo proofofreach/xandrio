@@ -112,11 +112,11 @@ async function run() {
   const root = path.join(dir, 'epub-source');
   const opf = path.join(root, 'OEBPS/content.opf');
   const template = fs.readFileSync(opf, 'utf8');
-  async function uploadLanguage(language) {
+  async function uploadLanguage(language, filename = 'fixture.epub') {
     fs.writeFileSync(opf, template.replace('>en</dc:language>', '>' + language + '</dc:language>'));
     execFileSync('zip', ['-q', file, 'OEBPS/content.opf'], { cwd: root });
     const form = new FormData();
-    form.append('epub', new Blob([fs.readFileSync(file)], { type: 'application/epub+zip' }), 'fixture.epub');
+    form.append('epub', new Blob([fs.readFileSync(file)], { type: 'application/epub+zip' }), filename);
     const upload = await fetch(base + '/api/upload', { method: 'POST', body: form, headers: { Prefer: 'respond-async' } });
     return waitForImport(upload);
   }
@@ -143,6 +143,24 @@ async function run() {
     translation.result?.bookId !== id, translation.status);
   const repeat = await uploadLanguage('fra');
   check('same-language duplicate still points at the original', id && repeat.error?.existingBookId === id, repeat.status);
+
+  const chinese = await uploadLanguage('zh-CN', '山海经 (方韬 译注).epub');
+  const chinesePlayback = chinese.result?.bookId && await playback(chinese.result.bookId);
+  check('Chinese multipart filenames survive import and playback',
+    chinesePlayback?.book?.title === '山海经' && chinesePlayback.book.language === 'zh',
+    { title: chinesePlayback?.book?.title, status: chinese.status });
+
+  // Reopen a pre-fix upload with Latin-1 mojibake, without reimporting or changing its ID.
+  const booksFile = path.join(process.env.DATA_DIR, 'books.json');
+  const books = JSON.parse(fs.readFileSync(booksFile, 'utf8'));
+  const legacy = books[chinese.result.bookId];
+  legacy.title = Buffer.from('山海经').toString('latin1');
+  legacy.uploadedFile = Buffer.from('山海经 (方韬 译注).epub').toString('latin1');
+  fs.writeFileSync(booksFile, JSON.stringify(books));
+  const restored = await playback(legacy.id);
+  check('legacy upload recovers the Chinese title on its existing record',
+    restored.book?.title === '山海经' && restored.book.id === legacy.id && restored.chapters?.length === 3,
+    { title: restored.book?.title, chapters: restored.chapters?.length });
 
   const english = await search('Synthetic Import Benchmark', 'en');
   const edition = english.works?.[0]?.bestEdition;

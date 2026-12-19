@@ -5,6 +5,7 @@ import { readAccountPreference, writeAccountPreference } from './account-prefere
 const CLIENT_SETTINGS_KEY = 'xandrio_client_settings';
 const LOCAL_SCHEMA = 2;
 const DEFAULTS = {
+  systemLanguage: 'auto',
   skipIntervalSeconds: 15,
   defaultSpeed: null,
   progressDisplayMode: 'remaining',
@@ -37,6 +38,7 @@ function sanitize(source = {}) {
   for (const key of Object.keys(DEFAULTS)) {
     if (source[key] === null) next[key] = null;
   }
+  if (['auto', 'en', 'zh-CN'].includes(source.systemLanguage)) next.systemLanguage = source.systemLanguage;
   if (ALLOWED_SKIP_INTERVALS.has(Number(source.skipIntervalSeconds))) {
     next.skipIntervalSeconds = Number(source.skipIntervalSeconds);
   }

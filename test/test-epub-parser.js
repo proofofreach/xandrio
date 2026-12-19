@@ -418,6 +418,29 @@ async function writeEpubFixture(prefix, { spine, ncxPath = 'OEBPS/toc.ncx', navP
 const fixtureProse = label => `${label} prose continues for narration. `.repeat(40);
 
 (async () => {
+  // Internet Archive scan exports can have an empty NCX and text/html pages.
+  // Validation must read the spine, preserve OCR text and exclude scripts.
+  const archive = await createFixture();
+  try {
+    const root = path.join(archive.directory, 'book');
+    const opf = path.join(root, 'OEBPS/content.opf');
+    await fs.writeFile(opf, (await fs.readFile(opf, 'utf8'))
+      .replace('chapter%20one.xhtml" media-type="application/xhtml+xml', 'page_0.html" media-type="text/html'));
+    await fs.writeFile(path.join(root, 'OEBPS/toc.ncx'), '<ncx><navMap/></ncx>');
+    const prose = '山海经广注。南山之首曰䧿山。'.repeat(50);
+    await fs.writeFile(path.join(root, 'OEBPS/page_0.html'),
+      `<html><body><script>bad()</script><p>${prose}</p></body></html>`);
+    execFileSync('zip', ['-qr9', archive.epubPath, 'META-INF', 'OEBPS'], { cwd: root });
+    const document = createBookDocument();
+    const validation = await document.validateBook(archive.epubPath);
+    assert.equal(validation.valid, true, validation.errors.join('; '));
+    const chapters = await document.extractChapters(archive.epubPath);
+    assert.deepEqual(chapters.map(ch => ch.text), [prose]);
+    console.log('Internet Archive HTML spine regression: 2 passed, 0 failed');
+  } finally {
+    await fs.rm(archive.directory, { recursive: true, force: true });
+  }
+
   // Matching spine and TOC by file name made part1/ch01.xhtml and
   // part2/ch01.xhtml one file: the second part's entries resolved to the
   // first part's files, were dropped as duplicate targets, and the book fell
