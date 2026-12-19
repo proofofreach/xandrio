@@ -2147,8 +2147,8 @@ pendingAsyncTests.push((async () => {
     author: 'Robert M. Pirsig',
     openLibraryWorkKey: '/works/OL827364W'
   }, 'epub', false).map(step => step.id);
-  assertEqual(identified[0], 'openlibrary-work', 'Identified books try Open Library work covers before embedded covers');
-  assertEqual(identified[1], 'embedded', 'Embedded cover is preferred over generic metadata searches');
+  assertEqual(identified[0], 'embedded', 'Identified EPUBs try the edition cover before shared work artwork');
+  assertEqual(identified[1], 'openlibrary-work', 'Identified EPUBs keep the work cover as a fallback');
   const identifiedUploadBook = {
     path: '/tmp/book.epub',
     title: 'Think and Grow Rich!',
@@ -2179,10 +2179,12 @@ pendingAsyncTests.push((async () => {
     downloadSource: 'annas',
     openLibraryWorkKey: '/works/OL1805249W'
   }, 'epub', false).map(step => step.id);
-  assertEqual(identifiedDownload[0], 'openlibrary-work',
+  assertEqual(identifiedDownload[0], 'embedded',
+    'Catalog downloads prefer the exact edition inside their EPUB');
+  assertEqual(identifiedDownload[1], 'openlibrary-work',
+    'A trusted work is still the first fallback for an identified download');
+  assert(!identifiedDownload.includes('selected-search-result'),
     'Stable catalog identity supersedes the duplicate selected-search cover path');
-  assertEqual(identifiedDownload[1], 'embedded',
-    'Exact embedded cover is tried before generic metadata searches');
   const conflictedIdentity = {
     path: '/tmp/book.epub',
     title: 'The Ancient Secret of the Flower of Life Volume l',
