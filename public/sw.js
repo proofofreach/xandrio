@@ -1,7 +1,7 @@
 importScripts('/js/offline-range.js');
 importScripts('/js/offline-store.js');
 
-const CACHE_VERSION = 'xandrio-v246';
+const CACHE_VERSION = 'xandrio-v248';
 const OFFLINE_ROUTE_CONTRACT_VERSION = 2;
 const OFFLINE_AUDIO_CACHE = 'xandrio-offline-audio';
 const OFFLINE_TITLE_CACHE = 'xandrio-offline-titles';
@@ -23,7 +23,7 @@ const ASSET_VERSIONS = {
   '/find.css': 8,
   '/js/ios-focus-zoom.js': 6,
   '/js/lifecycle.js': 6,
-  '/app.js': 192
+  '/app.js': 194
 };
 const versionedAsset = (path) => `${path}?v=${ASSET_VERSIONS[path]}`;
 const APP_SHELL = [
@@ -46,6 +46,8 @@ const APP_SHELL = [
   '/js/router.js',
   '/js/api.js',
   '/js/client-settings.js',
+  '/js/system-language.js',
+  '/js/zh-CN.js',
   '/js/playback-session.js',
   '/js/playback-checkpoints.mjs',
   '/js/account-preferences.mjs',

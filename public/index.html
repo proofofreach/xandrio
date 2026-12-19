@@ -435,7 +435,7 @@
                 </a></li>
                 <li><a class="settings-menu-row" href="#/settings/language" data-settings-link="language">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 21l5.25-11.25L21 21m-9-3h7.5M3 5.621a48.474 48.474 0 016-.371m0 0c1.12 0 2.233.038 3.334.114M9 5.25V3m3.334 2.364C11.176 10.658 7.69 15.08 3 17.502m9.334-12.138c.896.061 1.785.147 2.666.257m-4.589 8.495a18.023 18.023 0 01-3.827-5.802"/></svg>
-                  <span class="settings-menu-title">Search language</span>
+                  <span class="settings-menu-title">Language</span>
                   <span class="settings-menu-value" id="settings-language-summary" data-settings-summary="language"></span>
                 </a></li>
               </ul>
@@ -796,9 +796,19 @@
           <section class="settings-pane" data-settings-pane="language" aria-labelledby="settings-pane-title-language" hidden>
             <header class="settings-pane-header">
               <a class="settings-pane-back" href="#/settings"><span aria-hidden="true">‹</span> Settings</a>
-              <h2 id="settings-pane-title-language">Search language</h2>
+              <h2 id="settings-pane-title-language">Language</h2>
             </header>
             <div class="settings-card">
+              <div class="settings-row settings-row-stacked">
+                <label class="settings-label" for="system-language">
+                  <span class="settings-label-text">System language</span>
+                </label>
+                <select id="system-language" class="settings-select">
+                  <option value="auto">Follow device</option>
+                  <option value="en" lang="en" translate="no">English</option>
+                  <option value="zh-CN" lang="zh-CN" translate="no">简体中文</option>
+                </select>
+              </div>
               <div class="settings-row settings-row-stacked">
                 <label class="settings-label" for="settings-language">
                   <span class="settings-label-text">Default search language</span>
@@ -1704,6 +1714,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=6"></script>
-  <script type="module" src="app.js?v=192"></script>
+  <script type="module" src="app.js?v=194"></script>
 </body>
 </html>
