@@ -10,7 +10,7 @@ import { initCoverImages } from './js/ui/cover-images.js';
 import { initKeys, onActivate } from './js/ui/keys.js';
 import { registerSheet } from './js/ui/sheets.js';
 import { initBookmarks, renderBookmarksSection, addBookmarkAtCurrentPosition } from './js/features/bookmarks.js';
-import { initOffline, prepareOfflineStorage, renderOfflineState, queuePendingPosition, ensureRollingOfflineWindow, hasOfflineBookData, getOfflineBookData, noteServerBookLayout, shouldUseOfflineBookFallback, offlinePlaybackUrl, localChapterSource, markLocalChapterSuspect, classifyLocalChapter, OFFLINE_WORKER_SCRIPT_URL, certifyOfflineWorkerController, offlineWorkerControllerState, offlineWorkInProgress } from './js/features/offline.js';
+import { initOffline, prepareOfflineStorage, renderOfflineState, queuePendingPosition, ensureRollingOfflineWindow, prepareNetworkChapterUrl, hasOfflineBookData, getOfflineBookData, noteServerBookLayout, shouldUseOfflineBookFallback, offlinePlaybackUrl, localChapterSource, markLocalChapterSuspect, classifyLocalChapter, OFFLINE_WORKER_SCRIPT_URL, certifyOfflineWorkerController, offlineWorkerControllerState, offlineWorkInProgress } from './js/features/offline.js';
 import { initPronunciationRepair } from './js/features/pronunciations.js';
 import { initQueueStatus } from './js/features/queue-status.js';
 import { loadClientSettings, getSkipInterval, isSmartRewindEnabled, isRollingOfflineEnabled } from './js/client-settings.js';
@@ -587,7 +587,7 @@ function scheduleRollingOfflineAfterStablePlayback() {
  * but play, synchronously. If preparation fails there is no one-tap resume to
  * offer and we say so: the action is labelled "Try again" and re-prepares.
  */
-function offerManualPlaybackRecovery(error, snapshot) {
+function offerManualPlaybackRecovery(error, snapshot, options) {
   const lineageSnapshot = retainRecoverySnapshot(snapshot);
   if (!lineageSnapshot) return;
   checkpointPlayback({ force: true });
@@ -598,10 +598,10 @@ function offerManualPlaybackRecovery(error, snapshot) {
     chapterIndex: lineageSnapshot?.chapterIndex ?? currentChapter,
     chapterTime: lineageSnapshot?.startOffsetSeconds ?? 0
   });
-  void prepareManualResume(lineageSnapshot);
+  void prepareManualResume(lineageSnapshot, options);
 }
 
-async function prepareManualResume(snapshot) {
+async function prepareManualResume(snapshot, { playWhenReady = false } = {}) {
   if (manualRecoveryInFlight) {
     setPlaybackReliabilityState('preparing', 'Preparing to resume…');
     showToast('Still preparing playback…');
@@ -644,6 +644,24 @@ async function prepareManualResume(snapshot) {
     if (manualRecoveryToken === token) {
       manualRecoveryInFlight = false;
       manualRecoveryToken = null;
+    }
+  }
+  // An explicit Play (often from the lock screen) asked for sound, not for a
+  // second press. The tap's own grant is gone by now, but browsers usually keep
+  // allowing an element that has already played; a refusal falls through to the
+  // one-tap Resume below.
+  if (playWhenReady && !playbackPausedByUser && playbackEngineOwnsReadySource()) {
+    try {
+      await chunkPlayer.play();
+      if (token.cancelled || playbackPausedByUser) return;
+      setResumePromptVisible(false);
+      updatePlaybackUI(true);
+      markPlaybackStableSoon();
+      return;
+    } catch (playError) {
+      if (token.cancelled || playbackPausedByUser || playError?.cancelled) return;
+      console.warn('Prepared audio needs another tap:', playError);
+      updatePlaybackUI(false);
     }
   }
   // The source is loaded and positioned, so the next tap can play immediately.
@@ -1137,15 +1155,20 @@ function createSingleFileChapterEngine(options = {}) {
     onChapterTransition: handleContinuousChapterTransition,
     onChapterAdvance: handleGaplessChapterAdvance,
     onDiagnosticEvent: recordPlaybackEvent,
-    // Only a chapter that is already on this device is worth pulling into
-    // memory ahead of the boundary. A streamed chapter has the continuous
-    // transport, which never changes source at a chapter end in the first
-    // place, and downloading a whole chapter over the network mid-playback
-    // would compete with the audio being played.
+    // A chapter on this device is pulled into memory ahead of the boundary. A
+    // streamed chapter has the continuous transport, which never changes
+    // source at a chapter end in the first place.
     resolveNextChapterUrl: async (bookId, chapterIndex) => {
       if (!bookId || bookId !== currentBook?.id) return null;
       const local = await localChapterSource(bookId, chapterIndex);
       return local.available ? local.url : null;
+    },
+    // A partly downloaded book reaches a chapter that is not here. Starting a
+    // stream at the boundary fails on a locked iPhone: the page is suspended
+    // once audio stops, so that chapter is fetched while this one still plays.
+    prepareNextChapterUrl: async (bookId, chapterIndex, signal) => {
+      if (!bookId || bookId !== currentBook?.id || !navigator.onLine) return null;
+      return prepareNetworkChapterUrl(bookId, chapterIndex, signal);
     },
     resolveServedTier: async (bookId, chapterIndex) => {
       const status = await apiGet(`/api/chunks/${encodeURIComponent(bookId)}/${chapterIndex}/status`);
@@ -3157,7 +3180,9 @@ function recoverIdleUnreadyPlayback() {
   if (!snapshot) return;
   offerManualPlaybackRecovery(
     Object.assign(new Error('Playback source is not ready'), { code: 'SOURCE_NOT_READY' }),
-    snapshot
+    snapshot,
+    // Every caller is a Play the listener just asked for.
+    { playWhenReady: true }
   );
 }
 
