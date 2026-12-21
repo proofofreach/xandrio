@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 const lock = JSON.parse(readFileSync(resolve(root, 'package-lock.json'), 'utf8'));
 const rows = [];
+const missing = [];
 
 for (const [location, entry] of Object.entries(lock.packages || {})) {
   if (!location.startsWith('node_modules/') || !entry.version) continue;
@@ -16,6 +17,7 @@ for (const [location, entry] of Object.entries(lock.packages || {})) {
   const platformRestricted = Boolean(entry.optional) && Array.isArray(entry.os);
   const manifest = resolve(root, location, 'package.json');
   const pkg = !platformRestricted && existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : null;
+  if (!pkg && !platformRestricted) missing.push(location);
   const license = pkg
     ? (typeof pkg.license === 'string'
       ? pkg.license
@@ -23,6 +25,14 @@ for (const [location, entry] of Object.entries(lock.packages || {})) {
     : (typeof entry.license === 'string' ? entry.license : 'UNKNOWN');
   const repository = pkg ? pkg.repository : `https://www.npmjs.com/package/${lockName}`;
   rows.push({ name: pkg?.name || lockName, version: entry.version, license, repository });
+}
+
+// npm drops an optional package, with its whole subtree, when its install script
+// fails. Lock metadata for those would silently differ from a complete install.
+if (missing.length) {
+  console.error(`${missing.length} locked packages are not installed (first: ${missing.slice(0, 3).join(', ')}).`);
+  console.error('THIRD_PARTY_NOTICES.md was not changed. Run `npm ci --ignore-scripts` in a clean copy, then retry.');
+  process.exit(1);
 }
 
 rows.sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
