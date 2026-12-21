@@ -13,6 +13,7 @@ const tests = [
   'test-generation-scheduler.js',
   'test-generation-journal-indexes.js',
   'test-book-guide-source.js',
+  'test-response-compression.js',
   'test-book-guide-validation.js',
   'test-book-guide-provider.js',
   '../scripts/verify-tool-free-guides-e2e.js',

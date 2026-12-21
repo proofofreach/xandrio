@@ -470,6 +470,7 @@ function fakeAudio() {
       classifyLocalChapter: async () => 'transient',
       renderOfflineState() {},
       ensureRollingOfflineWindow: async () => { appImports.rollingCalls += 1; },
+      prepareNetworkChapterUrl: async () => null,
       isRollingOfflineEnabled: () => true,
       refreshVoicePrepPanel() {},
       syncPlaybackProgressScope() {},
@@ -699,12 +700,58 @@ function fakeAudio() {
       for (let i = 0; i < 12 && globalThis.__playbackAppHarness.chapterLoadPending(); i++) {
         await new Promise(resolve => setImmediate(resolve));
       }
-      await globalThis.__playbackAppHarness.togglePlayPause(true);
+      await new Promise(resolve => setImmediate(resolve));
       assert.strictEqual(
         chapterLoadingPlayer.calls.filter(call => call[0] === 'play').length,
         1,
-        'Play reaches the engine once the requested chapter source is ready'
+        'one Play press starts the requested chapter once its source is ready'
       );
+
+      // The browser may still refuse a start that outlived its gesture. The
+      // prepared source then waits behind the one-tap Resume.
+      const refusedPlayer = engine('refused-start', { backend: 'audio-stream' });
+      refusedPlayer.bookId = 'book-a';
+      let sourceReady = false;
+      refusedPlayer.ownsReadySource = () => sourceReady;
+      refusedPlayer.play = async () => {
+        refusedPlayer.calls.push(['play']);
+        throw Object.assign(new Error('gesture required'), { name: 'NotAllowedError' });
+      };
+      const startRefusedPlay = async () => {
+        sourceReady = false;
+        refusedPlayer.calls.length = 0;
+        appImports.toasts.length = 0;
+        globalThis.__playbackAppHarness.cancelPlaybackRecovery();
+        globalThis.__playbackAppHarness.configure({
+          book: { id: 'book-a' },
+          chapters: [{ title: 'One' }, { title: 'Two' }],
+          player: refusedPlayer,
+          chapter: uiElement,
+          chapterIndex: 1
+        });
+        await globalThis.__playbackAppHarness.togglePlayPause(true);
+        sourceReady = true;
+      };
+      const settlePreparation = async () => {
+        for (let i = 0; i < 16; i++) await new Promise(resolve => setImmediate(resolve));
+      };
+      await startRefusedPlay();
+      await settlePreparation();
+      assert.strictEqual(refusedPlayer.calls.filter(call => call[0] === 'play').length, 1);
+      assert(
+        appImports.toasts.some(([, , options]) => options?.actionLabel === 'Resume'),
+        'a refused start falls back to the one-tap Resume'
+      );
+
+      // Pause during preparation withdraws the request.
+      await startRefusedPlay();
+      globalThis.__playbackAppHarness.pausePlaybackForUser();
+      await settlePreparation();
+      assert(
+        !refusedPlayer.calls.some(call => call[0] === 'play'),
+        'a Pause while the source is prepared must not be undone by its arrival'
+      );
+      globalThis.__playbackAppHarness.cancelPlaybackRecovery();
 
       const idleUnreadyPlayer = engine('idle-unready', { backend: 'audio-stream' });
       idleUnreadyPlayer.bookId = 'book-a';
