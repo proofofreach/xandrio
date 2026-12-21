@@ -41,8 +41,10 @@ function wav(seconds) {
   const delayedBytes = await fs.readFile(mp3Path);
   const initialLimit = Math.floor(delayedBytes.length / 3);
   app.get('/fixture', (_req, res) => res.type('html').send('<!doctype html><title>Native interruption verification</title><h1>Native interruption verification</h1><audio controls></audio><pre id="result"></pre><script src="/js/lifecycle.js"></script><script type="module">import {SingleFileChapterPlayer} from "/js/single-file-chapter-player.js"; window.Player=SingleFileChapterPlayer;</script>'));
+  let networkDown = false;
   app.get('/api/audio/:book/:chapter', (req, res) => {
-    if (req.params.book !== 'delayed') return res.sendFile(wavPath);
+    if (networkDown) return res.socket.destroy();
+    if (req.params.book !== 'delayed') return res.sendFile(wavPath, { dotfiles: 'allow' });
     const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
     const start = Number(range?.[1]) || 0;
     const end = range?.[2] ? Math.min(Number(range[2]), delayedBytes.length - 1) : delayedBytes.length - 1;
@@ -125,6 +127,29 @@ function wav(seconds) {
       await page.waitForTimeout(750);
       const evidence = await page.evaluate(() => ({ errors, time: audio.currentTime, bufferedEnd: audio.buffered.end(audio.buffered.length - 1), paused: audio.paused }));
       return { evidence, passed: evidence.errors.length === 1 && evidence.errors[0].code === 'MEDIA_STALLED' && !evidence.paused };
+    });
+    await check('a downloaded chapter hands over to one that was not on the device, with no network at the boundary', async page => {
+      await page.evaluate(async () => {
+        player.playProgressTimeoutMs = 3000; player.playTimeoutMs = 5000; player.stallTimeoutMs = 20000;
+        window.advances = [];
+        player.getChapterCount = () => 2;
+        player.resolveOfflineAudioUrl = (book, chapter) => `/api/audio/${book}/${chapter}`;
+        player.resolveNextChapterUrl = async () => null;
+        player.prepareNextChapterUrl = async (book, chapter) => `/api/audio/${book}/${chapter}`;
+        player.onChapterAdvance = detail => advances.push(detail.chapterIndex);
+        await player.loadChapter('boundary', 0);
+        await player.play();
+      });
+      await page.waitForFunction(() => player._prewarm?.chapterIndex === 1, null, { timeout: 6000 });
+      networkDown = true;
+      try {
+        await page.evaluate(() => player.seek(29));
+        await page.waitForFunction(() => player.chapterIndex === 1 && !audio.paused && audio.currentTime > 1, null, { timeout: 10000 });
+      } finally {
+        networkDown = false;
+      }
+      const evidence = await page.evaluate(() => ({ advances, chapter: player.chapterIndex, playing: player.isPlaying, source: audio.src.split(':')[0], errors }));
+      return { evidence, passed: evidence.playing && evidence.source === 'blob' && evidence.advances.join() === '1' && evidence.errors.length === 0 };
     });
     await context.tracing.stop({ path: path.join(output, `${browserName}-${phase}-trace.zip`) });
     const report = { browser: browserName, phase, passed: results.every(result => result.passed && result.diagnostics.length === 0), results };
