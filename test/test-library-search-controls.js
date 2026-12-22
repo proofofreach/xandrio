@@ -128,6 +128,28 @@ async function verifyViewport(browser, environment, viewport) {
   }
 }
 
+async function verifyChineseScopes(browser, environment) {
+  const page = await browser.newPage({
+    locale: 'zh-CN',
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    serviceWorkers: 'block',
+    extraHTTPHeaders: { 'X-Xandrio-Scenario': 'library:full' }
+  });
+  try {
+    await page.goto(`${environment.origin}/#/library`, { waitUntil: 'networkidle' });
+    for (const [scope, label] of Object.entries({ downloaded: '已下载', all: '共享书库', shelf: '我的书架' })) {
+      await chooseScope(page, VIEWPORTS[0], scope);
+      assert.strictEqual(await page.locator('#library-scope-label').innerText(), label);
+      assert.strictEqual(await page.locator('#library-scope-button').getAttribute('aria-label'), `${label}，切换书库范围`);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, `zh-CN-${scope}.png`) });
+    }
+  } finally {
+    await page.close();
+  }
+}
+
 async function main() {
   await fs.mkdir(SCREENSHOT_DIR, { recursive: true });
   const environment = await startScenarioEnvironment({
@@ -138,10 +160,11 @@ async function main() {
   const browser = await chromium.launch({ headless: true });
 
   try {
+    await verifyChineseScopes(browser, environment);
     for (const viewport of VIEWPORTS) {
       await verifyViewport(browser, environment, viewport);
     }
-    console.log('Library search controls: 12 passed, 0 failed across mobile and desktop');
+    console.log('Library search controls: passed across mobile and desktop, including Chinese mobile scopes');
   } finally {
     await browser.close();
     await environment.close();
