@@ -443,6 +443,11 @@ function fakeAudio() {
       createPlaybackHealth: () => ({ observe() {}, flush() {}, takeReport() { return null; } }),
       platformClass: () => 'other',
       sendPlaybackHealthReport: () => {},
+      createTrackJumpMemory: () => ({
+        remember() {}, undoNext: () => null, takeOffer: () => null, clear() {}
+      }),
+      createPauseKeepAwake: () => ({ start() {}, stop() {}, active: () => false }),
+      isPauseKeepAwakeEnabled: () => false,
       createSmartRewindController: () => ({
         recordPause() {},
         planResume() { return null; },

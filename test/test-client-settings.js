@@ -42,6 +42,11 @@ assertEqual(
   'automatic playback settings accept booleans'
 );
 assertEqual(
+  [sanitizeClientSettings({ pauseKeepAwakeEnabled: true }), sanitizeClientSettings({ pauseKeepAwakeEnabled: 'yes' })],
+  [{ pauseKeepAwakeEnabled: true }, {}],
+  'the keep-awake experiment accepts only booleans'
+);
+assertEqual(
   sanitizeClientSettings({ shelfRowDensity: 'comfortable' }),
   { shelfRowDensity: 'comfortable' },
   'shelf row density accepts compact or comfortable'

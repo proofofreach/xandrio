@@ -33,6 +33,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   as a stall.
 - One Play press, including on the lock screen, now starts playback after
   Xandrio rebuilds a source that was not ready.
+- While a stream is paused, an iPhone or iPad holds the current chapter in
+  memory, so Play still works after iOS discards the stream's buffer. This
+  follows the automatic download setting for cellular and data saving.
+- Previous on the lock screen or headphones restarts the chapter first. After
+  Next was pressed by mistake, Previous returns to the place that was left,
+  and the app offers "Go back" when it is opened.
+- Lock-screen skip buttons move by the distance that iOS shows on them.
+- An experimental setting, off by default, keeps lock-screen Play ready for up
+  to ten minutes after a pause. It uses more battery.
 - The server compresses JSON, HTML, CSS and JavaScript. Audio, Range reads,
   playlists and progress streams keep their exact bytes.
 - Internet Archive automatically searches title and creator fields. A

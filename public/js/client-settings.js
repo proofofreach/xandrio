@@ -12,6 +12,7 @@ const DEFAULTS = {
   defaultSearchSources: ['standardebooks', 'gutenberg'],
   smartRewindEnabled: true,
   rollingOfflineEnabled: true,
+  pauseKeepAwakeEnabled: false,
   shelfRowDensity: 'compact'
 };
 
@@ -58,6 +59,9 @@ function sanitize(source = {}) {
   }
   if (typeof source.rollingOfflineEnabled === 'boolean') {
     next.rollingOfflineEnabled = source.rollingOfflineEnabled;
+  }
+  if (typeof source.pauseKeepAwakeEnabled === 'boolean') {
+    next.pauseKeepAwakeEnabled = source.pauseKeepAwakeEnabled;
   }
   if (ALLOWED_ROW_DENSITIES.has(source.shelfRowDensity)) {
     next.shelfRowDensity = source.shelfRowDensity;
@@ -178,6 +182,11 @@ export function isSmartRewindEnabled() {
 
 export function isRollingOfflineEnabled() {
   return settings.rollingOfflineEnabled !== false;
+}
+
+// An experiment (js/lock-screen.mjs), so only an explicit choice turns it on.
+export function isPauseKeepAwakeEnabled() {
+  return settings.pauseKeepAwakeEnabled === true;
 }
 
 // Library rows: 'compact' (72px, the default) or 'comfortable' (the taller

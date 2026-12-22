@@ -86,6 +86,12 @@ const CHAPTER_BOUNDARY_PREWARM_TIMEOUT_MS = 30000;
 // After a late swap whose play() was NotAllowedError, wait this long for
 // native `playing` (autoplay) before reporting a recoverable failure.
 const CHAPTER_ADVANCE_PLAY_WATCHDOG_MS = 10000;
+// A pause this long is worth fetching the chapter for; a quick pause and play
+// is not. iOS freezes the page about 30 seconds after audio stops, so the
+// fetch cannot wait much longer.
+const HOLD_PAUSED_CHAPTER_DELAY_MS = 1000;
+// Less buffered audio than this counts as none: iOS dropped it.
+const HELD_CHAPTER_MIN_RUNWAY_SECONDS = 1;
 // Runway status polls: 250 ms for the first ~6 s of preparation, then the
 // configured interval. Well inside the media rate limit (lib/routes/playback-routes.js).
 const RUNWAY_FAST_POLL_INTERVAL_MS = 250;
@@ -140,6 +146,11 @@ export class SingleFileChapterPlayer {
     // URL, or null. Consulted only after resolveNextChapterUrl found nothing.
     this.prepareNextChapterUrl = options.prepareNextChapterUrl || null;
     this.onChapterAdvance = options.onChapterAdvance || null;
+    // Whether a paused stream may download its chapter; see _holdPausedChapter.
+    this.shouldHoldPausedChapter = options.shouldHoldPausedChapter || (() => false);
+    this.holdPausedChapterDelayMs = Number(options.holdPausedChapterDelayMs) >= 0
+      ? Number(options.holdPausedChapterDelayMs)
+      : HOLD_PAUSED_CHAPTER_DELAY_MS;
     this.prewarmLeadSeconds = Number(options.prewarmLeadSeconds) > 0
       ? Number(options.prewarmLeadSeconds)
       : CHAPTER_PREWARM_LEAD_SECONDS;
@@ -268,6 +279,11 @@ export class SingleFileChapterPlayer {
     // The chapter whose early (network) attempt already ran. It gets one more
     // attempt at the ordinary lead, by when a download may have landed.
     this._prewarmEarlyAttempt = null;
+    // The paused stream's chapter in memory, the fetch for it, and whether the
+    // element has switched to such a copy; see _holdPausedChapter.
+    this._heldChapter = null;
+    this._heldChapterController = null;
+    this._playsHeldChapter = false;
     // One early runway request, see primeRunway.
     this._primedRunway = null;
     // Object URL currently assigned to the media element, so it can be revoked
@@ -343,6 +359,8 @@ export class SingleFileChapterPlayer {
     // An explicit load supersedes whatever was pre-warmed for the chapter that
     // would have followed the one being left behind.
     this._releasePrewarm();
+    this._releaseHeldChapter();
+    this._playsHeldChapter = false;
     this.pause('source-change');
     // Only an explicit automatic chapter handoff may retain native autoplay.
     // Ordinary selections must not inherit it from an abandoned boundary.
@@ -1186,6 +1204,7 @@ export class SingleFileChapterPlayer {
     if (located.chapterIndex !== this.chapterIndex) {
       const previousChapterIndex = this.chapterIndex;
       this.chapterIndex = located.chapterIndex;
+      this._releaseHeldChapter();
       this.onChapterTransition?.({
         previousChapterIndex,
         chapterIndex: located.chapterIndex,
@@ -1456,6 +1475,112 @@ export class SingleFileChapterPlayer {
     return `${url}${this._narrationQuery()}`;
   }
 
+  /** Whether the next chapter must be prepared and downloaded before this one ends. */
+  _advancesByFile() {
+    return this.preferStandardAudio || this._playsHeldChapter;
+  }
+
+  /**
+   * Download the chapter a paused stream is in.
+   *
+   * iOS discards a paused stream's buffer within minutes, so Play then needs
+   * the network from a page it may have frozen. The copy only waits: the stream
+   * stays on the element, and _switchToHeldChapter uses the copy if the stream
+   * has lost its audio when Play is pressed.
+   */
+  _holdPausedChapter() {
+    if (!this.isContinuous || this._isLoading || !this._readySource || !this._eventScope || !this.fetch) return;
+    if (this.audio.ended) return;
+    if (typeof globalThis.URL?.createObjectURL !== 'function') return;
+    if (globalThis.navigator?.onLine === false || !this.shouldHoldPausedChapter()) return;
+    const url = `${this._standardChapterUrl(this.bookId, this.chapterIndex)}${this._narrationQuery()}`;
+    if (this._heldChapter?.url === url) return;
+    this._releaseHeldChapter();
+    const controller = new AbortController();
+    const chapterIndex = this.chapterIndex;
+    this._heldChapterController = controller;
+    this._eventScope.timeout(async () => {
+      if (controller.signal.aborted) return;
+      try {
+        const response = await this.fetch(url, { signal: controller.signal });
+        if (!response?.ok) throw Object.assign(new Error('Paused chapter unavailable'), { code: `HTTP_${response?.status || 0}` });
+        const blob = await response.blob();
+        if (controller.signal.aborted) return;
+        this._heldChapter = { url, chapterIndex, objectUrl: globalThis.URL.createObjectURL(blob) };
+        this._emitDiagnostic('chapter-held', { sourceKind: 'chapter' });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          this._emitDiagnostic('chapter-hold-failed', { reason: error?.code || error?.name || 'hold-failed' });
+        }
+      } finally {
+        if (this._heldChapterController === controller) this._heldChapterController = null;
+      }
+    }, this.holdPausedChapterDelayMs, this.clock);
+  }
+
+  _abortHeldChapterFetch() {
+    this._heldChapterController?.abort();
+    this._heldChapterController = null;
+  }
+
+  _releaseHeldChapter() {
+    this._abortHeldChapterFetch();
+    this._revokeObjectUrl(this._heldChapter?.objectUrl);
+    this._heldChapter = null;
+  }
+
+  /**
+   * Replace a paused stream with the downloaded copy of its chapter.
+   *
+   * Synchronous, like the chapter handoff: a lock-screen Play allows no wait
+   * before audio.play(), and an object URL needs neither network nor worker.
+   *
+   * @returns {boolean} true when the copy took over the element.
+   */
+  _switchToHeldChapter(chapterTime) {
+    const held = this._heldChapter;
+    if (!held || !this.isContinuous || this._isLoading || !this._readySource || !this.audio.paused) return false;
+    if (held.chapterIndex !== this.chapterIndex) return false;
+    // Without the chapter's measured length, a stream position past its end
+    // still reads as this chapter, and the copy has no audio there.
+    const measured = Number(this._timelineDurations.get(this.chapterIndex));
+    if (!(measured > 0) || chapterTime > measured) return false;
+
+    this._heldChapter = null;
+    const previousObjectUrl = this._activeObjectUrl;
+    this.isContinuous = false;
+    this.continuousTransport = null;
+    this.playbackSessionId = null;
+    this.startChapterIndex = this.chapterIndex;
+    this.streamStartOffset = 0;
+    this.requestedStartOffset = 0;
+    this.backend = 'single-file';
+    this.activeSource = held.objectUrl;
+    this._activeObjectUrl = held.objectUrl;
+    this._playsHeldChapter = true;
+    // Also ends the stream's timeline polling and starts a new progress mark.
+    this._attach();
+    this._commitReadySource();
+    this._pendingChapterTime = chapterTime;
+    this._eventScope.listen(this.audio, 'loadedmetadata', () => {
+      if (this.activeSource !== held.objectUrl || this._pendingChapterTime === null) return;
+      this.audio.currentTime = this._pendingChapterTime;
+      this._pendingChapterTime = null;
+      this._applyPlaybackRate();
+    });
+    this.audio.src = held.objectUrl;
+    this.audio.load();
+    this._applyPlaybackRate();
+    if (previousObjectUrl) this._revokeObjectUrl(previousObjectUrl);
+    this._emitDiagnostic('chapter-held-used', { chapterTime });
+    return true;
+  }
+
+  /** Whether iOS has discarded the audio a paused stream needs to continue. */
+  _streamLostItsBuffer() {
+    return Number(this.audio.readyState) < 3 || this._bufferRunway() < HELD_CHAPTER_MIN_RUNWAY_SECONDS;
+  }
+
   /** Whether a sleep timer means playback must stop at the current chapter. */
   _stopsAtCurrentChapter() {
     const limit = Number.isInteger(this.endChapterIndex)
@@ -1600,7 +1725,7 @@ export class SingleFileChapterPlayer {
       return;
     }
     if (secondsLeft > this.networkPrewarmLeadSeconds) return;
-    if (!this.preferStandardAudio || !this.prepareNextChapterUrl) return;
+    if (!this._advancesByFile() || !this.prepareNextChapterUrl) return;
     if (this._prewarmEarlyAttempt === nextChapterIndex) return;
     this._prewarmEarlyAttempt = nextChapterIndex;
     void this._prewarmChapter(nextChapterIndex, { early: true });
@@ -1626,8 +1751,8 @@ export class SingleFileChapterPlayer {
       const local = await this.resolveNextChapterUrl?.(bookId, chapterIndex);
       if (superseded()) return;
       if (early && local) return;
-      let url = local || this._prewarmFallbackUrl(chapterIndex);
-      if (!url && this.preferStandardAudio && this.prepareNextChapterUrl) {
+      let url = local || (this._playsHeldChapter ? null : this._prewarmFallbackUrl(chapterIndex));
+      if (!url && this._advancesByFile() && this.prepareNextChapterUrl) {
         operation.preparing = true;
         url = await this.prepareNextChapterUrl(bookId, chapterIndex, controller?.signal);
         operation.preparing = false;
@@ -1861,6 +1986,7 @@ export class SingleFileChapterPlayer {
     this._playReason = null;
     this._pauseReason = null;
     this._isPlaying = true;
+    this._abortHeldChapterFetch();
     // Watch for silent death only while audio is actually meant to be running.
     if (!this._stallWatchdog) this._startStallWatchdog();
     this._emitDiagnostic(event?.type || 'playing', { reason });
@@ -1878,6 +2004,7 @@ export class SingleFileChapterPlayer {
     const reason = this._pauseReason || 'external';
     this._pauseReason = null;
     this._emitDiagnostic('pause', { reason });
+    if (reason !== 'source-change') this._holdPausedChapter();
     this.onPlaybackChange?.(false, { reason });
   }
 
@@ -1901,6 +2028,8 @@ export class SingleFileChapterPlayer {
       throw error;
     }
     this._cancelPlaybackStart();
+    this._abortHeldChapterFetch();
+    if (!this.audio.ended && this._streamLostItsBuffer()) this._switchToHeldChapter(this.getCurrentTime());
     const playRevision = this._playRevision;
     const generation = this._generation;
     this._pauseReason = null;
@@ -1908,7 +2037,9 @@ export class SingleFileChapterPlayer {
     this._isPlaying = true;
     // play() on an ended element restarts it from the beginning, so the end
     // time is not where progress is measured from.
-    const startTime = this.audio.ended ? 0 : Number(this.audio.currentTime) || 0;
+    // A copy that has just taken over still has to seek to its position.
+    const startTime = this._pendingChapterTime
+      ?? (this.audio.ended ? 0 : Number(this.audio.currentTime) || 0);
     const alreadyPlaying = !this.audio.paused && this.audio.readyState >= 3;
     const wait = waitForMediaEvents(this.audio, {
       resolveEvents: ['playing'],
@@ -2010,7 +2141,13 @@ export class SingleFileChapterPlayer {
   trySeekSync(seconds) {
     if (this._isLoading) return false;
     const { streamTime } = this._streamTimeForChapterTime(seconds);
-    if (this.isContinuous && !this._canSeekTo(streamTime)) return false;
+    if (this.isContinuous && !this._canSeekTo(streamTime)) {
+      return this._switchToHeldChapter(Math.max(0, Number(seconds) || 0));
+    }
+    if (this._pendingChapterTime !== null) {
+      this._pendingChapterTime = Math.max(0, streamTime);
+      return true;
+    }
     // Browsers fire 'seeking' as a later task; clear the high-water mark now so
     // the synchronous time update below cannot read the jump as a reset.
     this._resetProgressMark();
@@ -2068,9 +2205,16 @@ export class SingleFileChapterPlayer {
         return true;
       }
     }
+    if (this.isContinuous && !this.isRelocating && !this._canSeekTo(streamTime)
+        && this._switchToHeldChapter(chapterTime)) return true;
     if (this.isContinuous && (this.isRelocating || !this._canSeekTo(streamTime))) {
       if (!allowReload) return false;
       await this._reloadContinuousAtOffset(chapterTime);
+      return true;
+    }
+    if (this._pendingChapterTime !== null && !this._isLoading) {
+      // A copy that has just taken over applies its position with its metadata.
+      this._pendingChapterTime = Math.max(0, streamTime);
       return true;
     }
     this._resetProgressMark();
@@ -2350,6 +2494,7 @@ export class SingleFileChapterPlayer {
     this._invalidateReadySource();
     this._cancelRunwayPreparation();
     this._releasePrewarm();
+    this._releaseHeldChapter();
     this.pause();
     this._detach();
     if (releaseSource) {
