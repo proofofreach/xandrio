@@ -34,6 +34,11 @@ const STALL_PROBE_INTERVAL_MS = 2000;
 // means a stream is only opened once its audio exists, so a freeze this long is
 // a broken transport rather than narration that has not been generated yet.
 const STALL_TIMEOUT_MS = 20000;
+// The most frozen time one probe may count. A suspended page (locked phone, an
+// interruption) runs no timers but its clock moves on, so the first probe after
+// waking would otherwise read the whole suspension as a stall and reload a
+// source that has not had a moment to continue.
+const STALL_PROBE_MAX_CREDIT_INTERVALS = 5;
 // Below this, a difference is measurement noise rather than progress.
 const PROGRESS_EPSILON_SECONDS = 0.05;
 // A continuous stream's position is derived from the media element's
@@ -67,6 +72,10 @@ const TIMELINE_HIDDEN_POLL_RATIO = 5;
 // kept and swapped in when the blob is ready — aborting it left lock-screen
 // listening with no source. An explicit load or dispose still cancels it.
 const CHAPTER_PREWARM_LEAD_SECONDS = 45;
+// The lead when a downloaded session's next chapter is not on this device. The
+// server may still have to narrate it, and the whole file then crosses the
+// network, so this one starts minutes ahead rather than seconds.
+const NETWORK_PREWARM_LEAD_SECONDS = 300;
 // After `ended`, wait this long for an in-flight next-chapter blob before
 // giving up and taking the ordinary ended path.
 const CHAPTER_BOUNDARY_PREWARM_TIMEOUT_MS = 30000;
@@ -123,10 +132,19 @@ export class SingleFileChapterPlayer {
     // or null when the next chapter has no such source. Only sources that are
     // already on the device are worth pre-warming; see _prewarmChapter.
     this.resolveNextChapterUrl = options.resolveNextChapterUrl || null;
+    // Prepares a chapter that is not on this device and resolves its network
+    // URL, or null. Consulted only after resolveNextChapterUrl found nothing.
+    this.prepareNextChapterUrl = options.prepareNextChapterUrl || null;
     this.onChapterAdvance = options.onChapterAdvance || null;
     this.prewarmLeadSeconds = Number(options.prewarmLeadSeconds) > 0
       ? Number(options.prewarmLeadSeconds)
       : CHAPTER_PREWARM_LEAD_SECONDS;
+    this.networkPrewarmLeadSeconds = Math.max(
+      this.prewarmLeadSeconds,
+      Number(options.networkPrewarmLeadSeconds) > 0
+        ? Number(options.networkPrewarmLeadSeconds)
+        : NETWORK_PREWARM_LEAD_SECONDS
+    );
     this.boundaryPrewarmTimeoutMs = Number(options.boundaryPrewarmTimeoutMs) > 0
       ? Number(options.boundaryPrewarmTimeoutMs)
       : CHAPTER_BOUNDARY_PREWARM_TIMEOUT_MS;
@@ -243,6 +261,9 @@ export class SingleFileChapterPlayer {
     // because `timeupdate` fires several times a second: without it every one
     // of them would re-run the cache lookup for a chapter that is not there.
     this._prewarmDeclined = null;
+    // The chapter whose early (network) attempt already ran. It gets one more
+    // attempt at the ordinary lead, by when a download may have landed.
+    this._prewarmEarlyAttempt = null;
     // Object URL currently assigned to the media element, so it can be revoked
     // once the element has moved on from it.
     this._activeObjectUrl = null;
@@ -572,12 +593,31 @@ export class SingleFileChapterPlayer {
       this.audio.addEventListener('timeupdate', onTimeUpdate);
       this.audio.addEventListener('ended', onTimeUpdate);
       this.audio.addEventListener('error', onError);
-      timer = setTimeout(() => {
-        const error = new Error('Audio claimed to be playing but did not advance');
-        error.code = 'MEDIA_PROGRESS_TIMEOUT';
-        error.chapterTime = this.getCurrentTime();
-        finish(reject, error);
-      }, this.playProgressTimeoutMs);
+      let bufferingMs = 0;
+      const arm = () => {
+        const armedAt = this.now();
+        timer = setTimeout(() => {
+          // iOS drops a paused stream's buffer, reports `playing` on resume and
+          // only then fetches audio. An element still waiting for data gets the
+          // ordinary start budget: failing it here pauses and reloads a stream
+          // that was about to play, which a locked phone may not survive.
+          const waitingForData = this.audio.readyState > 0 && this.audio.readyState < 3
+            && bufferingMs + this.playProgressTimeoutMs < this.playTimeoutMs;
+          // A deadline that fires long after it was due was frozen with the
+          // page, so the element has not had its time yet.
+          const wasSuspended = this.now() - armedAt > this.playProgressTimeoutMs * 2 + 1000;
+          if (!this.audio.paused && (waitingForData || wasSuspended)) {
+            if (!wasSuspended) bufferingMs += this.playProgressTimeoutMs;
+            arm();
+            return;
+          }
+          const error = new Error('Audio claimed to be playing but did not advance');
+          error.code = 'MEDIA_PROGRESS_TIMEOUT';
+          error.chapterTime = this.getCurrentTime();
+          finish(reject, error);
+        }, this.playProgressTimeoutMs);
+      };
+      arm();
       onTimeUpdate();
     });
     return {
@@ -1187,10 +1227,16 @@ export class SingleFileChapterPlayer {
       || Math.abs(currentTime - mark.currentTime) > PROGRESS_EPSILON_SECONDS
       || bufferedEnd - mark.bufferedEnd > PROGRESS_EPSILON_SECONDS;
     if (advanced) {
-      this._stallMark = { currentTime, bufferedEnd, since: this.now() };
+      this._stallMark = { currentTime, bufferedEnd, stalledForMs: 0, probedAt: this.now() };
       return;
     }
-    const stalledForMs = this.now() - mark.since;
+    const probedAt = this.now();
+    mark.stalledForMs += Math.min(
+      Math.max(0, probedAt - mark.probedAt),
+      this.stallProbeIntervalMs * STALL_PROBE_MAX_CREDIT_INTERVALS
+    );
+    mark.probedAt = probedAt;
+    const { stalledForMs } = mark;
     if (stalledForMs < this.stallTimeoutMs) return;
 
     // Stop probing before reporting: recovery reloads the chapter, and a second
@@ -1327,9 +1373,8 @@ export class SingleFileChapterPlayer {
    * Only for a streamed session that is already on the finite chapter fallback:
    * that is the one streamed shape which has to replace the media source at a
    * chapter boundary, and it downloads the whole chapter file either way — 45s
-   * earlier is the only difference. A downloaded book stays local-only, because
-   * quietly streaming a chapter the listener believes is on the device is a
-   * decision that belongs to loadChapter, with its own messaging.
+   * earlier is the only difference. A downloaded session goes through
+   * prepareNextChapterUrl instead, because its chapter may need narrating first.
    */
   _narrationQuery() {
     const params = new URLSearchParams();
@@ -1360,6 +1405,7 @@ export class SingleFileChapterPlayer {
     if (this._prewarm?.objectUrl) this._revokeObjectUrl(this._prewarm.objectUrl);
     this._prewarm = null;
     this._prewarmDeclined = null;
+    this._prewarmEarlyAttempt = null;
   }
 
   /**
@@ -1435,7 +1481,9 @@ export class SingleFileChapterPlayer {
     if (this._stopsAtCurrentChapter()) return false;
     const nextChapterIndex = this._nextPlayableChapterIndex();
     if (nextChapterIndex === null) return false;
-    return this._prewarmInFlight === nextChapterIndex;
+    // While the server is still narrating the chapter there is no file to wait
+    // for, and streaming can start from its first chunk instead.
+    return this._prewarmInFlight === nextChapterIndex && !this._prewarmOp?.preparing;
   }
 
   /**
@@ -1480,26 +1528,47 @@ export class SingleFileChapterPlayer {
     const remaining = duration - (Number(this.audio.currentTime) || 0);
     const rate = Number(this.audio.playbackRate);
     const effectiveRate = Number.isFinite(rate) && rate > 0 ? rate : 1;
-    if (remaining / effectiveRate > this.prewarmLeadSeconds) return;
-    void this._prewarmChapter(nextChapterIndex);
+    const secondsLeft = remaining / effectiveRate;
+    if (secondsLeft <= this.prewarmLeadSeconds) {
+      void this._prewarmChapter(nextChapterIndex);
+      return;
+    }
+    if (secondsLeft > this.networkPrewarmLeadSeconds) return;
+    if (!this.preferStandardAudio || !this.prepareNextChapterUrl) return;
+    if (this._prewarmEarlyAttempt === nextChapterIndex) return;
+    this._prewarmEarlyAttempt = nextChapterIndex;
+    void this._prewarmChapter(nextChapterIndex, { early: true });
   }
 
-  async _prewarmChapter(chapterIndex) {
+  /**
+   * @param {{early?: boolean}} [options] An early attempt exists only to give a
+   *   chapter that is not on this device enough time. It leaves a local chapter
+   *   to the ordinary lead, and its failure does not rule that attempt out.
+   */
+  async _prewarmChapter(chapterIndex, { early = false } = {}) {
     const bookId = this.bookId;
     const generation = this._generation;
     const superseded = () => generation !== this._generation || bookId !== this.bookId;
     const controller = typeof globalThis.AbortController === 'function'
       ? new globalThis.AbortController()
       : null;
-    this._prewarmOp = { generation, chapterIndex, controller };
+    const operation = { generation, chapterIndex, controller, preparing: false };
+    this._prewarmOp = operation;
     this._prewarmController = controller;
     this._prewarmInFlight = chapterIndex;
     try {
       const local = await this.resolveNextChapterUrl?.(bookId, chapterIndex);
       if (superseded()) return;
-      const url = local || this._prewarmFallbackUrl(chapterIndex);
+      if (early && local) return;
+      let url = local || this._prewarmFallbackUrl(chapterIndex);
+      if (!url && this.preferStandardAudio && this.prepareNextChapterUrl) {
+        operation.preparing = true;
+        url = await this.prepareNextChapterUrl(bookId, chapterIndex, controller?.signal);
+        operation.preparing = false;
+        if (superseded() || controller?.signal.aborted) return;
+      }
       if (!url) {
-        this._prewarmDeclined = chapterIndex;
+        if (!early) this._prewarmDeclined = chapterIndex;
         return;
       }
       const response = await this.fetch(url, controller ? { signal: controller.signal } : undefined);
@@ -1526,7 +1595,7 @@ export class SingleFileChapterPlayer {
       // One attempt per chapter: a failure that repeats every timeupdate would
       // spend the rest of the chapter retrying a fetch that is not going to
       // work, against the bandwidth the audio itself needs.
-      if (!superseded() && !controller?.signal.aborted) this._prewarmDeclined = chapterIndex;
+      if (!early && !superseded() && !controller?.signal.aborted) this._prewarmDeclined = chapterIndex;
       this._emitDiagnostic('chapter-prewarm-failed', {
         chapterIndex,
         reason: error?.code || error?.name || 'prewarm-failed'

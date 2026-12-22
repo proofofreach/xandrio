@@ -129,6 +129,7 @@ const shelves = require('./lib/shelves');
 const { writeFileAtomic } = require('./lib/write-file-atomic');
 const { parseVoiceProviders, filterVoicesByProvider } = require('./lib/voice-catalog');
 const { registerAccountRoutes } = require('./lib/routes/accounts-routes');
+const { createResponseCompression } = require('./lib/response-compression');
 const { createRateLimitMiddleware, positiveInteger, proxyTrustWarning } = require('./lib/rate-limit');
 const { createCsrfMiddleware } = require('./lib/csrf');
 const { createHostGuard } = require('./lib/host-guard');
@@ -319,6 +320,7 @@ const canonicalOrigin = normalizeCanonicalOrigin(process.env.XANDRIO_CANONICAL_O
 app.use(securityHeaders);
 app.use(hostRateLimit({ windowMs: 60_000, limit: 6000, standardHeaders: 'draft-7', legacyHeaders: false }), createHostGuard({ canonicalOrigin, bindHost: HOST }));
 app.use(cors(corsOptions));
+app.use(createResponseCompression());
 app.use(bodyParser.json());
 // Slow responses and event-loop stalls for the administrator telemetry view.
 const serverTrail = createServerTrail();
