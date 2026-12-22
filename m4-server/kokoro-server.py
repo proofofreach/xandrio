@@ -21,7 +21,13 @@ import logging
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+
+import kokoro_fast
+
+# Allocator settings only cover memory allocated after this call.
+kokoro_fast.tune_allocator()
 
 import numpy as np
 import soundfile as sf
@@ -89,7 +95,11 @@ LANG_MAP = {
 
 pipelines = {}
 shared_model = None
+acceleration = {"enabled": False, "reason": "model not loaded"}
 _inference_lock = threading.Lock()
+# Inference is serialized, so one long-lived thread runs all of it. A pool gave
+# every worker its own OpenMP team and its own cached tensor memory.
+_inference_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kokoro")
 
 
 @asynccontextmanager
@@ -107,7 +117,7 @@ async def lifespan(_app: FastAPI):
             except Exception:
                 log.exception("Failed to preload Kokoro voice=%s", voice)
 
-    await asyncio.to_thread(load_all)
+    await asyncio.get_running_loop().run_in_executor(_inference_executor, load_all)
     yield
 
 
@@ -135,6 +145,7 @@ def health():
         "formats": ["wav", "mp3"],
         "device": str(_get_model().device) if shared_model is not None else DEVICE or "cpu",
         "torchThreads": TORCH_THREADS or "torch-default",
+        "acceleration": acceleration,
     }
 
 
@@ -152,7 +163,7 @@ def _configure_torch():
 
 
 def _get_model():
-    global shared_model
+    global shared_model, acceleration
     if shared_model is None:
         from kokoro import KModel
 
@@ -166,7 +177,11 @@ def _get_model():
             except Exception:
                 device = "cpu"
         log.info("Loading Kokoro shared model repo_id=%s device=%s", REPO_ID, device)
-        shared_model = KModel(repo_id=REPO_ID).to(device).eval()
+        model = KModel(repo_id=REPO_ID).to(device).eval()
+        import torch
+
+        acceleration = kokoro_fast.install(model, torch.get_num_threads())
+        shared_model = model
     return shared_model
 
 
@@ -249,7 +264,8 @@ async def synthesize(req: TTSRequest):
         raise HTTPException(400, "Empty text")
 
     try:
-        audio_bytes, media_type = await asyncio.to_thread(
+        audio_bytes, media_type = await asyncio.get_running_loop().run_in_executor(
+            _inference_executor,
             _run_inference,
             req.text,
             req.voice,

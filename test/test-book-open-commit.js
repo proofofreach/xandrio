@@ -94,6 +94,7 @@ function createHarness({
     coverPlaceholderSrc: () => 'placeholder',
     updatePlayerAmbient() {},
     getLocalPlaybackCheckpoint: () => null,
+    checkpointSeconds: position => Number(position?.timestamp) || 0,
     positionMatchesChapterStructure: () => false,
     normalizeServerPosition: () => null,
     chooseFreshestPosition: () => null,
@@ -123,6 +124,7 @@ function createHarness({
     currentBookPlaybackSettings: {},
     currentChapter: 0,
     chunkPlayer: player,
+    chunkedPlayer: null,
     // app.js pairs engine time with the selected chapter; this player owns it.
     selectedChapterTime: () => player.getCurrentTime(),
     bookTitle: element,
@@ -276,6 +278,30 @@ async function run() {
     save.resolve();
     assert.strictEqual(result, true, 'opening returns before the sync acknowledgement');
     assert.strictEqual(saved, 1);
+  });
+
+  await test('the last local position primes its audio before the book answers', async () => {
+    const primed = [];
+    const book = deferred();
+    const open = (position, overrides = {}) => createHarness({
+      apiGet: () => book.promise,
+      getBookPlaybackSettings: async () => ({}),
+      overrides: {
+        getLocalPlaybackCheckpoint: () => position,
+        chunkedPlayer: { primeRunway: (...args) => primed.push(args.slice(0, 3)) },
+        ...overrides
+      }
+    }).openBook('ready');
+    const opening = [
+      open({ chapterIndex: 1, timestamp: 18 }),
+      open(null),
+      open({ chapterIndex: 1, timestamp: 18, finished: true }),
+      open({ chapterIndex: 1, timestamp: 18 }, { hasOfflineBookData: () => true }),
+      open({ chapterIndex: 1, timestamp: 18 }, { navigator: { onLine: false } })
+    ];
+    assert.deepStrictEqual(primed, [['ready', 1, 18]], 'only an unfinished, online position is primed');
+    book.resolve(bookData('ready'));
+    await Promise.all(opening);
   });
 
   await test('playback-settings failure leaves the active session playing and route unchanged', async () => {

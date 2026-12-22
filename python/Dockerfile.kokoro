@@ -13,7 +13,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # Keep optional engines on the same non-root identity as the app and volume
 # initializer. This makes named-volume ownership deterministic on first run.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends espeak-ng libsndfile1 \
+  && apt-get install -y --no-install-recommends espeak-ng g++ libsndfile1 \
   && rm -rf /var/lib/apt/lists/* \
   && useradd --create-home --uid 1000 --shell /usr/sbin/nologin xandrio \
   && mkdir -p /models /app \
@@ -30,7 +30,7 @@ RUN test "$TARGETOS" = linux \
   && test "$TARGETARCH" = amd64 \
   && python -m pip install --require-hashes --only-binary=:all: --no-binary=jieba -r python/requirements-kokoro.txt
 
-COPY --chown=xandrio:xandrio m4-server/kokoro-server.py /app/kokoro-server.py
+COPY --chown=xandrio:xandrio m4-server/kokoro-server.py m4-server/kokoro_fast.py m4-server/kokoro_fast.cpp /app/
 
 USER 1000:1000
 
