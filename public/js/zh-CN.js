@@ -9,6 +9,8 @@ export default {
   "You're offline. Reconnect to sign in.": "当前离线。请联网后登录。",
   "Sign In": "登录",
   "Book imports": "图书导入",
+  "Downloaded. Change library scope": "已下载，切换书库范围",
+  "Shared Library. Change library scope": "共享书库，切换书库范围",
   "My Shelf. Change library scope": "我的书架，切换书库范围",
   "My Shelf": "我的书架",
   "Library scope": "书库范围",

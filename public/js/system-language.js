@@ -11,7 +11,7 @@ const dynamicCopy = [
   '#settings-voice-hint', '#settings-identity-detail', '#app-version-status', '.provider-status-badge',
   '.settings-menu-value:not(#settings-voice-summary)', '.settings-badge', '.settings-status',
   '.pl-card-title', '.pl-card-sub', '#chapter-trigger-ordinal', '#chapter-sheet-title',
-  '#library-title-text', '#library-count', '#search-results-count', '#search-filter-summary',
+  '#library-scope-label', '#library-title-text', '#library-count', '#search-results-count', '#search-filter-summary',
   '.stat-tile-label', '.rail-heading', '.stats-recent-badge', '.status-state', '.book-status',
   '.empty-state-modern h2', '.empty-state-modern p', '.toast', '.search-error h3',
   '.search-error p', '.book-menu-label', '.pl-tool-label', '.settings-pane-back'
