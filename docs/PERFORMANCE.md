@@ -48,6 +48,30 @@ Kokoro-specific follow-up benchmark, warm server, 1 iteration per sample:
 | Shared model + warmed voices + direct MP3 | 2952 | 4344 | 0.138 | Avoids Node-side WAV conversion |
 | Direct MP3 + 8 torch threads | 2778 | 4470 | 0.124 | Best average on this machine; long sample varied slightly |
 
+## Kokoro on a CPU server (December 2026)
+
+Measured on the production host (4 vCPU AMD EPYC Rome, AVX2) over HTTP, with
+the same six public-domain passages (98.8 s of audio):
+
+| Engine | Total | Characters/s | Speed |
+| --- | ---: | ---: | ---: |
+| PyTorch, 4 threads | 38.2 s | 39 | 2.6x realtime |
+| PyTorch, allocator tuning only | | 56 | |
+| `m4-server/kokoro_fast.py` | 9.8 s | 153 | 10.0x realtime |
+
+- The vocoder's residual blocks were almost all of the render. They now run as
+  overlap-save FFT convolutions in `kokoro_fast.cpp`. Every block is compared
+  with PyTorch at startup (largest relative error 1.6e-6, limit 1e-4). One
+  failure, a missing compiler or a GPU keeps the stock model. `/health` reports
+  the result under `acceleration`.
+- The kernel multiplies at the host's measured arithmetic peak. More speed
+  needs fewer operations or more cores, not a better kernel.
+- OpenVINO (RTF 0.24) and ONNX Runtime (RTF 0.28) were slower than the kernel
+  (RTF 0.10) and were not adopted.
+- Production logs showed about 0.5 s of idle engine between passages, spent on
+  mastering. The queue now releases the engine as soon as the audio arrives;
+  at most two passages are mastered at once.
+
 ## Rejected Optimizations
 
 - Removing ffmpeg `-ar 24000 -ac 1` from Kokoro WAV-to-MP3 conversion was not measurable: both tested variants averaged ~78ms for a 30s synthetic WAV.

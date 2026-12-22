@@ -2353,6 +2353,12 @@ async function openBook(bookId, { attempt = null } = {}) {
       return {};
     });
     const offlineDataAvailable = hasOfflineBookData(bookId);
+    // Usually this device was the last to play the book, so the server can
+    // check that position's audio while the reads above are on their way.
+    const likelyPosition = offlineDataAvailable || !navigator.onLine ? null : getLocalPlaybackCheckpoint(bookId);
+    if (likelyPosition && !likelyPosition.finished) {
+      chunkedPlayer?.primeRunway?.(bookId, likelyPosition.chapterIndex, checkpointSeconds(likelyPosition), controller.signal);
+    }
     let data;
     let usedOfflineFallback = false;
     try {
@@ -2622,6 +2628,10 @@ async function openBook(bookId, { attempt = null } = {}) {
 
 let loadChapterToken = 0;
 
+function checkpointSeconds(position) {
+  return Math.max(0, Number(position?.timestamp ?? position?.currentTime ?? position?.chunkTime) || 0);
+}
+
 async function loadRestoredChapter(savedIndex, savedPosition) {
   // A saved position or the start heuristic can name a section without
   // narration. Resume at the next chapter that has audio, from its start.
@@ -2629,10 +2639,7 @@ async function loadRestoredChapter(savedIndex, savedPosition) {
   const position = index === savedIndex ? savedPosition : null;
   const book = currentBook;
   const openToken = openBookToken;
-  const startOffsetSeconds = Math.max(
-    0,
-    Number(position?.timestamp ?? position?.currentTime ?? position?.chunkTime) || 0
-  );
+  const startOffsetSeconds = checkpointSeconds(position);
   const sourceTuple = startOffsetSeconds > 0
     ? {
         bookId: currentBook?.id,

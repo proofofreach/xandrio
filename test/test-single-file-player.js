@@ -157,6 +157,58 @@ function fakeAudio() {
     }
   });
 
+  await test('a primed runway answer replaces only an identical, ready preparation', async () => {
+    const cases = [
+      { name: 'same position', load: ['book1', 2, 45], own: 0 },
+      { name: 'other offset', load: ['book1', 2, 46], own: 1 },
+      { name: 'other chapter', load: ['book1', 3, 45], own: 1 },
+      { name: 'other book', load: ['book2', 2, 45], own: 1 },
+      { name: 'chapter limit', load: ['book1', 2, 45], endChapter: 2, own: 1 },
+      { name: 'not ready yet', load: ['book1', 2, 45], primed: { ready: false, status: 'generating' }, own: 1 },
+      { name: 'server error', load: ['book1', 2, 45], primedStatus: 503, own: 1 },
+      { name: 'network failure', load: ['book1', 2, 45], primedThrows: true, own: 1 },
+      { name: 'too old', load: ['book1', 2, 45], age: 10_001, own: 1 },
+      { name: 'cancelled open', load: ['book1', 2, 45], abort: true, own: 1 }
+    ];
+    for (const item of cases) {
+      const audio = fakeAudio();
+      const posts = [];
+      let clock = 1_000_000;
+      const { player } = makePlayer(audio, {
+        now: () => clock,
+        getChapterCount: () => 5,
+        getContinuousEndChapter: () => item.endChapter ?? null,
+        preparePlaybackRunway: true,
+        runwayPollIntervalMs: 1,
+        fetch: async (url, options = {}) => {
+          if (options.method !== 'POST') return { ok: true, status: 200, json: async () => ({ ready: true, status: 'ready', servedTier: 'instant' }) };
+          posts.push(url);
+          const primed = posts.length === 1;
+          if (primed && item.primedThrows) throw new TypeError('network down');
+          if (primed && options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+          const status = primed && item.primedStatus ? item.primedStatus : 200;
+          const body = primed && item.primed ? item.primed : { ready: true, status: 'ready', servedTier: 'instant', voiceId: 'v1' };
+          return { ok: status < 400, status, json: async () => body };
+        }
+      });
+      const controller = new AbortController();
+      if (item.abort) controller.abort();
+      player.primeRunway('book1', 2, 45, controller.signal);
+      assert.strictEqual(audio.src, '', `${item.name}: priming never touches the media element`);
+      clock += item.age || 0;
+      const [bookId, chapterIndex, startOffsetSeconds] = item.load;
+      const load = player.loadChapter(bookId, chapterIndex, { startOffsetSeconds });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      assert.strictEqual(posts.length, 1 + item.own, `${item.name}: ${item.own} further preparation`);
+      const media = new URL(audio.src, 'https://xandrio.test');
+      assert.ok(media.pathname.endsWith(`/${bookId}/${chapterIndex}`), `${item.name}: opens the requested chapter`);
+      assert.strictEqual(media.searchParams.get('tier'), 'instant', `${item.name}: keeps the prepared tier`);
+      audio.emit('loadedmetadata');
+      await load;
+      assert.strictEqual(player._primedRunway, null, `${item.name}: an answer is used at most once`);
+    }
+  });
+
   await test('runway polls briskly at first so fast engines are not held by the poll interval', async () => {
     const audio = fakeAudio();
     const pollTimes = [];
