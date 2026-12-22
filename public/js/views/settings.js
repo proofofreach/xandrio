@@ -161,6 +161,7 @@ export function initSettings(options = {}) {
   const progressModeControl = document.getElementById('progress-mode-control');
   const shelfDensityControl = document.getElementById('shelf-density-control');
   const smartRewindControl = document.getElementById('smart-rewind-control');
+  const pauseKeepAwakeControl = document.getElementById('pause-keep-awake-control');
   const rollingOfflineControl = document.getElementById('rolling-offline-control');
   const defaultSearchSourcesControl = document.getElementById('default-search-sources');
   const defaultSearchSourcesError = document.getElementById('default-search-sources-error');
@@ -1710,6 +1711,7 @@ export function initSettings(options = {}) {
     });
     setSummary('settings-shelf-summary', density === 'comfortable' ? 'Comfortable' : 'Compact');
     if (smartRewindControl) smartRewindControl.checked = settings.smartRewindEnabled !== false;
+    if (pauseKeepAwakeControl) pauseKeepAwakeControl.checked = settings.pauseKeepAwakeEnabled === true;
     if (rollingOfflineControl) rollingOfflineControl.checked = settings.rollingOfflineEnabled !== false;
     const defaultSources = settings.defaultSearchSources || getDefaultSearchSources();
     defaultSearchSourcesControl?.querySelectorAll('input[type="checkbox"]').forEach(input => {
@@ -1760,6 +1762,11 @@ export function initSettings(options = {}) {
 
   smartRewindControl?.addEventListener('change', () => {
     setClientSetting('smartRewindEnabled', smartRewindControl.checked);
+    renderClientSettings();
+  });
+
+  pauseKeepAwakeControl?.addEventListener('change', () => {
+    setClientSetting('pauseKeepAwakeEnabled', pauseKeepAwakeControl.checked);
     renderClientSettings();
   });
 
