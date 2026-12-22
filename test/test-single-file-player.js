@@ -409,8 +409,10 @@ function fakeAudio() {
         audio.emit('error');
       } else {
         player._checkForStall();
-        clockMs += 20000;
-        player._checkForStall();
+        for (let elapsed = 0; elapsed < 20000; elapsed += 2000) {
+          clockMs += 2000;
+          player._checkForStall();
+        }
       }
       assert.strictEqual(errors.length, 1, `${failure} is reported once`);
       const reload = player.loadChapter('book1', 0);
@@ -1615,6 +1617,104 @@ function fakeAudio() {
     player.dispose();
   });
 
+  const settle = async () => {
+    for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setImmediate(resolve));
+  };
+
+  await test('a downloaded chapter hands over to one that is not on the device', async () => {
+    // A locked iPhone cannot start a new stream once this chapter ends, so the
+    // missing chapter has to be in memory before then.
+    const audio = fakeAudio();
+    audio.duration = 600;
+    const prepared = [];
+    const { player, fetched, advances, chapterEnds } = downloadedPlayer(audio, {
+      resolveNextChapterUrl: async () => null,
+      prepareNextChapterUrl: async (bookId, chapterIndex) => {
+        prepared.push(chapterIndex);
+        return `/api/audio/${bookId}/${chapterIndex}`;
+      }
+    });
+    await playDownloadedChapter(player, audio);
+    assert.deepStrictEqual(prepared, [], 'nothing is prepared ten minutes ahead');
+
+    audio.currentTime = 350;
+    audio.emit('timeupdate');
+    await settle();
+    assert.deepStrictEqual(prepared, [1]);
+    assert.deepStrictEqual(fetched, ['/api/audio/book1/1']);
+
+    audio.currentTime = 600;
+    audio.ended = true;
+    audio.emit('ended');
+    assert.match(audio.src, /^blob:/, 'the swap needs no load or network');
+    assert.strictEqual(advances.length, 1);
+    assert.deepStrictEqual(chapterEnds, []);
+    player.dispose();
+  });
+
+  await test('the early attempt leaves a downloaded next chapter to the ordinary lead', async () => {
+    const audio = fakeAudio();
+    audio.duration = 600;
+    const { player, fetched } = downloadedPlayer(audio, {
+      prepareNextChapterUrl: async () => { throw new Error('a local chapter needs no network'); }
+    });
+    await playDownloadedChapter(player, audio);
+    audio.currentTime = 350;
+    audio.emit('timeupdate');
+    await settle();
+    assert.deepStrictEqual(fetched, []);
+    audio.currentTime = 580;
+    audio.emit('timeupdate');
+    await settle();
+    assert.deepStrictEqual(fetched, ['/offline/book1/1']);
+    player.dispose();
+  });
+
+  await test('a failed early attempt is retried once at the ordinary lead', async () => {
+    const audio = fakeAudio();
+    audio.duration = 600;
+    let attempts = 0;
+    const { player, fetched } = downloadedPlayer(audio, {
+      resolveNextChapterUrl: async () => null,
+      prepareNextChapterUrl: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('connection lost');
+        return '/api/audio/book1/1';
+      }
+    });
+    await playDownloadedChapter(player, audio);
+    for (const seconds of [350, 351, 352]) {
+      audio.currentTime = seconds;
+      audio.emit('timeupdate');
+      await settle();
+    }
+    assert.strictEqual(attempts, 1, 'a failure does not retry on every timeupdate');
+    audio.currentTime = 580;
+    audio.emit('timeupdate');
+    await settle();
+    assert.strictEqual(attempts, 2);
+    assert.deepStrictEqual(fetched, ['/api/audio/book1/1']);
+    player.dispose();
+  });
+
+  await test('a chapter still being narrated at the boundary streams instead of waiting', async () => {
+    const audio = fakeAudio();
+    let signal;
+    const { player, chapterEnds } = downloadedPlayer(audio, {
+      resolveNextChapterUrl: async () => null,
+      prepareNextChapterUrl: (_bookId, _chapterIndex, abortSignal) => {
+        signal = abortSignal;
+        return new Promise(() => {});
+      }
+    });
+    await playDownloadedChapter(player, audio);
+    audio.ended = true;
+    audio.emit('ended');
+    assert.strictEqual(chapterEnds.length, 1, 'the app may start the stream from its first chunk');
+    assert.strictEqual(signal.aborted, true);
+    player.dispose();
+  });
+
   await test('a pre-warmed chapter is released instead of pinning its blob forever', async () => {
     const audio = fakeAudio();
     const revoked = [];
@@ -1775,6 +1875,38 @@ function fakeAudio() {
       play,
       error => error.code === 'MEDIA_PROGRESS_TIMEOUT'
     );
+    assert.strictEqual(player.isPlaying, false);
+  });
+
+  await test('a resume that must refill its buffer first is not treated as a dead stream', async () => {
+    // iOS drops a paused stream's buffer, reports `playing`, then fetches.
+    const audio = fakeAudio();
+    const { player } = makePlayer(audio, { playProgressTimeoutMs: 20, playTimeoutMs: 400 });
+    const load = player.loadChapter('book1', 0);
+    audio.emit('loadedmetadata');
+    await load;
+    const play = player.play();
+    audio.emit('playing');
+    audio.readyState = 2;
+    await new Promise(resolve => setTimeout(resolve, 90));
+    assert.strictEqual(audio.paused, false, 'the refill keeps its chance to play');
+    audio.readyState = 4;
+    audio.currentTime = 1;
+    audio.emit('timeupdate');
+    await play;
+    player.dispose();
+  });
+
+  await test('a resume whose buffer never refills still fails within the start budget', async () => {
+    const audio = fakeAudio();
+    const { player } = makePlayer(audio, { playProgressTimeoutMs: 20, playTimeoutMs: 100 });
+    const load = player.loadChapter('book1', 0);
+    audio.emit('loadedmetadata');
+    await load;
+    const play = player.play();
+    audio.emit('playing');
+    audio.readyState = 2;
+    await assert.rejects(play, error => error.code === 'MEDIA_PROGRESS_TIMEOUT');
     assert.strictEqual(player.isPlaying, false);
   });
 
@@ -2292,6 +2424,19 @@ function fakeAudio() {
     assert.strictEqual(harness.errors.length, 1, 'exactly one stall report');
     assert.strictEqual(harness.errors[0].code, 'MEDIA_STALLED');
     assert.strictEqual(harness.errors[0].recoverable, true);
+  });
+
+  await test('time spent suspended does not count as a stall', async () => {
+    const harness = await playingPlayer(stallHarness());
+    harness.probe();
+    harness.advance(10 * 60 * 1000);
+    harness.probe();
+    assert.strictEqual(harness.errors.length, 0, 'the first probe after waking gives audio time to continue');
+    for (let elapsed = 0; elapsed < 10000; elapsed += 2000) {
+      harness.advance(2000);
+      harness.probe();
+    }
+    assert.strictEqual(harness.errors.length, 1, 'a stream that stays frozen is still reported');
   });
 
   await test('an advancing playhead never reports a stall', async () => {

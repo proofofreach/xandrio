@@ -16,6 +16,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A partly downloaded book keeps playing on a locked phone when the next
+  chapter is not on the device. Xandrio prepares that chapter up to five
+  minutes ahead instead of opening a stream after audio has stopped.
+- Resuming a stream whose buffer the phone discarded waits for the refill
+  instead of restarting the stream, and time spent suspended no longer counts
+  as a stall.
+- One Play press, including on the lock screen, now starts playback after
+  Xandrio rebuilds a source that was not ready.
+- The server compresses JSON, HTML, CSS and JavaScript. Audio, Range reads,
+  playlists and progress streams keep their exact bytes.
 - Internet Archive automatically searches title and creator fields. A
   matching author from Open Library helps surface less popular editions.
 - Z-Library identifies Xandrio to the API and uses the connected account
