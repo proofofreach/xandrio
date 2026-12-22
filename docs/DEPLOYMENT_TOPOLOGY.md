@@ -30,6 +30,20 @@ Provider configuration:
   `MOSS_NANO_TTS_URL=http://127.0.0.1:8768` connect the app to the separately
   supervised worker. Models and its Python environment live in shared state.
 
+Kokoro engine (`xandrio-kokoro.service`):
+- `scripts/deploy-prod.sh` points the unit at `current/m4-server/` with the
+  `release-directory.conf` drop-in. It restarts the engine only when a
+  `kokoro*` file changed, and only after the web release is ready. If the new
+  engine is not healthy, the previous release's engine is restored; the
+  receipt's `engine` field records the outcome.
+- `g++` must be on the host for the fast kernel. `curl
+  http://127.0.0.1:8766/health` must show `"acceleration":{"enabled":true`.
+
+nginx `listen 443 ssl http2;` — opening a book sends several API reads at
+once. Over HTTP/1.1 each needed its own TLS connection; five parallel reads
+after an idle period took 478 ms, and 157 ms over HTTP/2 (medians, Chromium,
+about 150 ms round trip).
+
 nginx `location /` (production sets these for every route, which covers
 `/api/audio-continuous/` and the other `/api/audio-*` streams):
 - `proxy_buffering off;` and `proxy_http_version 1.1;` — the response is a live,

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 const assert = require('node:assert/strict');
-const { readFileSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
@@ -246,6 +246,59 @@ async function check(name, callback) {
       assert.equal(run('data_format_version').stdout.trim(), '0', 'no file reads as version 0');
       assert.equal(run('mkdir -p data && printf "3\\n" > data/format-version && data_format_version').stdout.trim(), '3');
       assert.equal(run('mkdir -p data && printf "junk" > data/format-version && data_format_version').stdout.trim(), '0');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await check('the Kokoro engine follows the release, restarts only on change, and falls back', () => {
+    const source = readFileSync(resolve(__dirname, '..', 'scripts', 'deploy-prod.sh'), 'utf8');
+    const functions = source.slice(source.indexOf('ENGINE_SERVICE="xandrio-kokoro"'), source.indexOf('write_receipt() {'));
+    assert.ok(source.lastIndexOf('\ndeploy_engine\n') > source.indexOf('external readiness failed'),
+      'the engine restarts only after the web release is ready');
+    const root = mkdtempSync(resolve(tmpdir(), 'xandrio-deploy-engine-'));
+    try {
+      const harness = resolve(root, 'harness.sh');
+      // Fakes: systemctl logs restarts, and an engine is healthy unless its
+      // script says "broken". The state between runs is only what is on disk.
+      writeFileSync(harness, `set -euo pipefail
+REPO_ROOT="$PWD"; DEPLOYMENTS_DIR="$PWD"; REVISION=new; SUDO=""
+RELEASE_DIR="$PWD/$1"; PREVIOUS_TARGET="$PWD/old"; CURRENT_LINK="$PWD/current"
+ln -sfn "$RELEASE_DIR" "$CURRENT_LINK"
+command -v sha256sum >/dev/null || sha256sum() { shasum -a 256; }
+${functions}
+SYSTEMD_DIR="$PWD/systemd"
+systemctl() {
+  case "$1" in cat) [ ! -e no-unit ] ;; restart) echo restart >> restarts ;; *) true ;; esac
+}
+wait_for_url() {
+  ! grep -q broken "$(sed -n 's/^ExecStart=.* //p' "$SYSTEMD_DIR/xandrio-kokoro.service.d/release-directory.conf" | tail -1)"
+}
+deploy_engine
+echo "$ENGINE_RESULT $(cat restarts 2>/dev/null | wc -l | tr -d ' ')"
+`);
+      const engine = (name, content) => {
+        mkdirSync(resolve(root, name, 'm4-server'), { recursive: true });
+        writeFileSync(resolve(root, name, 'm4-server', 'kokoro-server.py'), content);
+      };
+      mkdirSync(resolve(root, 'kokoro-venv', 'bin'), { recursive: true });
+      writeFileSync(resolve(root, 'kokoro-venv', 'bin', 'python'), '', { mode: 0o755 });
+      engine('old', 'one'); engine('same', 'one'); engine('changed', 'two'); engine('bad', 'broken');
+      const deploy = release => {
+        const result = spawnSync('bash', [harness, release], { encoding: 'utf8', cwd: root });
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout.trim().split('\n').at(-1);
+      };
+      const dropIn = () => readFileSync(resolve(root, 'systemd', 'xandrio-kokoro.service.d', 'release-directory.conf'), 'utf8');
+      assert.equal(deploy('old'), 'updated 1');
+      assert.match(dropIn(), /^ExecStart=\nExecStart=\S+\/kokoro-venv\/bin\/python \S+\/current\/m4-server\/kokoro-server\.py$/m);
+      assert.equal(deploy('same'), 'unchanged 1', 'an identical engine keeps its loaded model');
+      assert.equal(deploy('changed'), 'updated 2');
+      assert.equal(deploy('bad'), 'restored 4');
+      assert.match(dropIn(), /\/old\/m4-server\/kokoro-server\.py/);
+      assert.equal(deploy('changed'), 'updated 5', 'a restored engine is not mistaken for a deployed one');
+      writeFileSync(resolve(root, 'no-unit'), '');
+      assert.equal(deploy('bad'), 'absent 5');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

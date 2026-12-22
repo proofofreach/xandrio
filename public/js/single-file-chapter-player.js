@@ -29,6 +29,10 @@ const MAX_REMEMBERED_ATTEMPTS = 16;
 // playlist buffers without advancing, and a player draining a full buffer
 // advances without downloading. Only when *both* freeze has playback stopped.
 const STALL_PROBE_INTERVAL_MS = 2000;
+// A runway answer requested before the load that uses it (primeRunway). It is
+// asked for at the fastest selectable speed, so "ready" holds at any speed.
+const PRIMED_RUNWAY_MAX_AGE_MS = 10000;
+const PRIMED_RUNWAY_PLAYBACK_RATE = 3;
 // Comfortably longer than any legitimate rebuffer, because the recovery this
 // arms is a reload. The server-side runway gate (lib/routes/playback-routes.js)
 // means a stream is only opened once its audio exists, so a freeze this long is
@@ -264,6 +268,8 @@ export class SingleFileChapterPlayer {
     // The chapter whose early (network) attempt already ran. It gets one more
     // attempt at the ordinary lead, by when a download may have landed.
     this._prewarmEarlyAttempt = null;
+    // One early runway request, see primeRunway.
+    this._primedRunway = null;
     // Object URL currently assigned to the media element, so it can be revoked
     // once the element has moved on from it.
     this._activeObjectUrl = null;
@@ -752,6 +758,62 @@ export class SingleFileChapterPlayer {
       : endChapterIndex;
   }
 
+  /**
+   * Ask the server to prepare a start position before the load that needs it,
+   * so opening a book does not wait for its details and for this in turn. Only
+   * a guess: loadChapter uses the answer when it is ready for exactly the
+   * position it loads, and otherwise makes its own request as if this had never
+   * run. Nothing here touches the media element or reports a failure.
+   */
+  primeRunway(bookId, chapterIndex, startOffsetSeconds, signal = undefined) {
+    if (!this.fetch || !this.preparePlaybackRunway || this.preferStandardAudio) return;
+    const url = `/api/chunks/${encodeURIComponent(bookId)}/${chapterIndex}/prepare-chapter-audio`
+      + `?purpose=playback-runway&offsetSeconds=${startOffsetSeconds}&playbackRate=${PRIMED_RUNWAY_PLAYBACK_RATE}`;
+    const answer = (async () => {
+      const response = await this.fetch(url, {
+        method: 'POST',
+        cache: 'no-store',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          purpose: 'playback-runway',
+          playbackRate: PRIMED_RUNWAY_PLAYBACK_RATE,
+          offsetSeconds: startOffsetSeconds
+        })
+      });
+      return response.ok ? response.json() : null;
+    })().catch(() => null);
+    this._primedRunway = { bookId: String(bookId), chapterIndex, startOffsetSeconds, at: this.now(), answer };
+  }
+
+  /** The primed answer when it is ready for exactly this load, else null. */
+  async _takePrimedRunway({ encodedBookId, chapterIndex, tierQuery, startOffsetSeconds, endChapterIndex, signal }) {
+    const primed = this._primedRunway;
+    this._primedRunway = null;
+    if (!primed || tierQuery || Number.isInteger(endChapterIndex)) return null;
+    if (encodeURIComponent(primed.bookId) !== encodedBookId
+      || primed.chapterIndex !== chapterIndex
+      || primed.startOffsetSeconds !== startOffsetSeconds) return null;
+    const timeLeft = primed.at + PRIMED_RUNWAY_MAX_AGE_MS - this.now();
+    if (timeLeft <= 0) return null;
+    let timer = null;
+    let onAbort = null;
+    try {
+      const answer = await Promise.race([
+        primed.answer,
+        new Promise(resolve => {
+          onAbort = () => resolve(null);
+          timer = setTimeout(onAbort, Math.min(timeLeft, this.preparationRequestTimeoutMs));
+          signal.addEventListener('abort', onAbort, { once: true });
+        })
+      ]);
+      return answer?.ready === true ? answer : null;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
   async _waitForPlaybackRunway({
     encodedBookId,
     chapterIndex,
@@ -841,7 +903,11 @@ export class SingleFileChapterPlayer {
     };
 
     try {
-      let status = await readStatus(runwayUrl('prepare-chapter-audio'), {
+      const primed = await this._takePrimedRunway({
+        encodedBookId, chapterIndex, tierQuery, startOffsetSeconds, endChapterIndex, signal: controller.signal
+      });
+      if (cancelled()) throw cancellationError();
+      let status = primed || await readStatus(runwayUrl('prepare-chapter-audio'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

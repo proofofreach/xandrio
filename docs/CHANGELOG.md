@@ -16,6 +16,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Kokoro narrates about four times faster on a CPU server. Its vocoder runs
+  through a small C++ kernel that is compiled for the host at startup and
+  checked against PyTorch before use. Without a compiler, the engine runs as
+  before. Existing audio stays valid.
+- The next passage starts synthesis while the previous one is being mastered.
+- Opening a book asks the server for its last position's audio at the same
+  time as the book details, so Play has less to wait for.
+- A production release now also updates the native Kokoro engine, and restores
+  the previous one if the new engine does not become healthy.
 - A partly downloaded book keeps playing on a locked phone when the next
   chapter is not on the device. Xandrio prepares that chapter up to five
   minutes ahead instead of opening a stream after audio has stopped.

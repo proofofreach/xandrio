@@ -221,7 +221,7 @@ function workerHarness({ waiting = false, activate = true, getRegistration = nul
       restorePlaybackPosition: async () => { seeks++; }
     };
     vm.createContext(context);
-    vm.runInContext(body('loadRestoredChapter') + '\nthis.restore = loadRestoredChapter;', context);
+    vm.runInContext(body('checkpointSeconds') + '\n' + body('loadRestoredChapter') + '\nthis.restore = loadRestoredChapter;', context);
     const restoring = context.restore(0, { timestamp: 90 });
     context.loadChapterToken++;
     load.resolve({ loaded: true });
@@ -242,7 +242,7 @@ function workerHarness({ waiting = false, activate = true, getRegistration = nul
       restorePlaybackPosition: async () => { seeks++; }
     };
     vm.createContext(context);
-    vm.runInContext(body('loadRestoredChapter') + '\nthis.restore = loadRestoredChapter;', context);
+    vm.runInContext(body('checkpointSeconds') + '\n' + body('loadRestoredChapter') + '\nthis.restore = loadRestoredChapter;', context);
     const restoring = context.restore(0, { timestamp: 90 });
     context.loadChapterToken++;
     load.resolve({ loaded: true, loadToken: context.loadChapterToken });
