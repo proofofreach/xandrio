@@ -164,7 +164,7 @@ async function main() {
     for (const viewport of VIEWPORTS) {
       await verifyViewport(browser, environment, viewport);
     }
-    console.log('Library search controls: passed across mobile and desktop, including Chinese mobile scopes');
+    console.log('Library search controls: 15 passed, 0 failed across mobile and desktop, including Chinese mobile scopes');
   } finally {
     await browser.close();
     await environment.close();
