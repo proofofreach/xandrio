@@ -114,6 +114,10 @@ CPython 3.12 virtual environment, and install
 `python/requirements-kokoro.txt` with the same `--require-hashes
 --only-binary=:all: --no-binary=jieba` options.
 
+On Linux, also install `g++`. The server then compiles a faster vocoder for the
+host CPU at startup and checks it against PyTorch. Without `g++` it uses
+PyTorch alone. `/health` shows which one runs under `acceleration`.
+
 ### Chatterbox (native PyTorch)
 
 This hash-checked native PyTorch route supports Linux x86_64 only. On Apple
