@@ -182,6 +182,7 @@ const tests = [
   '../scripts/verify-archive-targeting-e2e.js',
   'test-opds-provider.js',
   'test-search-providers.js',
+  'test-gutenberg-catalog.js',
   'test-operator-policy.js',
   'test-zlibrary.js',
   '../scripts/verify-zlibrary-search-e2e.js',
