@@ -94,11 +94,14 @@ check('candidate scan clone excludes private-history tags', () => {
 
 check('default publication waits for merge before advancing its checkpoint', () => {
   const source = readFileSync(syncScript, 'utf8');
-  const waitIndex = source.indexOf('waitForMergedPullRequest(prUrl)');
-  const tagIndex = source.indexOf("persistCheckpoint(git('rev-parse', source))");
-  assert(waitIndex !== -1);
-  assert(tagIndex > waitIndex);
-  assert.match(source, /gh\('pr', 'checks'.*'--watch'/s);
+  const finish = source.slice(source.indexOf('function finishRelease'));
+  const armIndex = finish.indexOf("'--match-head-commit', release.head");
+  const waitIndex = finish.indexOf('waitForMergedPullRequest(release)');
+  const treeIndex = finish.indexOf('assertSameTree(`${REMOTE}/${TARGET}`');
+  const tagIndex = finish.indexOf('persistCheckpoint(release.source)');
+  // The merge is pinned to the checked commit, and the merged tree is compared
+  // with the tested one before anything records it as published.
+  assert(armIndex !== -1 && waitIndex > armIndex && treeIndex > waitIndex && tagIndex > treeIndex);
 });
 
 check('known private-only files preserve their public exclusion automatically', () => {
@@ -108,11 +111,23 @@ check('known private-only files preserve their public exclusion automatically', 
   assert.match(source, /git\('rm', '--ignore-unmatch', '--', filePath\)/);
 });
 
-check('publication waits through GitHub check-registration latency', () => {
+check('opening a release never arms its merge, and pushes only the tested tree', () => {
   const source = readFileSync(syncScript, 'utf8');
-  assert.match(source, /isPendingCheckRegistration\(error\)/);
-  assert.match(source, /Waiting for GitHub to register release checks/);
-  assert.match(source, /sleep\(5000\)/);
+  const open = source.slice(source.indexOf('function openRelease'), source.indexOf('function finishRelease'));
+  assert.doesNotMatch(open, /'pr', 'merge'/);
+  const treeIndex = open.indexOf('assertSameTree(branch');
+  const scanIndex = open.indexOf('scan-git-history.mjs');
+  const pushIndex = open.indexOf("git('push', REMOTE, `${branch}:${branch}`)");
+  assert(treeIndex !== -1 && scanIndex > treeIndex && pushIndex > scanIndex);
+});
+
+check('an open release is reused only for the same source, head and base', () => {
+  const source = readFileSync(syncScript, 'utf8');
+  const reuse = source.slice(source.indexOf('function reusableRelease'));
+  const body = reuse.slice(0, reuse.indexOf('\n}\n'));
+  assert.match(body, /release\.source !== sourceSha/);
+  assert.match(body, /view\.headRefOid !== release\.head/);
+  assert.match(body, /'merge-base', '--is-ancestor', `\$\{REMOTE\}\/\$\{TARGET\}`, release\.head/);
 });
 
 check('publication uses a durable checkpoint rather than unstable patch IDs', () => {

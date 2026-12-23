@@ -95,8 +95,9 @@ async function main() {
     {
       const browserContext = await context(1280, 800, 'library:full');
       const page = await browserContext.newPage();
-      await page.goto(`${environment.origin}/#/library`, { waitUntil: 'networkidle' });
+      await page.goto(`${environment.origin}/#/library`);
       await page.waitForSelector('#library-list .book-item:not(.skeleton)');
+      await page.waitForFunction(() => /^Time left at/.test(document.getElementById('library-table-time-head')?.textContent));
       const head = await page.locator('#library-table-time-head').textContent();
       assert.match(head, /^Time left at \d/);
       const speedNote = await page.locator('#library-speed-note').isVisible();
@@ -113,7 +114,7 @@ async function main() {
 
       // Find: the search row has the results' 760px measure and its full
       // placeholder fits; sources have one name each.
-      await page.goto(`${environment.origin}/#/search`, { waitUntil: 'networkidle' });
+      await page.goto(`${environment.origin}/#/search`);
       await page.waitForSelector('#search-view.active #search-input');
       const find = await page.evaluate(() => {
         const input = document.getElementById('search-input');
@@ -134,7 +135,7 @@ async function main() {
 
       // Settings: the hub route opens Playback beside the hub; version lives
       // in the footer and the account block follows the sections.
-      await page.goto(`${environment.origin}/#/settings`, { waitUntil: 'networkidle' });
+      await page.goto(`${environment.origin}/#/settings`);
       await page.waitForSelector('[data-settings-pane="playback"]:not([hidden])');
       const order = await page.evaluate(() => {
         const hub = document.getElementById('settings-hub');
@@ -155,7 +156,8 @@ async function main() {
       // A phone in landscape keeps the tab bar and the scope control.
       const browserContext = await context(915, 412, 'library:full', true);
       const page = await browserContext.newPage();
-      await page.goto(`${environment.origin}/#/library`, { waitUntil: 'networkidle' });
+      await page.goto(`${environment.origin}/#/library`);
+      await page.waitForSelector('#library-list .book-item:not(.skeleton)');
       const shell = await page.evaluate(() => ({
         tabbar: getComputedStyle(document.getElementById('app-tabbar')).display,
         sidebar: getComputedStyle(document.getElementById('app-sidebar')).display,

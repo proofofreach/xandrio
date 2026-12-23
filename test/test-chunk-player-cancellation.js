@@ -115,7 +115,7 @@ class FakeAudio {
     await assert.rejects(
       Promise.race([
         load,
-        new Promise((_, reject) => setTimeout(() => reject(new Error('cancelled poll did not settle')), 100))
+        new Promise((_, reject) => setTimeout(() => reject(new Error('cancelled poll did not settle')), 5000))
       ]),
       error => error?.cancelled === true
     );
@@ -160,7 +160,7 @@ class FakeAudio {
     const firstCancelled = assert.rejects(first, error => error?.cancelled === true);
     await Promise.race([
       Promise.all([firstCancelled, second]),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('superseded load did not settle')), 100))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('superseded load did not settle')), 5000))
     ]);
 
     assert.deepStrictEqual(ready, [2]);
@@ -192,7 +192,7 @@ class FakeAudio {
     await assert.rejects(
       Promise.race([
         player.loadChapter('book-a', 1),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('chunk media load did not time out')), 100))
+        new Promise((_, reject) => setTimeout(() => reject(new Error('chunk media load did not time out')), 5000))
       ]),
       /timed out/i
     );

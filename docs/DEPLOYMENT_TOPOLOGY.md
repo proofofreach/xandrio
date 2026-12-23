@@ -93,9 +93,15 @@ order:
    confirms the private source mirror already holds the revision being
    released — publication goes through the public repository and never touches
    the private remote, so the mirror can otherwise fall behind silently while
-   every release still succeeds — then publishes the sanitized public PR, waits
-   for every required check and the protected merge, and deploys that exact
-   merged revision. The VPS stages an
+   every release still succeeds — and that GitHub and the VPS answer. It then
+   scans the sanitized candidate for secrets and opens it as a public PR that
+   cannot merge yet, so GitHub's checks and this machine's (`npm test`, the
+   browser smoke, the import benchmark) run at the same time. If a local check
+   fails, the PR is closed. If all pass, that exact commit is merged once every
+   required check has passed, the merged tree is compared with the tested one,
+   and that merged revision is deployed. A run that stops on an unresolved
+   review comment or a lost connection keeps its PR; running the command again
+   continues with it. The VPS stages an
    immutable release under `/opt/xandrio/releases/<sha>`, atomically switches
    `/opt/xandrio/current`, verifies internal and external readiness, and
    automatically restores the previous release on failure. If flag-gated,

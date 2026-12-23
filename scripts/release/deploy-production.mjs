@@ -119,7 +119,8 @@ function parseArgs(argv) {
     sshTarget: option('--ssh-target', process.env.XANDRIO_PROD_SSH_TARGET),
     remoteDir: option('--remote-dir', process.env.XANDRIO_PROD_DIR || '/opt/xandrio'),
     origin: option('--origin', process.env.XANDRIO_PROD_ORIGIN || 'https://xandrio.xyz'),
-    dryRun: argv.includes('--dry-run')
+    dryRun: argv.includes('--dry-run'),
+    preflight: argv.includes('--preflight')
   };
 }
 
@@ -147,6 +148,16 @@ async function main() {
   const publicUrl = run('git', ['remote', 'get-url', 'public']);
   if (!/(^|[:/])ProofOfReach\/xandrio(?:\.git)?$/.test(publicUrl)) {
     fail(`public remote points to an unexpected repository: ${publicUrl}`);
+  }
+
+  // A release asks this first, so a lost login or an unreachable server costs
+  // seconds instead of a whole verification run. It changes nothing.
+  if (config.preflight) {
+    run('gh', ['auth', 'status', '--hostname', 'github.com'], { stdio: ['ignore', 'ignore', 'inherit'] });
+    run('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', sshTarget,
+      `test -d ${remoteDir}/.git && test -w ${remoteDir}/deployments`]);
+    console.log(`Release access confirmed: GitHub and ${origin}.`);
+    return;
   }
 
   run('git', ['fetch', 'public', 'main']);

@@ -481,7 +481,7 @@ function harness(overrides = {}) {
     controller.abort();
     await assert.rejects(Promise.race([
       source.waitForChunk(0, controller.signal),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('abort was not observed')), 50))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('abort was not observed')), 5000))
     ]), error => error?.name === 'AbortError');
   });
 

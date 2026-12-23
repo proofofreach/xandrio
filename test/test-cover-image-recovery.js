@@ -8,7 +8,8 @@ const { startScenarioEnvironment } = require('./fixtures/scenarios/lib/environme
   try {
     const page = await browser.newPage({ serviceWorkers: 'block', extraHTTPHeaders: { 'X-Xandrio-Scenario': 'library:full' } });
     await page.route('**/api/cover/**', route => route.fulfill({ status: 503, body: 'Busy' }));
-    const response = await page.goto(`${environment.origin}/#/library`, { waitUntil: 'networkidle' });
+    const response = await page.goto(`${environment.origin}/#/library`);
+    await page.waitForSelector('#library-list .book-item:not(.skeleton)');
     assert(response.headers()['content-security-policy'].includes("script-src 'self'"));
     const cover = page.locator('#library-list .book-item-cover').first();
     await cover.scrollIntoViewIfNeeded();
