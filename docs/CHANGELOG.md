@@ -42,6 +42,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Lock-screen skip buttons move by the distance that iOS shows on them.
 - An experimental setting, off by default, keeps lock-screen Play ready for up
   to ten minutes after a pause. It uses more battery.
+- On iPhone and iPad, the server starts encoding a book's stream as soon as
+  the app opens the book, so the first Play does not wait for the encoder.
+- Opening a book no longer checks every voice's saved audio. The voice lists
+  ask for it when they are open.
+- A chapter whose narration failed because the engine was down is tried again
+  after a pause that starts at five minutes. It used to stay blocked until
+  someone pressed Retry.
+- Cancelling one preparation no longer stalls another that waits for the same
+  chapter, and a failed look-ahead is retried during playback.
+- A chapter with nothing to say, such as a page number, no longer stops the
+  whole book's offline preparation.
+- Project Gutenberg search uses the project's own weekly catalog, stored on
+  the server, in place of the Gutendex service.
+- Once one catalog has results, search waits at most six seconds for the
+  others. One slow Internet Archive item no longer holds the rest.
+- Covers use the source's own thumbnail before slower lookups, and the app
+  does not request a cover that the server knows is missing.
 - The server compresses JSON, HTML, CSS and JavaScript. Audio, Range reads,
   playlists and progress streams keep their exact bytes.
 - Internet Archive automatically searches title and creator fields. A
