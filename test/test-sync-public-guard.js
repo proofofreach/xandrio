@@ -117,7 +117,7 @@ check('opening a release never arms its merge, and pushes only the tested tree',
   assert.doesNotMatch(open, /'pr', 'merge'/);
   const treeIndex = open.indexOf('assertSameTree(branch');
   const scanIndex = open.indexOf('scan-git-history.mjs');
-  const pushIndex = open.indexOf("git('push', REMOTE, `${branch}:${branch}`)");
+  const pushIndex = open.indexOf("gitRemote('push', REMOTE, `${branch}:${branch}`)");
   assert(treeIndex !== -1 && scanIndex > treeIndex && pushIndex > scanIndex);
 });
 
@@ -135,7 +135,7 @@ check('publication uses a durable checkpoint rather than unstable patch IDs', ()
   assert.match(source, /git\('rev-list', '--reverse', `\$\{baseLimit\}\.\.\$\{source\}`\)/);
   assert.doesNotMatch(source, /git\('cherry'/);
   assert.match(source, /Xandrio-Source-Commit:/);
-  assert.match(source, /git\('push', '--force', PRIVATE_REMOTE, 'refs\/tags\/public-sync-base'\)/);
+  assert.match(source, /gitRemote\('push', '--force', PRIVATE_REMOTE, 'refs\/tags\/public-sync-base'\)/);
 });
 
 check('publication verifies the checkpoint against the published tree', () => {

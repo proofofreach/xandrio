@@ -11,8 +11,15 @@
  * Kept free of side effects at import time so it can be tested directly.
  */
 
-const TRANSIENT =
-  /HTTP\s+50[0234]\b|status code:\s*50[0234]\b|service unavailable|bad gateway|gateway time-?out|no server is currently available|connection reset|EAI_AGAIN/i;
+const TRANSIENT = new RegExp([
+  // GitHub answered, but could not serve the request.
+  'HTTP\\s+50[0234]\\b', 'status code:\\s*50[0234]\\b', 'service unavailable', 'bad gateway',
+  'gateway time-?out', 'no server is currently available',
+  // The connection was lost, as reported by gh, git or ssh.
+  'error connecting to', 'dial tcp', 'i/o timeout', 'TLS handshake timeout', 'no such host',
+  'could not resolve host', 'connection reset', 'connection refused', 'connection closed by',
+  '(?:connection|operation) timed out', 'network is unreachable', 'EAI_AGAIN'
+].join('|'), 'i');
 
 export function isTransientGitHubFailure(error) {
   return TRANSIENT.test(String(error?.stderr || error?.message || ''));
