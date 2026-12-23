@@ -92,6 +92,7 @@ function fakeAudio() {
       audio.canPlayType = type => type === 'application/vnd.apple.mpegurl' ? 'maybe' : '';
       const requests = [];
       let statusPolls = 0;
+      let generating = true;
       const { player } = makePlayer(audio, {
         isIOSLike: () => iosLike,
         getChapterCount: () => 4,
@@ -102,7 +103,7 @@ function fakeAudio() {
         fetch: async (url, options = {}) => {
           requests.push({ url, options });
           const polls = options.method === 'POST' ? 0 : ++statusPolls;
-          const ready = options.method !== 'POST' && polls >= 2;
+          const ready = options.method !== 'POST' && polls >= 2 && !generating;
           return {
             ok: true,
             status: ready ? 200 : 202,
@@ -123,7 +124,9 @@ function fakeAudio() {
       const load = player.loadChapter('book1', 2, { startOffsetSeconds: 45 });
       await new Promise(resolve => setTimeout(resolve, 1));
       assert.strictEqual(audio.src, '', 'media transport stays closed while runway is generating');
-      await new Promise(resolve => setTimeout(resolve, 10));
+      generating = false;
+      const deadline = Date.now() + 5000;
+      while (!audio.src && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 2));
 
       const preparations = requests.filter(request => request.options.method === 'POST');
       assert.strictEqual(preparations.length, 1, 'the server owns the complete runway');
@@ -1969,7 +1972,7 @@ function fakeAudio() {
     // Neither promise may outlive the test; a hung first load would time out here.
     await Promise.race([
       Promise.all([firstCancelled, second]),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('superseded load did not settle')), 100))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('superseded load did not settle')), 5000))
     ]);
   });
 

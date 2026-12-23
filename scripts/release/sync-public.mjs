@@ -6,8 +6,14 @@
  * using the final tree delta when the source range contains a merge,
  * scrubs tool/AI attribution lines from the commit messages, records the
  * private source SHA, secret-scans the resulting branch with the pinned
- * Gitleaks wrapper, then pushes it, opens a PR, and arms auto-merge so it
- * lands once the required status checks pass.
+ * Gitleaks wrapper, then pushes it, opens a PR, and merges it once the
+ * required status checks pass.
+ *
+ * A release runs this in two steps, so that GitHub checks the candidate while
+ * the operator's machine does. --open publishes the candidate without arming
+ * its merge. --finish merges that exact commit, and records it as published
+ * only when the merged tree is the tested one. --abandon closes it. Without a
+ * step, --open and --finish run together.
  *
  * Only `main` may publish: features are proven on the trunk before they
  * reach the public repository (see docs/DEPLOYMENT_TOPOLOGY.md). Passing
@@ -15,14 +21,15 @@
  *
  * Usage:
  *   node scripts/release/sync-public.mjs [--source <branch>] [--remote public]
- *     [--target main] [--dry-run] [--no-merge] [--no-wait] [--allow-source]
+ *     [--target main] [--open | --finish | --abandon] [--dry-run] [--allow-source]
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { stagePublicSnapshot } from './public-snapshot.mjs';
 import { openPullRequestUrl, withGitHubRetry } from './github-retry.mjs';
+import { releaseDecision } from './release-decision.mjs';
 
 const args = process.argv.slice(2);
 const has = flag => args.includes(flag);
@@ -36,8 +43,7 @@ const REMOTE = opt('--remote', 'public');
 const TARGET = opt('--target', 'main');
 const PRIVATE_REMOTE = opt('--private-remote', 'origin');
 const DRY_RUN = has('--dry-run');
-const NO_MERGE = has('--no-merge');
-const NO_WAIT = has('--no-wait');
+const STEPS = ['--open', '--finish', '--abandon'].filter(has);
 const PUBLIC_EXCLUDED_PATHS = new Set(['AGENTS.md']);
 
 const PUBLIC_REPO = 'ProofOfReach/xandrio';
@@ -57,15 +63,6 @@ const sleep = milliseconds => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 };
 
-export function pullRequestState(source) {
-  const parsed = JSON.parse(source);
-  return {
-    state: String(parsed.state || '').toUpperCase(),
-    mergedAt: parsed.mergedAt || null,
-    mergeCommit: parsed.mergeCommit?.oid || null
-  };
-}
-
 export function canAutoResolvePublicExclusions(paths) {
   return paths.length > 0 && paths.every(filePath => PUBLIC_EXCLUDED_PATHS.has(filePath));
 }
@@ -78,42 +75,68 @@ export function driftedPaths(diffOutput) {
     .filter(filePath => filePath && !PUBLIC_EXCLUDED_PATHS.has(filePath));
 }
 
-export function isPendingCheckRegistration(error) {
-  return /no checks reported/i.test(String(error?.stderr || error?.message || ''));
+// The candidate this checkout opened, kept beside the repository so a later
+// step, or a retry after a lost connection, continues with the same one.
+const RELEASE_FILE = resolve(REPO_ROOT, git('rev-parse', '--git-common-dir'), 'xandrio-release.json');
+
+function readRelease() {
+  try {
+    return JSON.parse(readFileSync(RELEASE_FILE, 'utf8'));
+  } catch {
+    return null;
+  }
 }
 
-function waitForMergedPullRequest(prUrl, timeoutMs = 30 * 60 * 1000) {
+const VIEW_FIELDS = 'state,headRefOid,mergeStateStatus,mergeCommit,statusCheckRollup';
+const viewPullRequest = prUrl => JSON.parse(gh('pr', 'view', prUrl, '--repo', PUBLIC_REPO, '--json', VIEW_FIELDS));
+
+function countUnresolvedThreads(prUrl) {
+  const [owner, name] = PUBLIC_REPO.split('/');
+  return Number(gh('api', 'graphql',
+    '-f', 'query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved}}}}}',
+    '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${prUrl.split('/').pop()}`,
+    '--jq', '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length'));
+}
+
+// Close a candidate that must not ship. Its check results stay readable.
+function abandonRelease(reason) {
+  const release = readRelease();
+  if (!release) return;
+  if (viewPullRequest(release.prUrl).state === 'OPEN') {
+    gh('pr', 'close', release.prUrl, '--repo', PUBLIC_REPO, '--delete-branch', '--comment', reason);
+    console.log(`Closed ${release.prUrl}: ${reason}`);
+  }
+  rmSync(RELEASE_FILE, { force: true });
+}
+
+function waitForMergedPullRequest(release, timeoutMs = 30 * 60 * 1000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    try {
-      gh('pr', 'checks', prUrl, '--repo', 'ProofOfReach/xandrio', '--watch', '--interval', '10');
-      break;
-    } catch (error) {
-      if (!isPendingCheckRegistration(error)) throw error;
-      console.log('Waiting for GitHub to register release checks...');
-      sleep(5000);
+    const view = viewPullRequest(release.prUrl);
+    let decision = releaseDecision(view, { head: release.head });
+    if (decision.settled) {
+      decision = releaseDecision(view, { head: release.head, unresolvedThreads: countUnresolvedThreads(release.prUrl) });
     }
-  }
-  if (Date.now() >= deadline) {
-    throw new Error(`timed out waiting for public release checks to register: ${prUrl}`);
-  }
-  while (Date.now() < deadline) {
-    const state = pullRequestState(gh(
-      'pr',
-      'view',
-      prUrl,
-      '--repo',
-      'ProofOfReach/xandrio',
-      '--json',
-      'state,mergedAt,mergeCommit'
-    ));
-    if (state.state === 'MERGED' && state.mergeCommit) return state;
-    if (state.state === 'CLOSED') {
-      throw new Error(`public release PR closed without merging: ${prUrl}`);
+    if (decision.action === 'merged') return decision.detail;
+    if (decision.action === 'failed') {
+      abandonRelease(`Public checks failed (${decision.detail}).`);
+      throw new Error(`public checks failed: ${decision.detail}. See ${release.prUrl}/checks`);
     }
-    sleep(2000);
+    if (decision.action === 'review') {
+      throw new Error(`${release.prUrl} has ${decision.detail}. Resolve them and run the release again; its checks are kept.`);
+    }
+    if (decision.action !== 'wait') throw new Error(`${release.prUrl} cannot be released: ${decision.detail}`);
+    sleep(5000);
   }
-  throw new Error(`timed out waiting for public release PR to merge: ${prUrl}`);
+  throw new Error(`timed out waiting for the public release to merge: ${release.prUrl}`);
+}
+
+// The published tree is the tested one, apart from the deliberate exclusions.
+function assertSameTree(revision, source) {
+  const differing = driftedPaths(git('diff', '--name-only', '--no-renames', revision, source));
+  if (differing.length) {
+    throw new Error(`${revision} is not the tested source; it differs in ${differing.length} file(s): ${differing.slice(0, 10).join(', ')}`);
+  }
 }
 
 // Attribution lines that must never reach the public history: session
@@ -196,6 +219,12 @@ function persistCheckpoint(sha) {
   git('push', '--force', PRIVATE_REMOTE, 'refs/tags/public-sync-base');
 }
 
+if (STEPS.length > 1) fail(`choose one of ${STEPS.join(', ')}`);
+if (STEPS[0] === '--abandon') {
+  abandonRelease('Withdrawn: a release check failed before publication.');
+  process.exit(0);
+}
+
 const startBranch = git('rev-parse', '--abbrev-ref', 'HEAD');
 const source = opt('--source', startBranch);
 
@@ -265,6 +294,7 @@ if (drifted.length) {
 const pending = git('rev-list', '--reverse', `${baseLimit}..${source}`)
   .split('\n').filter(Boolean);
 if (!pending.length) {
+  if (!DRY_RUN) rmSync(RELEASE_FILE, { force: true });
   console.log(`Nothing to sync: ${source} matches the durable public checkpoint.`);
   process.exit(0);
 }
@@ -272,87 +302,125 @@ console.log(`Syncing ${pending.length} commit(s) from ${source} to ${REMOTE}/${T
 for (const sha of pending) console.log(`  ${git('log', '-1', '--format=%h %s', sha)}`);
 if (DRY_RUN) process.exit(0);
 
-const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
-const branch = `sync/${stamp}`;
-git('checkout', '-b', branch, `${REMOTE}/${TARGET}`);
+const sourceSha = git('rev-parse', source);
 
-// A branch pushed without a PR is invisible: nothing references it and
-// delete-branch-on-merge never applies, so every failed run left one behind.
-let pushedBranch = null;
-let prOpened = false;
+// A retry continues with its own open candidate, and the checks that already
+// ran on it, while that is still this source on top of the current public main.
+function reusableRelease() {
+  const release = readRelease();
+  if (!release || release.source !== sourceSha) return null;
+  const view = viewPullRequest(release.prUrl);
+  if (view.state !== 'OPEN' || view.headRefOid !== release.head) return null;
+  try {
+    git('merge-base', '--is-ancestor', `${REMOTE}/${TARGET}`, release.head);
+  } catch {
+    return null;
+  }
+  return release;
+}
+
+function openRelease() {
+  const open = reusableRelease();
+  if (open) {
+    console.log(`Continuing with ${open.prUrl}.`);
+    return;
+  }
+  abandonRelease('Superseded by a newer release candidate.');
+
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
+  const branch = `sync/${stamp}`;
+  git('checkout', '-b', branch, `${REMOTE}/${TARGET}`);
+
+  // A branch pushed without a PR is invisible: nothing references it and
+  // delete-branch-on-merge never applies, so every failed run left one behind.
+  let pushedBranch = null;
+  let prOpened = false;
+
+  try {
+    const containsMerge = Boolean(git('rev-list', '--merges', `${baseLimit}..${source}`));
+    if (containsMerge) {
+      stagePublicSnapshot({ repository: REPO_ROOT, base: baseLimit, source, excludedPaths: [...PUBLIC_EXCLUDED_PATHS] });
+      git('commit', '--allow-empty', '-m', publicationMessage('Sync merged development changes', git('rev-parse', source)));
+    } else {
+      for (const sha of pending) {
+        try {
+          git('cherry-pick', '--allow-empty', sha);
+        } catch (err) {
+          const conflicts = git('diff', '--name-only', '--diff-filter=U')
+            .split('\n').filter(Boolean);
+          if (canAutoResolvePublicExclusions(conflicts)) {
+            for (const filePath of conflicts) git('rm', '--ignore-unmatch', '--', filePath);
+            git('cherry-pick', '--continue');
+            console.log(`Preserved public exclusion for: ${conflicts.join(', ')}`);
+          } else {
+            git('cherry-pick', '--abort');
+            throw new Error(`cherry-pick of ${sha.slice(0, 7)} conflicts with ${REMOTE}/${TARGET}; resolve manually (${err.message})`);
+          }
+        }
+        git('commit', '--amend', '--no-edit', '-m',
+          publicationMessage(git('log', '-1', '--format=%B', sha), sha));
+      }
+    }
+
+    assertSameTree(branch, sourceSha);
+
+    // Secret-scan exactly what will be pushed: a single-branch clone whose
+    // history is the public lineage plus the new commits.
+    const scanDir = mkdtempSync(resolve(tmpdir(), 'xandrio-sync-scan-'));
+    try {
+      // The source repository contains the private-history public-sync-base tag.
+      // Importing tags here makes the subsequent --all scan traverse history
+      // that is not reachable from the public candidate.
+      git('clone', '--quiet', '--single-branch', '--no-tags', '--branch', branch, REPO_ROOT, scanDir);
+      execFileSync('node', [resolve(REPO_ROOT, 'scripts/release/scan-git-history.mjs'), '--repo', scanDir],
+        { stdio: 'inherit' });
+    } finally {
+      rmSync(scanDir, { recursive: true, force: true });
+    }
+
+    const subject = git('log', '-1', '--format=%s', pending[pending.length - 1]);
+    const body = ['Automated sync from the development branch.', '', 'Commits:',
+      ...pending.map(sha => `- ${scrubMessage(git('log', '-1', '--format=%s', sha)).trim()}`)].join('\n');
+
+    const head = git('rev-parse', branch);
+    git('push', REMOTE, `${branch}:${branch}`);
+    pushedBranch = branch;
+    const prUrl = createOrReusePullRequest({ branch, title: subject, body });
+    prOpened = true;
+    console.log(`PR: ${prUrl}`);
+    writeFileSync(RELEASE_FILE, JSON.stringify({ source: sourceSha, head, prUrl }));
+  } finally {
+    git('checkout', startBranch);
+    git('branch', '-D', branch);
+    if (pushedBranch && !prOpened) {
+      try {
+        git('push', REMOTE, '--delete', pushedBranch);
+        console.log(`Removed orphaned remote branch ${pushedBranch}.`);
+      } catch (error) {
+        console.warn(`Could not remove orphaned remote branch ${pushedBranch}: ${error.message}`);
+      }
+    }
+  }
+}
+
+function finishRelease() {
+  const release = readRelease();
+  if (release?.source !== sourceSha) fail(`no open release for ${sourceSha.slice(0, 7)}; run --open first`);
+  if (viewPullRequest(release.prUrl).state === 'OPEN') {
+    gh('pr', 'merge', '--repo', PUBLIC_REPO, '--auto', '--merge', '--match-head-commit', release.head, release.prUrl);
+  }
+  console.log(`Waiting for the public checks and the protected merge: ${release.prUrl}`);
+  const merged = waitForMergedPullRequest(release);
+  git('fetch', REMOTE, TARGET);
+  assertSameTree(`${REMOTE}/${TARGET}`, release.source);
+  persistCheckpoint(release.source);
+  rmSync(RELEASE_FILE, { force: true });
+  console.log(`Public release merged at ${merged}; public-sync-base advanced to ${release.source.slice(0, 7)}.`);
+}
 
 try {
-  const containsMerge = Boolean(git('rev-list', '--merges', `${baseLimit}..${source}`));
-  if (containsMerge) {
-    stagePublicSnapshot({ repository: REPO_ROOT, base: baseLimit, source, excludedPaths: [...PUBLIC_EXCLUDED_PATHS] });
-    git('commit', '--allow-empty', '-m', publicationMessage('Sync merged development changes', git('rev-parse', source)));
-  } else {
-    for (const sha of pending) {
-      try {
-        git('cherry-pick', '--allow-empty', sha);
-      } catch (err) {
-        const conflicts = git('diff', '--name-only', '--diff-filter=U')
-          .split('\n').filter(Boolean);
-        if (canAutoResolvePublicExclusions(conflicts)) {
-          for (const filePath of conflicts) git('rm', '--ignore-unmatch', '--', filePath);
-          git('cherry-pick', '--continue');
-          console.log(`Preserved public exclusion for: ${conflicts.join(', ')}`);
-        } else {
-          git('cherry-pick', '--abort');
-          throw new Error(`cherry-pick of ${sha.slice(0, 7)} conflicts with ${REMOTE}/${TARGET}; resolve manually (${err.message})`);
-        }
-      }
-      git('commit', '--amend', '--no-edit', '-m',
-        publicationMessage(git('log', '-1', '--format=%B', sha), sha));
-    }
-  }
-
-  // Secret-scan exactly what will be pushed: a single-branch clone whose
-  // history is the public lineage plus the new commits.
-  const scanDir = mkdtempSync(resolve(tmpdir(), 'xandrio-sync-scan-'));
-  try {
-    // The source repository contains the private-history public-sync-base tag.
-    // Importing tags here makes the subsequent --all scan traverse history
-    // that is not reachable from the public candidate.
-    git('clone', '--quiet', '--single-branch', '--no-tags', '--branch', branch, REPO_ROOT, scanDir);
-    execFileSync('node', [resolve(REPO_ROOT, 'scripts/release/scan-git-history.mjs'), '--repo', scanDir],
-      { stdio: 'inherit' });
-  } finally {
-    rmSync(scanDir, { recursive: true, force: true });
-  }
-
-  const subject = git('log', '-1', '--format=%s', pending[pending.length - 1]);
-  const body = ['Automated sync from the development branch.', '', 'Commits:',
-    ...pending.map(sha => `- ${scrubMessage(git('log', '-1', '--format=%s', sha)).trim()}`)].join('\n');
-
-  git('push', REMOTE, `${branch}:${branch}`);
-  pushedBranch = branch;
-  const prUrl = createOrReusePullRequest({ branch, title: subject, body });
-  prOpened = true;
-  console.log(`PR: ${prUrl}`);
-  if (!NO_MERGE) {
-    gh('pr', 'merge', '--repo', PUBLIC_REPO, '--auto', '--merge', prUrl);
-    console.log('Auto-merge armed: the PR lands when required checks pass.');
-  }
-  if (!NO_MERGE && !NO_WAIT) {
-    console.log('Waiting for every public release check and the protected merge...');
-    const merged = waitForMergedPullRequest(prUrl);
-    git('fetch', REMOTE, TARGET);
-    persistCheckpoint(git('rev-parse', source));
-    console.log(`Public release merged at ${merged.mergeCommit}.`);
-    console.log(`public-sync-base advanced to ${git('rev-parse', '--short', source)}.`);
-  } else {
-    console.log('public-sync-base was not advanced; deployment remains blocked until the PR merges.');
-  }
-} finally {
-  git('checkout', startBranch);
-  git('branch', '-D', branch);
-  if (pushedBranch && !prOpened) {
-    try {
-      git('push', REMOTE, '--delete', pushedBranch);
-      console.log(`Removed orphaned remote branch ${pushedBranch}.`);
-    } catch (error) {
-      console.warn(`Could not remove orphaned remote branch ${pushedBranch}: ${error.message}`);
-    }
-  }
+  if (STEPS[0] !== '--finish') openRelease();
+  if (STEPS[0] !== '--open') finishRelease();
+} catch (error) {
+  fail(error.message);
 }

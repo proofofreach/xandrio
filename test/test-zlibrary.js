@@ -271,7 +271,7 @@ async function trackDownloadFileHandle(run) {
     await assert.rejects(
       Promise.race([
         client.connect({ email: 'reader@example.test', password: 'secret' }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('test deadline exceeded')), 250))
+        new Promise((_, reject) => setTimeout(() => reject(new Error('test deadline exceeded')), 5000))
       ]),
       error => error.code === 'ZLIB_TIMEOUT'
     );

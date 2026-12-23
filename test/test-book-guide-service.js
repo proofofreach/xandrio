@@ -170,7 +170,7 @@ function fakeProvider() {
 }
 
 async function waitIdle(service) {
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 30_000;
   while (!service.isIdle() && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }

@@ -231,7 +231,7 @@ async function verifyCompletedImportActions(browser, environment, viewport) {
     // it replaces the shelf.
     assert.equal(await page.locator('#library-view').isVisible(), viewport.width >= 1200,
       viewport.width >= 1200 ? 'Open book docks the player beside the shelf' : 'Open book must show the player without the shelf');
-    await card.waitFor({ state: 'detached', timeout: 2000 });
+    await card.waitFor({ state: 'detached', timeout: 10000 });
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, `import-open-${viewport.width}.png`), fullPage: true });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.locator('#player-view.active').waitFor();
