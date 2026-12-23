@@ -63,8 +63,9 @@ async function main() {
         });
         assert.equal(chapterTimes.remaining, '−29:00');
         assert.match(chapterTimes.accessible, /2:00 of 60:00.*29:00 listening time left at 2x/);
-        assert.match(await page.locator('#player-book-line').textContent(), / left in the book at 2\.0×$|^Finished$/,
-          'the book sentence states time left at the current speed');
+        assert.match(await page.locator('#player-book-line').textContent(), / left in book$|^Finished$/,
+          'the book line states the listening time left');
+        assert.equal(await page.locator('#utility-speed-value').textContent(), '2.0×', 'at the speed the Speed tool shows');
         assert.equal(await page.locator('[data-progress-scope]').count(), 0, 'the chapter/book scope selector is gone');
         // Book-wide seeking moved to the ••• menu.
         await page.locator('#player-more-btn').click();

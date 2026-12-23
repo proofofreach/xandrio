@@ -63,7 +63,9 @@ export function isInlineStatusShowing(key = null, message = '') {
   }
   if (key && typeof document?.querySelectorAll === 'function') {
     for (const el of document.querySelectorAll(`[${INLINE_STATUS_ATTR}]`)) {
-      if (el.getAttribute(INLINE_STATUS_ATTR) === key && isShown(el)) return true;
+      // The toast carries its last key too, and stays laid out while hidden:
+      // it must not suppress the next toast with that key.
+      if (el !== toastEl && el.getAttribute(INLINE_STATUS_ATTR) === key && isShown(el)) return true;
     }
   }
   return false;

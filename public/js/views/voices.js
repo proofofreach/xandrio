@@ -49,7 +49,7 @@ export function isPremiumVoiceSelected() {
  * listener at the current speed (through the shared time-left helpers).
  * `speed` and `chapterTime` default to the chunk player's values.
  * `differsFromSelected` is true while another narrator plays than the one
- * chosen for the book.
+ * chosen for the book; `missing` while no narrator is chosen at all.
  */
 export function getNarrationSummary({ speed, chapterTime } = {}) {
   const actualVoice = deps.getActualVoice?.();
@@ -62,6 +62,7 @@ export function getNarrationSummary({ speed, chapterTime } = {}) {
     name: getVoiceName(voiceId) || 'Narrator',
     selectedName: getVoiceName(currentVoice) || 'Narrator',
     engineLabel: voice ? engineLabel(providerId(voice)) : '',
+    missing: voices.length > 0 && !voiceId,
     state: isHighQualityVoice() ? (status?.status || 'loading') : 'idle',
     readyAheadSeconds: null,
     readyChapters: 0,

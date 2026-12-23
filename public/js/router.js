@@ -203,6 +203,23 @@ export function clearSheetStack() {
   sheetStack = [];
 }
 
+// The library stays underneath, so Back leaves the player as usual. A book
+// that is gone, cannot load, or was finished elsewhere opens the library.
+async function restorePlayer(bookId) {
+  const key = `player:${bookId}`;
+  lastRenderedKey = key;
+  window.history.pushState(null, '', `${window.location.pathname}${window.location.search}#/player/${encodeURIComponent(bookId)}`);
+  let opened = false;
+  try {
+    opened = await config.openBook(bookId);
+  } catch (err) {
+    console.error('Router: failed to restore the player:', err);
+  }
+  // The listener may have gone somewhere else while the book loaded.
+  if (lastRenderedKey !== key) return;
+  if (opened === false || config.isBookFinished?.()) navigateTo('library', null, { replace: true });
+}
+
 export function initRouter(options) {
   config = options;
 
@@ -222,6 +239,13 @@ export function initRouter(options) {
 
   if (!window.location.hash) {
     window.history.replaceState(null, '', window.location.pathname + window.location.search + '#/library');
+    // A fresh launch returns to the player when the listener left from it.
+    // Any address that names a view wins over that memory.
+    const bookId = config.getRestoredBookId?.() || null;
+    if (bookId) {
+      void restorePlayer(bookId);
+      return;
+    }
   }
   route({ force: true });
 }

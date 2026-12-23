@@ -58,7 +58,7 @@
   line-height: var(--leading-subhead);
 }
 
-/* A two-way segmented control (Applies to, Chapters | Bookmarks). */
+/* A segmented control (Applies to; Chapters | Bookmarks | Places). */
 .speed-scope-control,
 .sheet-tabs {
   display: grid;
@@ -340,6 +340,10 @@
 }
 .chapter-sheet-panel .bookmark-row + .bookmark-row { border-top: 1px solid var(--border); }
 .chapter-sheet-panel .bookmark-row:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; border-radius: 10px; }
+.chapter-sheet-panel button.place-row { width: 100%; border-inline: 0; border-bottom: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.chapter-sheet-panel button.place-row:first-child { border-top: 0; }
+.places-empty { margin: 24px 16px; color: var(--text-secondary); font-size: var(--text-body); line-height: var(--leading-body); text-align: center; }
+.recent-sheet-panel .recent-sheet-all { flex: none; width: 100%; min-height: 48px; margin-top: 12px; }
 .chapter-sheet-panel .bookmark-row-title {
   font-size: var(--text-body);
   line-height: var(--leading-body);

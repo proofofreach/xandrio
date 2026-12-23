@@ -1,5 +1,6 @@
 /**
- * Lock-screen and headphone behaviour that is not media transport.
+ * Lock-screen and headphone behaviour that is not media transport, and the
+ * way back after any jump the listener makes.
  */
 
 // Jumps closer together than this are one gesture: a triple press must return
@@ -12,18 +13,30 @@ const OFFER_RETURN_MS = 30 * 60_000;
 // Losing less than this is not worth a message.
 const MIN_LOST_SECONDS = 15;
 
-/** Remembers the listening position a headphone or lock-screen track press left. */
+/**
+ * Remembers the listening position a jump left: a track press on headphones,
+ * the lock screen or the player, a chapter pick, a long scrub, a bookmark.
+ */
 export function createTrackJumpMemory({ now = Date.now } = {}) {
   let jump = null;
   return {
-    /** @param {{bookId: string, chapterIndex: number, seconds: number, direction: number}} from */
-    remember({ bookId, chapterIndex, seconds, direction }) {
+    /**
+     * @param {{bookId: string, chapterIndex: number, seconds: number, direction?: number, remote?: boolean}} from
+     *   remote: pressed away from the app, where a stray press is likely.
+     */
+    remember({ bookId, chapterIndex, seconds, direction = 0, remote = false }) {
       const at = now();
-      if (jump && jump.bookId === bookId && at - jump.at < SAME_GESTURE_MS) {
-        jump = { ...jump, at, presses: jump.presses + 1, offered: false };
-        return;
-      }
-      jump = { bookId, chapterIndex, seconds, direction, at, presses: 1 };
+      const previous = jump;
+      jump = previous && previous.bookId === bookId && at - previous.at < SAME_GESTURE_MS
+        ? { ...previous, at, presses: previous.presses + 1, offered: false, remote, previous }
+        : { bookId, chapterIndex, seconds, direction, at, presses: 1, remote, previous };
+      // One step of history is enough to take back a jump that never happened.
+      if (previous) previous.previous = null;
+      return jump;
+    },
+    /** The jump failed or went nowhere. A later one is left alone. */
+    forget(candidate) {
+      if (jump === candidate) jump = candidate?.previous || null;
     },
     /** The place a Previous press should return to when it answers one Next. */
     undoNext(bookId) {
