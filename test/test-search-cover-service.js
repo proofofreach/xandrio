@@ -571,6 +571,27 @@ async function withService(overrides, fn) {
     });
   });
 
+  await test('uses the provider cover before a title guess from Google Books', async () => {
+    let guesses = 0;
+    let identityTimeout = 0;
+    await withService({
+      fetchImpl: async url => responseFor(jpegFixture(), String(url)),
+      fetchCoverFromGoogleBooks: async () => { guesses += 1; return false; },
+      resolveOpenLibraryIdentity: async (_input, { timeoutMs }) => {
+        identityTimeout = timeoutMs;
+        return { confidence: { level: 'low' } };
+      }
+    }, async service => {
+      const registered = service.register({
+        source: 'zlibrary', hash: 'zlib-thumb', title: 'Thumbnail Book', author: 'Known Author',
+        coverUrl: 'https://covers.z-library.test/thumb.jpg'
+      });
+      assert.ok(await service.resolve(registered.key));
+      assert.strictEqual(guesses, 0);
+      assert.ok(identityTimeout <= 2500, 'a book that has a cover does not wait long for a better one');
+    });
+  });
+
   await test('uses a high-confidence Open Library search cover id directly', async () => {
     let remoteFetches = 0;
     await withService({

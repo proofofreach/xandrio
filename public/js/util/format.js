@@ -130,18 +130,21 @@ export function coverPlaceholderSrc(title) {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
+// The address of a library book's cover, or '' when the server has already
+// looked and found none. Missing metadata alone still asks, so the server can
+// recover a cover.
+export function libraryCoverSrc(book) {
+  const id = String(book?.id || '');
+  return id && !book.coverUnavailable ? `${API_BASE}/api/cover/${encodeURIComponent(id)}` : '';
+}
+
 // Unified cover <img> markup with a lettered-placeholder fallback, used by
 // the library grid, stats view, and the full player. Always renders an
 // <img> (never a <div>) so it works even where the surrounding CSS hides
 // covers without a `src` attribute. `className` carries whatever
 // wrapper-specific sizing class the call site needs.
 export function coverImageHTML(book, className = '', alt = '') {
-  const id = String(book?.id || '');
-  // Missing metadata must not prevent the server from recovering a cover.
-  const hasCover = Boolean(id);
   const placeholder = coverPlaceholderSrc(book?.title);
-  const src = hasCover
-    ? (book?.coverUrl || `${API_BASE}/api/cover/${encodeURIComponent(id)}`)
-    : placeholder;
+  const src = book?.coverUrl || libraryCoverSrc(book) || placeholder;
   return `<img src="${safeAttr(src)}" alt="${safeAttr(alt)}" class="${className}" loading="lazy" data-cover-fallback="${safeAttr(placeholder)}" />`;
 }

@@ -2479,6 +2479,14 @@ section('21. Error responses and bounded caches');
     });
     assertEqual(record.hasCover, true, 'library reports a cached cover even when coverPath metadata is stale');
     assert(!Object.hasOwn(record, 'path'), 'library cover projection still strips private book paths');
+    const missing = async () => { throw new Error('ENOENT'); };
+    const project = (coverCheckedAt, access = missing) => serverTestHooks.publicBookRecordWithCoverArtifact(
+      { id: 'book-without-cover', title: 'No Cover', coverCheckedAt }, access);
+    const checked = new Date().toISOString();
+    assertEqual((await project(checked)).coverUnavailable, true, 'a book whose cover search just failed says so');
+    assertEqual((await project(checked, async () => {})).coverUnavailable, undefined, 'a cover on disk clears the flag');
+    assertEqual((await project('2020-01-01T00:00:00Z')).coverUnavailable, undefined, 'an old failed search is tried again');
+    assertEqual((await project()).coverUnavailable, undefined, 'a book that was never searched is tried');
   })());
 
   pendingAsyncTests.push((async () => {

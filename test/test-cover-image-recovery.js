@@ -57,8 +57,16 @@ const { startScenarioEnvironment } = require('./fixtures/scenarios/lib/environme
     await page.waitForTimeout(2600);
     assert.equal(missingRequests, 2, 'Permanent failures do not create a retry loop');
     assert(await page.locator('.test-missing-cover').evaluate(image => image.src.startsWith('data:') && image.complete && image.naturalWidth > 0));
+    let hopelessRequests = 0;
+    await page.route('**/api/cover/none-test', route => { hopelessRequests++; return route.fulfill({ status: 404 }); });
+    await page.evaluate(async () => {
+      const { coverImageHTML } = await import('/js/util/format.js');
+      document.body.insertAdjacentHTML('afterbegin', coverImageHTML({ id: 'none-test', title: 'None', hasCover: false, coverUnavailable: true }, 'test-none-cover'));
+    });
+    await page.waitForFunction(() => document.querySelector('.test-none-cover')?.naturalWidth > 0);
+    assert.equal(hopelessRequests, 0, 'A cover the server could not find is not requested');
     assert.equal(await page.locator('img[onerror]').count(), 0, 'Shared covers do not need inline handlers');
-    console.log('4 passed, 0 failed');
+    console.log('5 passed, 0 failed');
   } finally {
     await browser.close();
     await environment.close();

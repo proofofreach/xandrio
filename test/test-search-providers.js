@@ -48,7 +48,6 @@ async function testSearchAllNormalizesExistingProviders() {
     gutenberg: {
       isEnabled: () => true,
       search: async () => [{ title: 'G Book', hash: 'g1', source: 'gutenberg' }],
-      getCachedSearch: async () => [],
       downloadBook: async () => {}
     },
     internetArchive: {
@@ -71,19 +70,38 @@ async function testSearchAllNormalizesExistingProviders() {
     'search results retain their provider rights category');
 }
 
-async function testGutenbergCachedFallback() {
+async function testCachedFallback() {
   const registry = createSearchProviderRegistry({
-    gutenberg: {
-      isEnabled: () => true,
-      search: async () => [{ title: 'Fresh', hash: 'fresh', source: 'gutenberg' }],
-      getCachedSearch: async () => [{ title: 'Cached', hash: 'cached', source: 'gutenberg' }],
-      downloadBook: async () => {}
+    zlibrary: {
+      search: async () => [{ title: 'Fresh', hash: 'fresh', source: 'zlibrary' }],
+      getCachedSearch: async () => [{ title: 'Cached', hash: 'cached', source: 'zlibrary' }],
+      download: async () => {}
     },
     withTimeout: async (_promise, _timeout, fallback) => fallback
   });
 
   const result = await registry.searchAll('cached', { language: 'en' });
-  assertEqual(result.results[0].hash, 'cached', 'Gutenberg uses cached fallback on timeout');
+  assertEqual(result.results[0].hash, 'cached', 'a provider with a cache answers from it on timeout');
+}
+
+async function testStragglersDoNotHoldFoundResults() {
+  let aborted = false;
+  const registry = found => createSearchProviderRegistry({
+    annas: { search: async () => (found ? [{ title: 'Found', hash: 'a1' }] : []) },
+    internetArchive: {
+      search: (_query, { signal }) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve([{ title: 'Late', hash: 'late' }]), 120);
+        signal.addEventListener('abort', () => { aborted = true; clearTimeout(timer); reject(signal.reason); });
+      })
+    },
+    stragglerTimeoutMs: 40
+  });
+  const early = await registry(true).searchAll('book');
+  assertEqual(early.results.map(result => result.title).join(), 'Found', 'a slow source does not hold results that are ready');
+  assertEqual(early.sourceStatus.internetarchive.errorCode, 'SEARCH_TIMEOUT', 'the source that was cut off is not reported as empty');
+  assertEqual(aborted, true, 'the cut-off search is cancelled');
+  const late = await registry(false).searchAll('book');
+  assertEqual(late.results.map(result => result.title).join(), 'Late', 'without other results the slow source keeps its full time');
 }
 
 async function testSearchAllHonorsSelectedSources() {
@@ -201,7 +219,6 @@ async function testDownloadRoutingAndLimitErrors() {
     gutenberg: {
       isEnabled: () => true,
       search: async () => [],
-      getCachedSearch: async () => [],
       downloadBook: async (id, url, destPath) => calls.push(['gutenberg', id, url, destPath])
     },
     internetArchive: {
@@ -239,7 +256,6 @@ async function testDownloadRefusesUnknownOrIncompleteSources() {
     gutenberg: {
       isEnabled: () => true,
       search: async () => [],
-      getCachedSearch: async () => [],
       downloadBook: async id => calls.push(['gutenberg', id])
     }
   });
@@ -290,7 +306,6 @@ async function testDownloadBindsBookIdToProviderIdentity() {
     gutenberg: {
       isEnabled: () => true,
       search: async () => [],
-      getCachedSearch: async () => [],
       downloadBook: async id => calls.push(['gutenberg', id])
     },
     internetArchive: {
@@ -417,7 +432,8 @@ async function testZlibraryStatusDelegatesToClient() {
 (async () => {
   console.log('\n━━━ Search providers ━━━');
   await testSearchAllNormalizesExistingProviders();
-  await testGutenbergCachedFallback();
+  await testCachedFallback();
+  await testStragglersDoNotHoldFoundResults();
   await testSearchAllHonorsSelectedSources();
   testProviderDescriptions();
   await testZlibraryAnonymousSearchDoesNotRequireStoredSession();

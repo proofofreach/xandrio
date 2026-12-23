@@ -4,7 +4,12 @@
  * Run: node test/test-internet-archive-provider.js
  */
 
-const { __test } = require('../lib/search-providers/internet-archive');
+// The provider binds requestRemote when it loads, so the stub goes in first.
+const remoteFetch = require('../lib/remote-fetch');
+const realRequestRemote = remoteFetch.requestRemote;
+let respond = null;
+remoteFetch.requestRemote = (url, options) => respond ? respond(new URL(url), options) : realRequestRemote(url, options);
+const { __test, search } = require('../lib/search-providers/internet-archive');
 
 let passed = 0;
 let failed = 0;
@@ -70,7 +75,32 @@ assertEqual(bookId({ iaIdentifier: 'moby_dick', downloadUrl: 'https://archive.or
 download({ downloadUrl: 'https://archive.org/details/moby_dick' }, '/nonexistent/x.epub').then(
   () => assert(false, 'refuses a download URL that names no item'),
   error => assert(/names no single item/.test(error.message), 'refuses a download URL that names no item')
-).then(() => {
+).then(async () => {
+  const requests = [];
+  const answer = body => ({ response: Response.json(body), close() {} });
+  respond = async (url, { signal }) => {
+    requests.push(url.pathname);
+    if (url.pathname === '/advancedsearch.php') {
+      return answer({ response: { numFound: 2, docs: [
+        { identifier: 'quick', title: 'Some Book', creator: 'A Writer' },
+        { identifier: 'slow', title: 'Some Book', creator: 'A Writer' }
+      ] } });
+    }
+    if (url.pathname === '/metadata/slow') {
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    }
+    return answer({ metadata: { description: 'A description' }, files: [{ name: 'quick.epub', format: 'EPUB', size: '2048' }] });
+  };
+  const startedAt = Date.now();
+  const first = await search('some book');
+  assertEqual(first.map(edition => edition.iaIdentifier).join(), 'quick', 'a slow item does not hold a usable edition');
+  assert(Date.now() - startedAt < 3000, 'the wait for other editions is short');
+  assertEqual(first[0].description, 'A description', 'a cached item keeps the fields a result needs');
+  requests.length = 0;
+  const again = await search('some book');
+  assertEqual(again[0]?.downloadUrl, first[0].downloadUrl, 'a repeated search returns the same edition');
+  assertEqual(requests.includes('/metadata/quick'), false, 'a repeated search does not read the item again');
+}).then(() => {
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 });

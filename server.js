@@ -3151,6 +3151,7 @@ app.post('/api/search', async (req, res) => {
       });
     }
 
+    const searchStartedAt = Date.now();
     // Ensure cache dir exists before search
     await fs.access(CACHE_DIR).catch(() => fs.mkdir(CACHE_DIR, { recursive: true }));
 
@@ -3202,8 +3203,11 @@ app.post('/api/search', async (req, res) => {
       sourceStatus: providerSearch.sourceStatus,
       projectEdition: resultWithSearchCover,
       signal: controller.signal,
-      // Retain the full grouping budget when reconciling multiple catalogs.
-      identityTimeoutMs: selectedSources.length === 1 && selectedSources[0] === 'zlibrary' ? 600 : 4000,
+      // Grouping gets the time the catalogs left over, so a slow search does
+      // not also wait for the full lookup.
+      identityTimeoutMs: selectedSources.length === 1 && selectedSources[0] === 'zlibrary'
+        ? 600
+        : Math.min(4000, Math.max(1200, 6000 - (Date.now() - searchStartedAt))),
       resolveOpenLibraryIdentity: resolveSearchIdentity
     };
     // When several providers have matches, resolve cross-catalog identities
@@ -3878,6 +3882,9 @@ function publicBookRecord(book) {
   }
   pub.canRebuildChapters = Boolean(book.canRebuildChapters) || undefined;
   pub.hasCover = Boolean(book.coverPath);
+  // A recent search found nothing, so a cover request can only fail. The flag
+  // ends with the recheck interval and the next view searches again.
+  if (!pub.hasCover && coverRecentlyChecked(book)) pub.coverUnavailable = true;
   // Device-held state (downloads, checkpoints, queued positions) records these
   // and is refused once they no longer name the book's current chapters.
   const layoutKey = chapterLayoutKey(book.chapterStructureKey, book.chapterTextIdentity);
@@ -3903,6 +3910,7 @@ async function publicBookRecordWithCoverArtifact(book, access = fs.access) {
   try {
     await access(canonicalBookCoverPath(book.id));
     pub.hasCover = true;
+    delete pub.coverUnavailable;
   } catch {}
   return pub;
 }
