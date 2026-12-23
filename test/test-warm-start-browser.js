@@ -21,14 +21,22 @@ async function dismissNotice(page) {
   await page.click('#operator-notice-continue');
 }
 
-async function launch(page, origin) {
+async function launch(page, origin, streams = true) {
   const requests = [];
   const listen = request => requests.push(`${request.method()} ${new URL(request.url()).pathname}`);
   await page.goto('about:blank');
   page.on('request', listen);
+  const prepared = streams ? null
+    : page.waitForResponse(response => /prepare-chapter-audio/.test(response.url()), { timeout: 20000 });
   await page.goto(`${origin}/#/library`, { waitUntil: 'domcontentloaded' });
   await page.locator('.rail-card').first().waitFor({ state: 'attached' });
-  await page.waitForFunction(() => document.querySelector('audio')?.readyState >= 2, null, { timeout: 15000 });
+  if (streams) {
+    await page.waitForFunction(() => document.querySelector('audio')?.readyState >= 2, null, { timeout: 15000 })
+      .catch(async error => { throw new Error(`${error.message} ${JSON.stringify(await mediaState(page))}`); });
+  } else {
+    await prepared;
+    await page.waitForTimeout(500);
+  }
   return { requests, stop: () => page.off('request', listen) };
 }
 
@@ -37,11 +45,12 @@ const waitUntilHeard = page => page.waitForFunction(() => {
   return !audio.paused && audio.currentTime > 0.2;
 }, null, { timeout: 15000 });
 
-async function verify(name, type, options, environment) {
+async function verify(name, type, options, environment, { withoutHls = false } = {}) {
   const browser = await type.launch();
   try {
     const context = await browser.newContext({ ...options, serviceWorkers: 'block' });
     const page = await context.newPage();
+    if (withoutHls) await page.addInitScript(() => { HTMLMediaElement.prototype.canPlayType = () => ''; });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
 
@@ -53,6 +62,24 @@ async function verify(name, type, options, environment) {
     await page.waitForTimeout(1500);
     await page.locator('#play-pause-btn').click();
     await page.waitForTimeout(500);
+
+    // An iPhone streams over HLS only. A WebKit build without it (Linux) has no
+    // stream to open early and plays the finished chapter instead.
+    const streams = await page.evaluate(() => !/iPhone/.test(navigator.userAgent)
+      || Boolean(document.createElement('audio').canPlayType('application/vnd.apple.mpegurl')));
+    if (withoutHls) assert.equal(streams, false);
+    if (!streams) {
+      const { stop } = await launch(page, environment.origin, false);
+      assert.equal((await mediaState(page)).src, '', `${name}: nothing opens before the tap`);
+      await page.evaluate(() => document.querySelector('.rail-card[data-book-id="scn-meridian"]').click());
+      await waitUntilHeard(page);
+      assert.match((await mediaState(page)).src, /\/api\/audio(?!-hls|-continuous)[a-z-]*\/scn-meridian\//, `${name}: the tap plays the chapter`);
+      stop();
+      assert.deepEqual(errors, [], name);
+      passed++;
+      console.log(`  ✓ ${name} (no HLS in this browser)`);
+      return;
+    }
 
     const first = await launch(page, environment.origin);
     const warm = await mediaState(page);
@@ -100,6 +127,7 @@ async function verify(name, type, options, environment) {
   try {
     await verify('chromium, progressive stream', chromium, { viewport: { width: 1280, height: 800 } }, environment);
     await verify('webkit as an iPhone', webkit, devices['iPhone 15 Pro'], environment);
+    await verify('webkit as an iPhone without HLS', webkit, devices['iPhone 15 Pro'], environment, { withoutHls: true });
   } finally {
     await environment.close();
   }
