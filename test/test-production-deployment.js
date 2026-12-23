@@ -277,6 +277,7 @@ wait_for_url() {
 deploy_engine
 echo "$ENGINE_RESULT $(cat restarts 2>/dev/null | wc -l | tr -d ' ')"
 `);
+      const helper = (name, content) => writeFileSync(resolve(root, name, 'm4-server', 'engine_idle.py'), content);
       const engine = (name, content) => {
         mkdirSync(resolve(root, name, 'm4-server'), { recursive: true });
         writeFileSync(resolve(root, name, 'm4-server', 'kokoro-server.py'), content);
@@ -294,11 +295,14 @@ echo "$ENGINE_RESULT $(cat restarts 2>/dev/null | wc -l | tr -d ' ')"
       assert.match(dropIn(), /^ExecStart=\nExecStart=\S+\/kokoro-venv\/bin\/python \S+\/current\/m4-server\/kokoro-server\.py$/m);
       assert.equal(deploy('same'), 'unchanged 1', 'an identical engine keeps its loaded model');
       assert.equal(deploy('changed'), 'updated 2');
-      assert.equal(deploy('bad'), 'restored 4');
+      helper('same', 'idle');
+      assert.equal(deploy('same'), 'updated 3', 'a module the engine imports counts as an engine change');
+      assert.equal(deploy('changed'), 'updated 4');
+      assert.equal(deploy('bad'), 'restored 6');
       assert.match(dropIn(), /\/old\/m4-server\/kokoro-server\.py/);
-      assert.equal(deploy('changed'), 'updated 5', 'a restored engine is not mistaken for a deployed one');
+      assert.equal(deploy('changed'), 'updated 7', 'a restored engine is not mistaken for a deployed one');
       writeFileSync(resolve(root, 'no-unit'), '');
-      assert.equal(deploy('bad'), 'absent 5');
+      assert.equal(deploy('bad'), 'absent 7');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

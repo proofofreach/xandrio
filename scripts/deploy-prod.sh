@@ -238,7 +238,8 @@ ENGINE_STATE="$DEPLOYMENTS_DIR/engine.sha256"
 SYSTEMD_DIR="/etc/systemd/system"
 
 engine_fingerprint() {
-  (cd "$1/m4-server" && cat kokoro* | sha256sum | cut -d' ' -f1)
+  (cd "$1/m4-server" && find . -maxdepth 1 -type f \( -name 'kokoro*' -o -name 'engine_*' \) |
+    LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1)
 }
 
 point_engine_at() {

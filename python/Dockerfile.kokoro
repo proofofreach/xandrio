@@ -30,7 +30,7 @@ RUN test "$TARGETOS" = linux \
   && test "$TARGETARCH" = amd64 \
   && python -m pip install --require-hashes --only-binary=:all: --no-binary=jieba -r python/requirements-kokoro.txt
 
-COPY --chown=xandrio:xandrio m4-server/kokoro-server.py m4-server/kokoro_fast.py m4-server/kokoro_fast.cpp /app/
+COPY --chown=xandrio:xandrio m4-server/kokoro-server.py m4-server/engine_idle.py m4-server/kokoro_fast.py m4-server/kokoro_fast.cpp /app/
 
 USER 1000:1000
 

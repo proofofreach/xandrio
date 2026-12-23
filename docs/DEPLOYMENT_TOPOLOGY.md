@@ -33,11 +33,16 @@ Provider configuration:
 Kokoro engine (`xandrio-kokoro.service`):
 - `scripts/deploy-prod.sh` points the unit at `current/m4-server/` with the
   `release-directory.conf` drop-in. It restarts the engine only when a
-  `kokoro*` file changed, and only after the web release is ready. If the new
+  `kokoro*` or `engine_*` file changed, and only after the web release is ready. If the new
   engine is not healthy, the previous release's engine is restored; the
   receipt's `engine` field records the outcome.
 - `g++` must be on the host for the fast kernel. `curl
-  http://127.0.0.1:8766/health` must show `"acceleration":{"enabled":true`.
+  http://127.0.0.1:8766/health` must show `"acceleration":{"enabled":true`
+  while `loaded` is true.
+- After 15 minutes without narration the engine replaces itself with an
+  unloaded process (same PID and socket). `/health` stays `ok` and reports
+  `"loaded":false`. `POST /warm` or the next narration loads the model. The
+  MOSS Nano worker does the same.
 
 nginx `listen 443 ssl http2;` — opening a book sends several API reads at
 once. Over HTTP/1.1 each needed its own TLS connection; five parallel reads

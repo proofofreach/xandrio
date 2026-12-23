@@ -50,6 +50,7 @@ function fakeFs(initialFree, total = 100 * GIB) {
     get free() { return free; },
     set free(value) { free = value; },
     readdir: real.readdir,
+    readFile: real.readFile,
     lstat: real.lstat,
     async statfs() { return { blocks: total / 4096, bsize: 4096, bavail: Math.floor(free / 4096) }; },
     async unlink(filePath) {
@@ -330,6 +331,127 @@ const quiet = { log() {}, warn() {} };
       assert.deepEqual(Object.keys(stored.chapters).sort(), ['preparing_book\u00002', 'real_book\u00001']);
     } finally {
       await new Promise(resolve => server.close(resolve));
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test('retires unreachable narration after the grace and keeps every reusable chunk', async () => {
+    const { root, cacheDir } = fixture();
+    const usageFile = path.join(root, 'audio-cache-usage.json');
+    const STALE = '_tts0000000000';
+    const CURRENT = '_tts1111111111';
+    const store = 'book_narration_artifacts_v1/ch0/';
+    const verified = 'a'.repeat(64);
+    const unproven = 'b'.repeat(64);
+    const unpublished = 'c'.repeat(64);
+    const marker = (name, fingerprint) => fs.writeFileSync(
+      path.join(cacheDir, `${name}.narration-artifact.json`),
+      JSON.stringify({ version: 2, provenance: 'verified', fingerprint })
+    );
+    const has = name => fs.existsSync(path.join(cacheDir, name));
+    try {
+      let clock = Date.now() + 2 * DAY_MS;
+      let segments = [CURRENT];
+      const manifests = new Map([['book:9', {}]]);
+      const staleWorker = { ...worker(manifests), currentVariantSegment: () => STALE };
+      const open = () => createAudioCacheBudget({
+        cacheDir, usageFile, jsonStore, fsp: fakeFs(50 * GIB), now: () => clock, log: quiet,
+        workers: () => [staleWorker], currentVariantSegments: () => segments
+      });
+      write(cacheDir, `${store}${verified}.mp3`, 500, 60);
+      marker(`${store}${verified}.mp3`, verified);
+      fs.linkSync(path.join(cacheDir, `${store}${verified}.mp3`), path.join(cacheDir, `book${STALE}_ch0_chunk0.mp3`));
+      marker(`book${STALE}_ch0_chunk0.mp3`, verified);
+      write(cacheDir, `${store}${unproven}.mp3`, 300, 60);
+      write(cacheDir, `book${STALE}_ch0_chunk1.mp3`, 200, 60);
+      write(cacheDir, `book${STALE}_ch0_chunk2.mp3`, 200, 60);
+      marker(`book${STALE}_ch0_chunk2.mp3`, unpublished);
+      write(cacheDir, `book${STALE}_ch0.mp3`, 1000, 60);
+      write(cacheDir, `book${STALE}_ch0.texthash`, 12, 60);
+      const untouched = [
+        `book${STALE}_ch9_chunk0.mp3`, // still loaded by a live worker
+        `book${CURRENT}_ch0_chunk0.mp3`, `book${CURRENT}_ch0.mp3`,
+        'book_ch0_chunk0.mp3', 'book_offline_0123456789abcdef_ch0.mp3', 'book.epub'
+      ];
+      for (const name of untouched) write(cacheDir, name, 100, 60);
+
+      // Unprovable store files go at once; variant files wait for a rollback.
+      assert.deepEqual(await open().retire(), { removedFiles: 1, freedBytes: 300 });
+      assert.ok(!has(`${store}${unproven}.mp3`));
+      assert.ok(has(`book${STALE}_ch0.mp3`));
+
+      // A rollback makes the variant current again and restarts its grace.
+      clock += 6 * DAY_MS;
+      segments = [CURRENT, STALE];
+      await open().retire();
+      segments = [CURRENT];
+      clock += 2 * DAY_MS;
+      await open().retire();
+      assert.ok(has(`book${STALE}_ch0.mp3`));
+
+      // The first-seen time survives a restart: each open() is a new process.
+      clock += 7 * DAY_MS;
+      const result = await open().retire();
+      assert.equal(result.removedFiles, 4);
+      for (const name of [`book${STALE}_ch0_chunk0.mp3`, `book${STALE}_ch0_chunk0.mp3.narration-artifact.json`,
+        `book${STALE}_ch0_chunk1.mp3`, `book${STALE}_ch0.mp3`, `book${STALE}_ch0.texthash`]) assert.ok(!has(name), name);
+      assert.ok(has(`${store}${verified}.mp3`), 'the reusable chunk stays in the store');
+      assert.ok(has(`book${STALE}_ch0_chunk2.mp3`), 'a verified chunk the store never received stays');
+      for (const name of untouched) assert.ok(has(name), name);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test('a low disk frees unreachable narration first, without the grace', async () => {
+    const { root, cacheDir } = fixture();
+    const has = name => fs.existsSync(path.join(cacheDir, name));
+    try {
+      const io = fakeFs(10 * GIB - 1);
+      const budget = createAudioCacheBudget({
+        cacheDir, fsp: { ...io, statfs: async () => {
+          // Removing the unreachable file brings back enough space.
+          io.free = has('busy_tts0000000000_ch0.mp3') ? 9 * GIB : 20 * GIB;
+          return io.statfs();
+        } },
+        now: () => NOW, log: quiet, currentVariantSegments: () => ['_tts1111111111']
+      });
+      // Written today in a chapter that is in use: recency must not save it.
+      write(cacheDir, 'busy_tts0000000000_ch0.mp3', 1000, 0);
+      write(cacheDir, 'busy_tts1111111111_ch0.mp3', 1000, 0);
+      write(cacheDir, 'old_tts1111111111_ch0.mp3', 1000, 30);
+      budget.recordUse('busy', 0);
+      assert.equal((await budget.sweep()).evictedChapters, 0);
+      assert.ok(!has('busy_tts0000000000_ch0.mp3'));
+      assert.ok(has('busy_tts1111111111_ch0.mp3'));
+      assert.ok(has('old_tts1111111111_ch0.mp3'), 'no playable chapter goes when that was enough');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test('reading a file does not make its chapter look used', async () => {
+    const { root, cacheDir } = fixture();
+    try {
+      const filePath = write(cacheDir, 'book_ch0.mp3', 1000, 30);
+      fs.utimesSync(filePath, new Date(NOW), new Date(NOW - 30 * DAY_MS));
+      const budget = createAudioCacheBudget({ cacheDir, fsp: fakeFs(5 * GIB), now: () => NOW, log: quiet });
+      assert.equal((await budget.sweep()).evictedChapters, 1);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test('retires nothing when the current variants are unknown', async () => {
+    const { root, cacheDir } = fixture();
+    try {
+      write(cacheDir, 'book_tts0000000000_ch0.mp3', 100, 90);
+      for (const currentVariantSegments of [null, () => []]) {
+        const budget = createAudioCacheBudget({ cacheDir, currentVariantSegments, fsp: fakeFs(50 * GIB), now: () => NOW, log: quiet });
+        assert.deepEqual(await budget.retire(), { removedFiles: 0, freedBytes: 0 });
+      }
+      assert.ok(fs.existsSync(path.join(cacheDir, 'book_tts0000000000_ch0.mp3')));
+    } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
