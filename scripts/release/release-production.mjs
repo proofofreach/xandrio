@@ -2,8 +2,9 @@
 /**
  * The single operator interface for a production release.
  *
- * Publication waits for the sanitized public PR and every check to merge.
- * Deployment then promotes that exact public revision to the VPS.
+ * The candidate is opened as a public PR that cannot merge yet, so GitHub's
+ * checks and this machine's run at the same time. Only when both pass is that
+ * exact commit merged, and only the merged revision is deployed to the VPS.
  */
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -25,17 +26,38 @@ function defaultRunPhase(_name, script, args) {
 
 export function releaseProduction({
   deploymentArgs = [],
-  runPhase = defaultRunPhase
+  runPhase = defaultRunPhase,
+  log = console.log
 } = {}) {
+  const timings = [];
+  const phase = (name, script, args = []) => {
+    const startedAt = Date.now();
+    log(`\n== ${name}`);
+    runPhase(name, script, args);
+    timings.push(`${name} ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  };
+
   // First, and before anything expensive: a release publishes through the
   // public repository and never touches the private one, so the mirror can fall
   // behind silently while every release still succeeds.
-  runPhase('source-mirror', MIRROR_SCRIPT, []);
-  runPhase('tests', TEST_SCRIPT, []);
-  runPhase('browser', BROWSER_SCRIPT, []);
-  runPhase('import-benchmark', IMPORT_BENCHMARK_SCRIPT, ['--candidate', 'HEAD']);
-  runPhase('publish', SYNC_SCRIPT, []);
-  runPhase('deploy', DEPLOY_SCRIPT, deploymentArgs);
+  phase('source-mirror', MIRROR_SCRIPT);
+  phase('access', DEPLOY_SCRIPT, ['--preflight']);
+  phase('open', SYNC_SCRIPT, ['--open']);
+  try {
+    phase('tests', TEST_SCRIPT);
+    phase('browser', BROWSER_SCRIPT);
+    phase('import-benchmark', IMPORT_BENCHMARK_SCRIPT, ['--candidate', 'HEAD']);
+  } catch (error) {
+    try {
+      runPhase('withdraw', SYNC_SCRIPT, ['--abandon']);
+    } catch (withdrawal) {
+      log(`Could not close the release pull request: ${withdrawal.message}`);
+    }
+    throw error;
+  }
+  phase('publish', SYNC_SCRIPT, ['--finish']);
+  phase('deploy', DEPLOY_SCRIPT, deploymentArgs);
+  log(`\nRelease time: ${timings.join(', ')}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {

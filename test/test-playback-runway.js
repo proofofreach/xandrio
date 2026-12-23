@@ -192,8 +192,12 @@ function input(overrides = {}) {
     // synthesizing is not the chapter's first pending chunk.
     const queue = new TTSQueue({ maxConcurrent: 2, defaultVoice: 'en-US-AndrewMultilingualNeural' });
     const order = [];
+    // Synthesis outlasts the requests, however slow the machine is.
+    let requested;
+    const allRequested = new Promise(resolve => { requested = resolve; });
     queue._generateTTS = async (text, outputPath) => {
       order.push(path.basename(outputPath));
+      await allRequested;
       await new Promise(resolve => setTimeout(resolve, 2));
       await fsp.writeFile(outputPath, Buffer.alloc(64, 1));
     };
@@ -217,6 +221,7 @@ function input(overrides = {}) {
         if (chunk.status !== 'ready') tts.prioritizeChunk('book', 0, index, 'background');
       });
       await tts.generateChapter('book', 1, chapter, 'en', 'lookahead', { priorityForChunk: () => 'lookahead' });
+      requested();
       await Promise.all([tts.waitForChapter('book', 0), tts.waitForChapter('book', 1)]);
 
       const current = tts.getChapterManifest('book', 0).chunks;
