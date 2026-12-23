@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
+      # Let every shard finish, so one run shows every failing suite.
+      fail-fast: false
       matrix:
         shard: [1, 2, 3]
     steps:

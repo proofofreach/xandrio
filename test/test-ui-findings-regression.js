@@ -26,7 +26,7 @@ async function main() {
     {
       const browserContext = await context(390, 844, 'library:full', true);
       const page = await browserContext.newPage();
-      await page.goto(`${environment.origin}/#/library`, { waitUntil: 'networkidle' });
+      await page.goto(`${environment.origin}/#/library`);
       await page.waitForSelector('#library-list .book-item:not(.skeleton)');
 
       const collapsed = await page.locator('#library-search-bar').evaluate(element => ({
@@ -67,7 +67,8 @@ async function main() {
     {
       const browserContext = await context(1280, 800, 'library:full');
       const page = await browserContext.newPage();
-      await page.goto(`${environment.origin}/#/library`, { waitUntil: 'networkidle' });
+      await page.goto(`${environment.origin}/#/library`);
+      await page.waitForSelector('#library-list .book-item:not(.skeleton)');
       // Desktop: the table sorted by Last played is the switcher, so the
       // shelf starts right under the title row instead of below a rail.
       const controls = await page.locator('.library-controls').boundingBox();
@@ -85,7 +86,8 @@ async function main() {
     {
       const browserContext = await context(390, 844, 'search:full', true);
       const page = await browserContext.newPage();
-      await page.goto(`${environment.origin}/#/search`, { waitUntil: 'networkidle' });
+      await page.goto(`${environment.origin}/#/search`);
+      await page.waitForSelector('#search-view.active #search-input');
       await page.locator('#search-input').fill('boundaries');
       const clear = await page.locator('#search-clear-btn').boundingBox();
       assert(clear && clear.width >= 44 && clear.height >= 44, `search clear is ${JSON.stringify(clear)}`);
@@ -96,7 +98,8 @@ async function main() {
     {
       const browserContext = await context(1280, 800, 'settings:full');
       const page = await browserContext.newPage();
-      await page.goto(`${environment.origin}/#/settings/playback`, { waitUntil: 'networkidle' });
+      await page.goto(`${environment.origin}/#/settings/playback`);
+      await page.waitForSelector('[data-settings-pane="playback"]:not([hidden]) .settings-label-hint');
       const hint = await page.locator('.settings-label-hint').first().evaluate(element => ({
         fontSize: parseFloat(getComputedStyle(element).fontSize),
         color: getComputedStyle(element).color,
@@ -106,7 +109,7 @@ async function main() {
       assert(hint.color, 'settings helper text has a computed color');
       passed++;
 
-      await page.goto(`${environment.origin}/#/settings/voice`, { waitUntil: 'networkidle' });
+      await page.goto(`${environment.origin}/#/settings/voice`);
       await page.waitForSelector('#voice-list .voice-card');
       const voiceGrid = await page.locator('#voice-list .voice-section').first().evaluate(element =>
         getComputedStyle(element).gridTemplateColumns

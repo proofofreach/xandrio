@@ -30,11 +30,24 @@ async function test(name, fn) {
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+async function until(condition, message) {
+  const deadline = Date.now() + 10_000;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting until ${message}`);
+    await delay(5);
+  }
+}
+
+// Long enough that a render never finishes by itself before a test cancels it,
+// however slow the machine is.
+const UNFINISHED_MS = 60_000;
+
 // Abortable fake synthesis: a render takes `ms`, writes a plausible file, and
 // rejects promptly when the job's signal aborts.
 function fakeQueue(cacheDir, { ms = 60 } = {}) {
   const queue = new TTSQueue({ maxConcurrent: 1, cacheDir, defaultVoice: 'kokoro:am_michael' });
   queue.started = 0;
+  queue.renderMs = ms;
   queue._generateTTS = (text, outputPath, language, voice, padEndMs, signal) => new Promise((resolve, reject) => {
     queue.started++;
     const timer = setTimeout(() => {
@@ -44,7 +57,7 @@ function fakeQueue(cacheDir, { ms = 60 } = {}) {
       } catch (error) {
         reject(error);
       }
-    }, ms);
+    }, queue.renderMs);
     signal?.addEventListener('abort', () => {
       clearTimeout(timer);
       reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
@@ -64,7 +77,7 @@ const lookahead = claim => claim.origin === 'playback-lookahead' && claim.priori
   await test('released lookahead claims are not resurrected by reconcile', async () => {
     const cacheDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'xandrio-cancel-'));
     try {
-      const queue = fakeQueue(cacheDir);
+      const queue = fakeQueue(cacheDir, { ms: UNFINISHED_MS });
       const journal = new GenerationJournal(path.join(cacheDir, 'generation-state.json'));
       const tts = new ChunkedTTS(cacheDir, queue, {
         chunkSize: 200, reconcileIntervalMs: 0, generationJournal: journal
@@ -72,8 +85,7 @@ const lookahead = claim => claim.origin === 'playback-lookahead' && claim.priori
       await tts.generateChapter('book', 0, chapterText(), 'en', 'lookahead', {
         origin: 'playback-lookahead', priorityForChunk: () => 'lookahead'
       });
-      await delay(20);
-      assert.strictEqual(queue.started, 1);
+      await until(() => queue.started === 1, 'the first chunk is rendering');
       assert.strictEqual((await journal.listChapters()).length, 1);
 
       const cancelled = await tts.releaseClaimsWhere(lookahead);
@@ -123,13 +135,14 @@ const lookahead = claim => claim.origin === 'playback-lookahead' && claim.priori
   await test('a new caller does not join a job that is being cancelled', async () => {
     const cacheDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'xandrio-cancel-'));
     try {
-      const queue = fakeQueue(cacheDir);
+      const queue = fakeQueue(cacheDir, { ms: UNFINISHED_MS });
       const outputPath = path.join(cacheDir, 'a.mp3');
       const text = 'hello world '.repeat(5);
       const first = await queue.enqueue({ text, outputPath, priority: 'lookahead',
         activity: { bookId: 'b', chapterIndex: 1, chunkIndex: 0, origin: 'playback-lookahead' } });
-      await delay(20);
+      await until(() => queue.started === 1, 'the first job is rendering');
       assert.strictEqual(queue.getStatus(first).status, 'generating');
+      queue.renderMs = 20;
       queue.cancelWhere(claim => claim.origin === 'playback-lookahead');
       assert.strictEqual(queue.claim(first, { bookId: 'b', chapterIndex: 1, origin: 'x' }, 'immediate'), false,
         'claim refuses a cancelling job');
@@ -146,19 +159,20 @@ const lookahead = claim => claim.origin === 'playback-lookahead' && claim.priori
   await test('a chunk whose job is cancelled under a live owner is rescheduled at once', async () => {
     const cacheDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'xandrio-cancel-'));
     try {
-      const queue = fakeQueue(cacheDir);
+      const queue = fakeQueue(cacheDir, { ms: UNFINISHED_MS });
       const tts = new ChunkedTTS(cacheDir, queue, { chunkSize: 200, reconcileIntervalMs: 0 });
       await tts.generateChapter('book', 2, chapterText(), 'en', 'immediate', { origin: 'playback-current' });
-      await delay(20);
+      await until(() => queue.started === 1, 'the first chunk is rendering');
       const manifest = tts.getChapterManifest('book', 2);
       const deadJobId = manifest.chunks[0].jobId;
       assert.strictEqual(queue.getStatus(deadJobId).status, 'generating');
+      queue.renderMs = 20;
       queue.cancel(deadJobId);
-      await delay(30);
-      assert.ok(!tts._jobMap.has(deadJobId), 'the cancelled job id is dropped');
-      assert.notStrictEqual(manifest.chunks[0].jobId, deadJobId);
-      assert.ok(['queued', 'generating'].includes(queue.getStatus(manifest.chunks[0].jobId)?.status),
-        'chunk 0 is back in the queue without waiting for reconcile');
+      // Reconcile is off, so only the cancellation itself can queue chunk 0
+      // again. It may render before this check sees the new job.
+      await until(() => !tts._jobMap.has(deadJobId) && manifest.chunks[0].jobId !== deadJobId &&
+        (manifest.chunks[0].jobId || manifest.chunks[0].status === 'ready'),
+      'the cancelled job id is dropped and chunk 0 is back in the queue');
       await tts.waitForChapter('book', 2);
     } finally {
       await fsp.rm(cacheDir, { recursive: true, force: true });

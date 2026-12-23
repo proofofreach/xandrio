@@ -93,12 +93,23 @@ const skipSave = Symbol('SKIP_SAVE');
       'stored voice references are readable and writable only by the server account');
 
     const cancellable = express();
+    let cancellableResponse = null;
+    cancellable.use((_req, res, next) => { cancellableResponse = res; next(); });
     const sampleDir = path.join(root, 'samples');
-    let generationAborted = false;
+    let generationStarted = null;
+    let generationAborted = null;
+    let generations = 0;
+    let beforeVoices = async () => {};
+    const started = new Promise(resolve => { generationStarted = resolve; });
+    const aborted = new Promise(resolve => { generationAborted = resolve; });
     registerPreferencesRoutes(cancellable, {
       requireAdmin: (_req, _res, next) => next(),
       annasAuthFile: path.join(root, 'annas.json'),
-      availableVoices: [{ id: 'edge:test' }],
+      availableVoices: [],
+      getAvailableVoices: async () => {
+        await beforeVoices();
+        return [{ id: 'edge:test' }];
+      },
       cacheDir: root,
       customVoicesFile: voicesFile,
       customVoiceDir: root,
@@ -111,8 +122,10 @@ const skipSave = Symbol('SKIP_SAVE');
       updateSettingsCache: () => {},
       voiceSamplesDir: sampleDir,
       voiceSampleGenerator: ({ signal }) => new Promise((resolve, reject) => {
+        generations++;
+        generationStarted();
         signal.addEventListener('abort', () => {
-          generationAborted = true;
+          generationAborted(true);
           const error = new Error('cancelled');
           error.name = 'AbortError';
           reject(error);
@@ -127,24 +140,39 @@ const skipSave = Symbol('SKIP_SAVE');
     const cancellableServer = http.createServer(cancellable);
     await new Promise(resolve => cancellableServer.listen(0, '127.0.0.1', resolve));
     try {
-      const aborted = new Promise((resolve, reject) => {
+      const openSample = () => {
         const request = http.get({
           host: '127.0.0.1',
           port: cancellableServer.address().port,
           path: '/api/voice-sample/edge%3Atest'
         });
         request.once('error', () => {});
-        setTimeout(() => request.destroy(), 20);
-        const deadline = setTimeout(() => reject(new Error('voice generation was not cancelled')), 500);
-        const check = setInterval(() => {
-          if (!generationAborted) return;
-          clearInterval(check);
-          clearTimeout(deadline);
-          resolve();
-        }, 5);
+        return request;
+      };
+      const within = (promise, ms) => Promise.race([
+        promise,
+        new Promise(resolve => setTimeout(() => resolve(false), ms))
+      ]);
+
+      const request = openSample();
+      await started;
+      request.destroy();
+      assert(await within(aborted, 10_000), 'abandoning the last voice-sample waiter cancels generation');
+
+      // A listener can also leave while the request is still being checked,
+      // before anything waits on the sample.
+      const generationsBefore = generations;
+      let handled = null;
+      const finished = new Promise(resolve => { handled = resolve; });
+      beforeVoices = () => new Promise(resolve => {
+        cancellableResponse.once('close', () => { resolve(); handled(); });
+        abandoned.destroy();
       });
-      await aborted;
-      assert(generationAborted, 'abandoning the last voice-sample waiter cancels generation');
+      const abandoned = openSample();
+      await finished;
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert(generations === generationsBefore,
+        'a listener who left before the sample was needed does not start generation');
     } finally {
       await new Promise(resolve => cancellableServer.close(resolve));
     }

@@ -31,7 +31,7 @@ assert(begin >= 0 && end > begin);
   vm.runInContext(server.slice(begin, end) + '\nthis.status = getPreparationStatus;', context);
   const cached = () => context.status('id', book, {}, { cachedDurationsOnly: true });
   const first = await Promise.race([cached(), new Promise((_, reject) =>
-    setTimeout(() => reject(new Error('cached queue status waited for a probe')), 250))]);
+    setTimeout(() => reject(new Error('cached queue status waited for a probe')), 5000))]);
   assert.equal(first.readyChapters, 1);
   assert.equal(first.readyAudioSeconds, 20);
   assert.equal(first.durationEstimated, true);

@@ -61,7 +61,7 @@ async function verifyViewport(browser, environment, viewport) {
   const page = await context.newPage();
 
   try {
-    await page.goto(`${environment.origin}/#/library`, { waitUntil: 'networkidle' });
+    await page.goto(`${environment.origin}/#/library`);
     await page.locator('#library-list .book-item:not(.skeleton)').first().waitFor({ state: 'visible' });
 
     const initialCount = await visibleBookCount(page);
@@ -138,7 +138,8 @@ async function verifyChineseScopes(browser, environment) {
     extraHTTPHeaders: { 'X-Xandrio-Scenario': 'library:full' }
   });
   try {
-    await page.goto(`${environment.origin}/#/library`, { waitUntil: 'networkidle' });
+    await page.goto(`${environment.origin}/#/library`);
+    await page.waitForSelector('#library-list .book-item:not(.skeleton)');
     for (const [scope, label] of Object.entries({ downloaded: '已下载', all: '共享书库', shelf: '我的书架' })) {
       await chooseScope(page, VIEWPORTS[0], scope);
       assert.strictEqual(await page.locator('#library-scope-label').innerText(), label);
