@@ -922,7 +922,7 @@ async function verifyPronunciations(page, fixtureState) {
   await page.waitForFunction(() => document.getElementById('chapter-trigger-title')?.textContent.includes('Chapter One'));
   await page.waitForFunction(() => document.getElementById('audio-loading')?.style.display === 'none');
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const selector of ['#timer-btn-inline', '#chapter-sheet-btn', '#utility-bookmark-btn', '#speed-sheet-btn', '#player-recent-btn', '#player-more-btn']) {
+  for (const selector of ['#timer-btn-inline', '#chapter-sheet-btn', '#utility-bookmark-btn', '#speed-sheet-btn', '#player-more-btn']) {
     if (!await page.isVisible(selector)) throw new Error(`Mobile playback tool is not visible: ${selector}`);
   }
   await page.click('#player-more-btn');

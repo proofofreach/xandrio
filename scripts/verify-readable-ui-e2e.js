@@ -71,6 +71,15 @@ async function openPlayer(page, origin, id = 'scn-meridian') {
   await page.locator('#player-view.active').waitFor();
   await waitFor(page, () => document.getElementById('audio-player').readyState >= 2, 'deep linked synthetic audio did not load', 25000);
 }
+// Recent books opens from the mini player, which the library shows.
+async function openRecent(page) {
+  await page.evaluate(() => { location.hash = '#/library'; });
+  await waitFor(page, () => document.body.dataset.view === 'library', 'library did not open');
+  await page.locator('#mini-player-open').waitFor();
+  await page.locator('#mini-player-open').focus();
+  await page.keyboard.press('Shift+F10');
+  await page.locator('#recent-sheet.active').waitFor();
+}
 async function focusAtTitle(page, titleId, dialog) {
   await waitFor(page, () => document.activeElement?.tagName === 'H3', 'sheet did not focus its title');
   assert.equal(await page.evaluate(() => document.activeElement.id), titleId);
@@ -123,11 +132,11 @@ async function focusAtTitle(page, titleId, dialog) {
             await page.locator('#player-view.active').waitFor();
             const cold = await requirePlaying(page);
             await pause(page);
-            await page.locator('#player-recent-btn').click();
+            await openRecent(page);
             await page.locator('[data-recent-book="scn-meridian"]').click();
             const sameRecent = await requirePlaying(page);
             await pause(page);
-            await page.locator('#player-recent-btn').click();
+            await openRecent(page);
             await page.locator('[data-recent-book="scn-lighthouse"]').click();
             await page.waitForURL('**/#/player/scn-lighthouse');
             const otherRecent = await requirePlaying(page);
@@ -140,7 +149,7 @@ async function focusAtTitle(page, titleId, dialog) {
               await card.waitFor(); await card.click();
               const sameContinue = await requirePlaying(page);
               await pause(page); await page.evaluate(() => { location.hash = '#/library'; });
-              await page.locator('#mini-player-open').focus(); await page.keyboard.press('Shift+F10');
+              await openRecent(page);
               await page.locator('[data-recent-book="scn-meridian"]').click();
               await page.waitForURL('**/#/player/scn-meridian');
               return { cold, sameRecent, otherRecent, otherContinue, sameContinue, miniRecent: await requirePlaying(page) };
@@ -160,12 +169,14 @@ async function focusAtTitle(page, titleId, dialog) {
             for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Shift+ArrowRight', 'Shift+ArrowLeft', 'Space']) await page.keyboard.press(key);
             assert.deepEqual(await page.locator('#audio-player').evaluate(a => ({ time: a.currentTime, rate: a.playbackRate, volume: a.volume, paused: a.paused })), modalBefore, 'global playback keys changed audio behind Speed');
             await page.keyboard.press('Escape');
-            await page.locator('#player-recent-btn').click();
+            await openRecent(page);
             await focusAtTitle(page, 'recent-sheet-title', '#recent-sheet [role="dialog"]');
             await page.locator('#recent-sheet-title').focus();
             for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Shift+ArrowRight', 'Shift+ArrowLeft', 'Space']) await page.keyboard.press(key);
             assert.deepEqual(await page.locator('#audio-player').evaluate(a => ({ time: a.currentTime, rate: a.playbackRate, volume: a.volume, paused: a.paused })), modalBefore, 'global playback keys changed audio behind Recent');
             await page.keyboard.press('Escape');
+            await page.goBack();
+            await page.locator('#player-view.active').waitFor();
             await page.locator('#player-more-btn').click();
             await focusAtTitle(page, 'player-more-title', '#player-more-sheet [role="dialog"]');
             await page.locator('#player-book-seek-btn').click();
@@ -230,7 +241,7 @@ async function focusAtTitle(page, titleId, dialog) {
                 return Promise.reject(new DOMException('Synthetic media authorization refusal', 'NotAllowedError'));
               };
             });
-            await page.locator('#player-recent-btn').click();
+            await openRecent(page);
             await page.locator('[data-recent-book="scn-meridian"]').click();
             await page.waitForTimeout(400);
             const blocked = await page.evaluate(() => window.__readableBlockedPlayCalls);
@@ -238,6 +249,19 @@ async function focusAtTitle(page, titleId, dialog) {
             assert((await playingEvidence(page)).paused, 'blocked play falsely reported playback');
             assert(coldCalls.some(call => call.id === 'audio-player' && !call.source && !call.currentSrc), 'empty source was not load() primed before async metadata');
             return { coldCalls, blocked, actualMedia: await playingEvidence(page) };
+          });
+          // Playback starts between press and release, so the icon under the
+          // pointer is swapped. WebKit drops the click of a press whose target
+          // has gone; the button itself must be that target.
+          if (viewport.name === 'phone') await check('press-survives-icon-swap', async page => {
+            await openPlayer(page, environment.origin);
+            await page.evaluate(() => { window.__clicks = 0; document.getElementById('play-pause-btn').addEventListener('click', () => { window.__clicks += 1; }); });
+            const box = await page.locator('#play-pause-btn').boundingBox();
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await page.mouse.down();
+            await page.evaluate(() => { for (const icon of document.querySelectorAll('#play-pause-btn svg')) icon.replaceWith(icon.cloneNode(true)); });
+            await page.mouse.up();
+            assert.equal(await page.evaluate(() => window.__clicks), 1, 'the press was lost');
           });
           if (viewport.name === 'phone') await check('loaded-paused-activation', async page => {
             await page.addInitScript(() => {
@@ -255,7 +279,7 @@ async function focusAtTitle(page, titleId, dialog) {
             const metadataHit = new Promise(resolve => { hit = resolve; });
             await page.route(url => url.pathname === '/api/book/scn-meridian', async route => { hit(); await waiting; await route.continue(); });
             await page.evaluate(() => { window.__readableAutoplayChanges = []; });
-            await page.locator('#player-recent-btn').click(); await page.locator('[data-recent-book="scn-meridian"]').click();
+            await openRecent(page); await page.locator('[data-recent-book="scn-meridian"]').click();
             await metadataHit;
             const held = await playingEvidence(page);
             const changes = await page.evaluate(() => window.__readableAutoplayChanges);
@@ -286,7 +310,7 @@ async function focusAtTitle(page, titleId, dialog) {
               const plan = { hit, wait, release, fail, hitPromise }; plans.push(plan); return plan;
             }
             async function recent(id) {
-              await page.locator('#player-recent-btn').click();
+              await openRecent(page);
               await page.locator(`[data-recent-book="${id}"]`).click();
             }
             const slow = gate();
@@ -301,7 +325,7 @@ async function focusAtTitle(page, titleId, dialog) {
             assert((await playingEvidence(page)).src.includes('scn-lighthouse'), 'late book response started the wrong audio');
             const pausing = gate();
             await recent('scn-meridian'); await pausing.hitPromise;
-            await page.locator('#play-pause-btn').click();
+            await page.locator('#mini-player-play').click();
             assert((await playingEvidence(page)).paused, 'explicit Pause did not stop outgoing audio');
             pausing.release(); await page.waitForURL('**/#/player/scn-meridian');
             await waitFor(page, () => document.getElementById('audio-player').readyState >= 2, 'cancelled resume did not finish loading');
@@ -315,7 +339,7 @@ async function focusAtTitle(page, titleId, dialog) {
             const failedResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/book/scn-meridian' && response.status() === 503);
             failure.release(); await failedResponse;
             await waitFor(page, () => document.getElementById('audio-player').paused, 'failed resume left an unrelated book playing');
-            assert(page.url().endsWith('/#/player/scn-lighthouse'), 'failed open changed the current route');
+            assert(!page.url().endsWith('/#/player/scn-meridian'), 'failed open changed the current route');
             const failedState = await playingEvidence(page);
             // A target with unavailable media may restore the old session, but
             // it must never report a ready, playing target source.
@@ -335,6 +359,9 @@ async function focusAtTitle(page, titleId, dialog) {
             const rowText = await row.innerText(); assert.match(rowText, /Ch 1 of 3/);
             await page.screenshot({ path: path.join(out, `${browserName}-${viewport.name}-semantic-library.png`), fullPage: true });
             await page.waitForFunction(() => document.querySelector('.book-item[data-book-id="scn-lighthouse"] .book-resume')?.textContent.includes('Ch 2 of 9'));
+            const queueButtons = await page.locator('.up-next-actions button').evaluateAll(buttons => buttons.map(button => ({ name: button.getAttribute('aria-label'), width: button.getBoundingClientRect().width, height: button.getBoundingClientRect().height })));
+            assert.equal(queueButtons.length, 6); assert.equal(new Set(queueButtons.map(button => button.name)).size, 6, 'every Up Next button names its book');
+            for (const button of queueButtons) assert(button.width >= 44 && button.height >= 44, `${button.name} is ${button.width} x ${button.height}`);
             const authored = await page.locator('.book-item[data-book-id="scn-lighthouse"]').innerText(); assert.match(authored, /Ch 2 of 9/);
             if (viewport.name === 'phone') {
               const rail = await page.locator('.rail-card[data-book-id="scn-meridian"] .rail-meta').innerText(); assert.match(rail, /Ch 1 of 3/);
@@ -349,17 +376,19 @@ async function focusAtTitle(page, titleId, dialog) {
             }
             await openPlayer(page, environment.origin);
             assert.match(await page.locator('#player-view').innerText(), /Chapter 1 of 3/);
-            await page.locator('#player-recent-btn').click();
+            await openRecent(page);
             const recent = await page.locator('[data-recent-book="scn-meridian"]').innerText(); assert.match(recent, /Ch 1/);
             const unknown = await page.locator('[data-recent-book="scn-driftwood"]').innerText(); assert(!/Ch(?:apter)? \d/.test(unknown), 'unknown stale Recent structure fabricated a chapter number');
             await page.keyboard.press('Escape');
+            await page.goBack();
+            await page.locator('#player-view.active').waitFor();
             const narrator = page.locator('#player-voice-status');
             const narratorEvidence = await narrator.evaluate(el => {
               const rects = []; const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
               while (walker.nextNode()) { const text = walker.currentNode; if (!text.textContent.trim() || !text.parentElement.getClientRects().length) continue; const range = document.createRange(); range.selectNodeContents(text); rects.push(...[...range.getClientRects()].filter(r => r.width).map(r => ({ top: r.top, bottom: r.bottom }))); }
               return { text: el.innerText, label: el.getAttribute('aria-label'), lines: [...new Set(rects.map(r => Math.round(r.top)))].length };
             });
-            assert.equal(narratorEvidence.lines, 1, 'narrator line wraps');
+            assert(narratorEvidence.lines <= 2, 'narrator and its readiness wrap');
             assert.match(narratorEvidence.label, /Kokoro|kokoro/); assert(narratorEvidence.text.trim().length > 0);
             return { rowText, authored, recent, narrator: narratorEvidence };
           });

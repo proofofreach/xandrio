@@ -13,15 +13,15 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Xandrio - Audiobook Library</title>
   <!-- ?v= values must match ASSET_VERSIONS in sw.js (single source of truth) -->
-  <link rel="stylesheet" href="style-v3.css?v=137">
-  <link rel="stylesheet" href="composition.css?v=18">
-  <link rel="stylesheet" href="library-composition.css?v=17">
-  <link rel="stylesheet" href="shell.css?v=13">
-  <link rel="stylesheet" href="sheets.css?v=11">
-  <link rel="stylesheet" href="settings.css?v=11">
-  <link rel="stylesheet" href="player.css?v=11">
-  <link rel="stylesheet" href="find.css?v=12">
-  <script src="/js/ios-focus-zoom.js?v=10" defer></script>
+  <link rel="stylesheet" href="style-v3.css?v=152">
+  <link rel="stylesheet" href="composition.css?v=33">
+  <link rel="stylesheet" href="library-composition.css?v=32">
+  <link rel="stylesheet" href="shell.css?v=28">
+  <link rel="stylesheet" href="sheets.css?v=26">
+  <link rel="stylesheet" href="settings.css?v=26">
+  <link rel="stylesheet" href="player.css?v=26">
+  <link rel="stylesheet" href="find.css?v=27">
+  <script src="/js/ios-focus-zoom.js?v=25" defer></script>
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
 </head>
 <body>
@@ -1155,35 +1155,38 @@
       </main>
     </div>
 
-    <!-- Player View — Readable. Phone: one column (nav, cover, title, the
-         narration line or its card, chapter row, chapter scrubber with the
-         book sentence, transport, three tools). >= 1100px: a right pane
+    <!-- Player View — Readable. Phone: one column (header with the title and
+         author, the cover, the narration line or its card, the chapter row
+         between Previous and Next, the chapter scrubber with the book's time
+         left, three transport controls, three tools). >= 1200px: a right pane
          docked beside the library (see player.css). -->
     <div id="player-view" class="view" aria-label="Now playing">
-      <div class="player-ambient" aria-hidden="true"><img id="player-ambient-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="" /></div>
       <header class="pl-nav">
         <button id="back-btn" class="pl-icbtn" type="button" aria-label="Return to library">
           <svg class="pl-ic-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
           <svg class="pl-ic-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 18 18 6M6 6l12 12"/></svg>
         </button>
-        <span class="pl-nav-title" aria-hidden="true">Now Playing</span>
-        <div class="pl-nav-r">
-          <button id="player-recent-btn" class="pl-textbtn" type="button" aria-label="Recent books, switch book" aria-haspopup="dialog">Recent</button>
-          <button id="player-more-btn" class="pl-icbtn" type="button" aria-label="More for this book" aria-haspopup="dialog">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
+        <h1 class="pl-heading">
+          <button id="player-about-btn" class="pl-id" type="button" aria-haspopup="dialog">
+            <span id="book-title" class="pl-title">Book Title</span>
+            <span id="book-author-header" class="pl-author"></span>
           </button>
-        </div>
+        </h1>
+        <button id="player-more-btn" class="pl-icbtn" type="button" aria-label="More for this book" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
+        </button>
       </header>
 
       <main class="pl-main">
-        <div class="pl-cover-wrap">
+        <div class="pl-cover-wrap"><div class="pl-cover-box">
           <img id="book-cover" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="" class="pl-cover" />
-        </div>
-
-        <div class="pl-info">
-          <h1 id="book-title" class="pl-title">Book Title</h1>
-          <p id="book-author-header" class="pl-author"></p>
-        </div>
+          <!-- Shown when the book has no usable cover image. The header names
+               the book for assistive technology. -->
+          <div id="book-cover-type" class="pl-cover-type" aria-hidden="true">
+            <span id="book-cover-type-title" class="pl-cover-type-title"></span>
+            <span id="book-cover-type-author" class="pl-cover-type-author"></span>
+          </div>
+        </div></div>
 
         <!-- Narration: one line (narrator · ready ahead) that opens the
              narrator picker, expanding into a card while the book prepares,
@@ -1194,8 +1197,17 @@
           <button id="player-voice-status" class="pl-narr-line" type="button" aria-label="Change narrator">
             <svg class="pl-narr-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/></svg>
             <span class="pl-narr-text">
-              <strong id="player-voice-name" class="pl-narr-name">Loading voice…</strong><span id="player-narration-ready" class="pl-narr-ready" hidden></span>
+              <strong id="player-voice-name" class="pl-narr-name">Loading voice…</strong>
+              <span id="player-narration-ready" class="pl-narr-ready" hidden></span>
               <span id="player-voice-cache" class="pl-narr-cache" hidden></span>
+            </span>
+            <svg class="pl-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <!-- Preparing, with little ready ahead: opens the controls in •••. -->
+          <button id="player-prep-row" class="pl-narr-line" type="button" aria-haspopup="dialog" hidden>
+            <span class="pl-narr-text">
+              <strong id="player-prep-ready" class="pl-narr-name"></strong>
+              <span id="player-prep-then" class="pl-narr-ready"></span>
             </span>
             <svg class="pl-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
           </button>
@@ -1242,6 +1254,23 @@
             <button id="playback-resume-btn" class="pl-btn pl-btn-primary" type="button">Resume playback</button>
           </div>
 
+          <!-- After the sleep timer stops a book: carry on, or step back to a
+               part the listener remembers. Playing in any way dismisses it. -->
+          <div id="sleep-recovery" class="pl-card" role="status" hidden>
+            <div class="pl-card-head">
+              <svg class="pl-card-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+              <span class="pl-card-copy">
+                <strong class="pl-card-title">Sleep timer stopped here</strong>
+                <span id="sleep-recovery-place" class="pl-card-sub"></span>
+              </span>
+            </div>
+            <div class="pl-card-actions">
+              <button type="button" class="pl-btn pl-btn-primary" data-sleep-back="0">Resume here</button>
+              <button type="button" class="pl-btn pl-btn-secondary" data-sleep-back="5">Back 5 min</button>
+              <button type="button" class="pl-btn pl-btn-secondary" data-sleep-back="15">Back 15 min</button>
+            </div>
+          </div>
+
           <div id="audio-loading" class="pl-card" style="display: none;" role="status" aria-live="polite">
             <div class="pl-card-head">
               <svg class="pl-card-glyph pl-glyph-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke-opacity=".3"/><path d="M20.5 12A8.5 8.5 0 0 0 12 3.5"/></svg>
@@ -1259,32 +1288,37 @@
           </div>
         </section>
 
-        <!-- Chapter: one row; it opens the chapter list. -->
-        <button id="chapter-sheet-btn" class="pl-chrow" type="button" aria-haspopup="dialog">
-          <span class="pl-chrow-text">
-            <span id="chapter-trigger-ordinal" class="pl-chrow-ordinal">Chapter 1</span>
+        <!-- Chapter: Previous, the chapter (opens the chapter list), Next. -->
+        <div class="pl-chapter" role="group" aria-label="Chapter">
+          <button id="prev-chapter-btn" class="pl-chbtn" type="button" aria-label="Previous chapter">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 5h2.2v14H5zM19 6.2v11.6a.8.8 0 0 1-1.24.67L9 12.67a.8.8 0 0 1 0-1.34l8.76-5.8A.8.8 0 0 1 19 6.2z"/></svg>
+          </button>
+          <button id="chapter-sheet-btn" class="pl-chrow" type="button" aria-haspopup="dialog">
+            <span class="pl-chrow-top">
+              <span id="chapter-trigger-ordinal" class="pl-chrow-ordinal">Chapter 1</span>
+              <svg class="pl-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg>
+            </span>
             <span id="chapter-trigger-title" class="pl-chrow-name">Chapter 1</span>
-          </span>
-          <svg class="pl-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
-        </button>
+          </button>
+          <button id="next-chapter-btn" class="pl-chbtn" type="button" aria-label="Next chapter">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path transform="matrix(-1 0 0 1 24 0)" d="M5 5h2.2v14H5zM19 6.2v11.6a.8.8 0 0 1-1.24.67L9 12.67a.8.8 0 0 1 0-1.34l8.76-5.8A.8.8 0 0 1 19 6.2z"/></svg>
+          </button>
+        </div>
         <select id="chapter-select" class="sr-only" aria-label="Select chapter"></select>
 
-        <!-- Chapter scrubber; book position is the sentence under it. -->
+        <!-- Chapter scrubber: elapsed, time left in the book, chapter remaining. -->
         <div class="pl-scrub">
           <input type="range" id="progress-slider" class="pl-slider" min="0" max="100" step="any" value="0" aria-label="Chapter progress" aria-valuetext="0:00 of 0:00" />
           <div class="pl-times">
             <span id="chapter-progress-current">0:00</span>
+            <p id="player-book-line" class="pl-bookline" hidden></p>
+            <p id="playback-buffering" class="pl-buffering" role="status" hidden>Buffering…</p>
             <span id="chapter-progress-total" role="button" tabindex="0" aria-label="Toggle chapter time display">0:00</span>
           </div>
-          <p id="player-book-line" class="pl-bookline" hidden></p>
-          <p id="playback-buffering" class="pl-buffering" role="status" hidden>Buffering…</p>
         </div>
 
-        <!-- Transport: Previous chapter · Back · Play/Pause · Forward · Next chapter -->
+        <!-- Transport: Back · Play/Pause · Forward -->
         <div class="pl-transport" role="group" aria-label="Playback">
-          <button id="prev-chapter-btn" class="pl-tbtn pl-tbtn-ch" type="button" aria-label="Previous chapter">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4.5 5h2v14h-2zM13 6.2v11.6a.8.8 0 0 1-1.25.66l-5.45-3.8a.8.8 0 0 1 0-1.32l5.45-3.8A.8.8 0 0 1 13 6.2zM20 6.2v11.6a.8.8 0 0 1-1.25.66l-5.45-3.8a.8.8 0 0 1 0-1.32l5.45-3.8A.8.8 0 0 1 20 6.2z"/></svg>
-          </button>
           <button id="skip-back-btn" class="pl-tbtn" type="button" aria-label="Skip back 15 seconds">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5A8 8 0 1 1 6.34 6.84"/><path d="M9.6 6.84H6.34V3.6"/></svg>
             <span class="skip-label" aria-hidden="true">15</span>
@@ -1296,16 +1330,13 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5A8 8 0 1 0 17.66 6.84"/><path d="M14.4 6.84h3.26V3.6"/></svg>
             <span class="skip-label" aria-hidden="true">15</span>
           </button>
-          <button id="next-chapter-btn" class="pl-tbtn pl-tbtn-ch" type="button" aria-label="Next chapter">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.5 5h2v14h-2zM4 6.2v11.6a.8.8 0 0 0 1.25.66l5.45-3.8a.8.8 0 0 0 0-1.32L5.25 7.54A.8.8 0 0 0 4 6.2zM11 6.2v11.6a.8.8 0 0 0 1.25.66l5.45-3.8a.8.8 0 0 0 0-1.32L12.25 7.54A.8.8 0 0 0 11 6.2z"/></svg>
-          </button>
         </div>
 
-        <!-- Tools: Speed (opens the speed sheet), Sleep (shows its countdown),
+        <!-- Tools: Speed (its value is the glyph), Sleep (shows its countdown),
              Bookmark (confirms inline). -->
         <div class="pl-tools" role="group" aria-label="Playback tools">
           <button id="speed-sheet-btn" class="pl-tool" type="button" aria-haspopup="dialog">
-            <span id="utility-speed-value" class="pl-tool-speed">1.0×</span><span>Speed</span>
+            <span id="utility-speed-value" class="pl-tool-speed">1.0×</span><span class="pl-tool-label">Speed</span>
           </button>
           <button id="timer-btn-inline" class="pl-tool pl-sleep" type="button" aria-label="Sleep timer">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
@@ -1314,7 +1345,7 @@
           </button>
           <button id="utility-bookmark-btn" class="pl-tool" type="button" aria-label="Bookmark this spot">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-3.6L6 20V5a1 1 0 0 1 1-1z"/></svg>
-            <span>Bookmark</span>
+            <span class="pl-tool-label">Bookmark</span>
           </button>
         </div>
       </main>
@@ -1338,6 +1369,17 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/></svg>
             <span class="pl-more-text"><span>Narrator for this book</span><span id="player-more-narrator" class="pl-more-sub"></span></span>
           </button>
+          <div id="player-more-prep" class="pl-more-setting" hidden>
+            <span class="pl-more-setting-label"><span>Preparation</span><span id="player-more-prep-count" class="pl-more-sub"></span></span>
+            <button id="player-more-prep-btn" class="pl-btn pl-btn-secondary" type="button">Pause</button>
+          </div>
+          <div id="player-more-fallback" class="pl-more-setting" hidden>
+            <span id="player-more-fallback-label" class="pl-more-setting-label">If a chapter isn't ready</span>
+            <div class="pl-seg" role="group" aria-labelledby="player-more-fallback-label">
+              <button type="button" data-fallback-choice="wait" aria-pressed="true">Wait</button>
+              <button type="button" data-fallback-choice="instant" aria-pressed="false">Instant narrator</button>
+            </div>
+          </div>
           <button id="pronunciation-repair-btn" class="pl-more-row" type="button" data-more-row>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h8m-8 9h5m-2.5 0l3-9m7 1.75v5.5m2.75-2.75h-5.5"/></svg>
             <span class="pl-more-text"><span>Fix pronunciation</span></span>
@@ -1370,11 +1412,13 @@
               <button type="button" data-player-book-setting="rollingOfflineEnabled" data-choice="off" aria-pressed="false">Off</button>
             </div>
           </div>
-          <details class="pl-more-about">
+          <details id="player-about" class="pl-more-about">
             <summary class="pl-more-row">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
               <span class="pl-more-text"><span>About this book</span></span>
             </summary>
+            <p id="book-about-title" class="pl-more-about-title"></p>
+            <p id="book-about-author" class="pl-more-about-author"></p>
             <p id="book-description" class="pl-more-desc"></p>
             <p id="book-details-text" class="pl-more-meta"></p>
           </details>
@@ -1559,27 +1603,30 @@
           <h3 id="chapter-sheet-title" tabindex="-1">Chapters</h3>
           <button id="chapter-sheet-close" class="sheet-done" type="button">Done</button>
         </div>
-        <div class="sheet-tabs" role="tablist" aria-label="Chapters and bookmarks">
+        <div class="sheet-tabs" role="tablist" aria-label="Chapters, bookmarks and places">
           <button type="button" id="chapter-sheet-tab-chapters" class="sheet-tab" role="tab" aria-selected="true" aria-controls="chapter-list" data-chapter-sheet-tab="chapters">Chapters</button>
           <button type="button" id="chapter-sheet-tab-bookmarks" class="sheet-tab" role="tab" aria-selected="false" aria-controls="chapter-sheet-bookmarks" data-chapter-sheet-tab="bookmarks">Bookmarks</button>
+          <button type="button" id="chapter-sheet-tab-places" class="sheet-tab" role="tab" aria-selected="false" aria-controls="chapter-sheet-places" data-chapter-sheet-tab="places">Places</button>
         </div>
         <div id="chapter-sheet-bookmarks" class="chapter-sheet-bookmarks" role="tabpanel" aria-labelledby="chapter-sheet-tab-bookmarks" hidden></div>
+        <div id="chapter-sheet-places" class="chapter-sheet-bookmarks" role="tabpanel" aria-labelledby="chapter-sheet-tab-places" hidden></div>
         <div id="chapter-list" class="chapter-list" role="listbox" aria-label="Chapters"></div>
       </section>
     </div>
 
     <!-- User-scoped background narration activity -->
-    <!-- Recent books: last five in progress, one tap resumes. Opened by
-         press-and-hold on the mini player (phase 3 adds the player button). -->
+    <!-- Recent books: the last five others in progress, then the open book.
+         One tap resumes. Opened by press-and-hold on the mini player. -->
     <div id="recent-sheet" class="voice-sheet recent-sheet" aria-hidden="true" data-sheet-drag>
       <div class="voice-sheet-backdrop" id="recent-sheet-backdrop"></div>
       <section class="voice-sheet-panel recent-sheet-panel" role="dialog" aria-modal="true" aria-labelledby="recent-sheet-title">
         <div class="voice-sheet-handle" aria-hidden="true"></div>
         <div class="voice-sheet-header">
-          <h3 id="recent-sheet-title" tabindex="-1">Recent</h3>
+          <h3 id="recent-sheet-title" tabindex="-1">Recent books</h3>
           <button id="recent-sheet-close" class="sheet-done" type="button">Done</button>
         </div>
         <ul id="recent-sheet-list" class="recent-sheet-list"></ul>
+        <button id="recent-sheet-all" class="btn-secondary recent-sheet-all" type="button">All books</button>
       </section>
     </div>
     <div id="book-actions-sheet" class="voice-sheet book-actions-sheet" aria-hidden="true">
@@ -1720,7 +1767,7 @@
     </section>
   </div>
 
-  <script src="/js/lifecycle.js?v=10"></script>
-  <script type="module" src="app.js?v=207"></script>
+  <script src="/js/lifecycle.js?v=25"></script>
+  <script type="module" src="app.js?v=221"></script>
 </body>
 </html>

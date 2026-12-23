@@ -35,6 +35,7 @@ function renderListeningQueue() {
     <div class="up-next-track">
       ${ids.map((id, index) => {
         const book = books.get(id) || { id, title: 'Untitled', author: '' };
+        const name = safeAttr(book.title || 'Untitled');
         return `
           <div class="up-next-item" data-queue-book-id="${safeAttr(id)}">
             <button type="button" class="up-next-open" data-queue-open="${safeAttr(id)}">
@@ -43,9 +44,9 @@ function renderListeningQueue() {
               <small>${escapeHTML(book.author || '')}</small>
             </button>
             <div class="up-next-actions">
-              <button type="button" data-queue-up="${safeAttr(id)}" ${index === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
-              <button type="button" data-queue-down="${safeAttr(id)}" ${index === ids.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
-              <button type="button" data-queue-remove="${safeAttr(id)}" aria-label="Remove from Up Next">×</button>
+              <button type="button" data-queue-up="${safeAttr(id)}" ${index === 0 ? 'disabled' : ''} aria-label="Move ${name} up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+              <button type="button" data-queue-down="${safeAttr(id)}" ${index === ids.length - 1 ? 'disabled' : ''} aria-label="Move ${name} down"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
+              <button type="button" data-queue-remove="${safeAttr(id)}" aria-label="Remove ${name} from Up Next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
             </div>
           </div>`;
       }).join('')}

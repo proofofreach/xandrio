@@ -39,10 +39,10 @@ async function measureDevice(browser, origin, device, { standalone }) {
     const response = await route.fetch();
     let css = await response.text();
     css = css
-      .replaceAll('env(safe-area-inset-top)', `${device.insetTop}px`)
-      .replaceAll('env(safe-area-inset-bottom)', `${device.insetBottom}px`)
-      .replaceAll('env(safe-area-inset-left, 0px)', `${device.insetLeft || 0}px`)
-      .replaceAll('env(safe-area-inset-right, 0px)', `${device.insetRight || 0}px`);
+      .replace(/env\(safe-area-inset-top(?:,\s*0px)?\)/g, `${device.insetTop}px`)
+      .replace(/env\(safe-area-inset-bottom(?:,\s*0px)?\)/g, `${device.insetBottom}px`)
+      .replace(/env\(safe-area-inset-left(?:,\s*0px)?\)/g, `${device.insetLeft || 0}px`)
+      .replace(/env\(safe-area-inset-right(?:,\s*0px)?\)/g, `${device.insetRight || 0}px`);
     if (standalone) {
       css = css.replaceAll('@media (display-mode: standalone)', '@media all');
     }
@@ -58,7 +58,7 @@ async function measureDevice(browser, origin, device, { standalone }) {
   await page.evaluate(() => {
     document.getElementById('book-title').textContent = "Napoleon Hill's Keys to Success: The 17 Principles of Personal Achievement";
     document.getElementById('chapter-trigger-title').textContent = '1 - Develop Definiteness Of Purpose';
-    document.getElementById('player-book-line').textContent = '4h 12m left in the book at 1.2×';
+    document.getElementById('player-book-line').textContent = '4h 12m left in book';
     document.getElementById('player-book-line').hidden = false;
     document.getElementById('player-voice-name').textContent = 'Kokoro Onyx · Kokoro';
     document.getElementById('player-voice-cache').textContent = '4/65 ready';
@@ -109,7 +109,7 @@ async function measureDevice(browser, origin, device, { standalone }) {
       overflowing,
       bodyPaddingTop: Math.round(parseFloat(getComputedStyle(document.body).paddingTop)),
       topbar: box('.pl-nav'),
-      cover: box('book-cover'),
+      cover: box(document.getElementById('book-cover').getClientRects().length ? 'book-cover' : 'book-cover-type'),
       title: box('book-title'),
       chapterTrigger: box('chapter-sheet-btn'),
       progress: box('.pl-scrub'),

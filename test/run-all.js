@@ -98,6 +98,8 @@ const tests = [
   'test-page-exit-monitor.js',
   'test-smart-rewind.js',
   'test-lock-screen.js',
+  'test-places.js',
+  'test-player-return.js',
   'test-smart-rewind-sync.js',
   'test-resume-activation.js',
   'test-rolling-offline.js',

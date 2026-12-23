@@ -126,7 +126,7 @@ async function main() {
     const imageSources = await (async () => {
       const page = imagePage;
       await page.goto(`${environment.origin}/#/player/scn-meridian`, { waitUntil: 'domcontentloaded' });
-      return page.locator('#player-ambient-img, #book-cover, #mini-player-cover').evaluateAll(images =>
+      return page.locator('#book-cover, #mini-player-cover').evaluateAll(images =>
         images.map(image => image.getAttribute('src'))
       );
     })();

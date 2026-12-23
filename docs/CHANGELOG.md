@@ -14,8 +14,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Existing books retain their source history. Older clients can still
   remove the local key. Download requests now require an explicit source.
 
+### Added
+
+- Places, a third tab beside Chapters and Bookmarks, keeps the spots you left:
+  before a jump, where the sleep timer stopped, and where an earlier session
+  ended. They stay on the device.
+- After a jump the player offers Go back. After the sleep timer stops a book it
+  offers Resume here, Back 5 min and Back 15 min.
+
 ### Changed
 
+- The narrator row shows at the start of a book, where the choice is made, or
+  when another narrator stands in. After that it is the first row of ••• and
+  the cover is larger.
+- While a book prepares, the player says nothing when 30 minutes or more are
+  ready, one line when less is, and shows the full card only when it needs a
+  decision. The same controls are in •••. Pausing it never pushes Play off a
+  small screen, and the last minute of ready audio is stated.
+- A tap on Play or Pause is no longer lost when the icon changes under the
+  finger.
+- Up Next in the library has full-size move and remove buttons that name their
+  book.
+- On desktop, Up Next starts below the full-height player, so a queue no
+  longer shrinks the cover.
+- A phone on its side shows the whole player: cover left, controls right.
+- The player page takes its colour from the book's cover, with white text and
+  controls in both light and dark mode.
+- On the shortest phones a preparation or playback card takes the cover's
+  place, so Play stays on screen.
 - Kokoro and MOSS Nano give their memory back after 15 minutes without
   narration. Kokoro drops from about 1.5 GB or more to about 60 MB. Opening
   the library starts loading the engine again. Set
@@ -40,6 +66,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the server for two to three seconds.
 - The app downloads about 1 MB less with each update. Icons are now stored
   near the size at which they are shown.
+- The player gives the cover all the space the controls do not need, and the
+  title and author moved into its header. The Recent button is gone: go back
+  and tap a book in Continue.
+- Previous behaves the same on screen as on headphones: it takes back an
+  accidental Next, then restarts the chapter, then goes to the one before.
+- Xandrio reopens in the player when you left it there.
 - Kokoro narrates about four times faster on a CPU server. Its vocoder runs
   through a small C++ kernel that is compiled for the host at startup and
   checked against PyTorch before use. Without a compiler, the engine runs as
@@ -107,6 +139,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A notification that had been shown once could stay silent the second time.
 - Catalog writes now take a cross-process `<store>.lock` file, and metadata
   backfill patches one book at a time, so a live server cannot lose library
   updates to a stale backfill snapshot.

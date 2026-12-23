@@ -4371,22 +4371,8 @@ body.has-mini-player #settings-view {
   cursor: pointer;
 }
 
-/* Solid cover-derived player tint. The sampled color is clamped in JS so
-   text contrast stays stable across very bright and very dark covers. */
 #player-view {
   position: relative;
-}
-.player-ambient {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  z-index: 0;
-  pointer-events: none;
-  background: var(--bg); /* Readable: plain ground, no cover tint */
-  transition: background-color 240ms ease;
-}
-.player-ambient img {
-  display: none;
 }
 .player-topbar,
 .player-main {
@@ -6184,19 +6170,24 @@ body.login-gate-open { overflow: hidden; }
 .up-next-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 4px;
+  padding: 4px 4px 4px 10px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
 }
 
+#library-view .up-next-header .rail-heading { padding-inline: 0; }
+
 .up-next-open {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr);
   flex: 1;
+  align-content: center;
   gap: 2px 8px;
   min-width: 0;
+  min-height: 48px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -6217,21 +6208,32 @@ body.login-gate-open { overflow: hidden; }
   white-space: nowrap;
 }
 
+.up-next-open strong { font-size: var(--text-subhead); line-height: var(--leading-subhead); }
 .up-next-open small {
-  color: var(--text-muted);
+  color: var(--text-secondary);
+  font-size: var(--text-footnote);
 }
 
 .up-next-actions {
   display: flex;
-  gap: 4px;
+  flex: none;
 }
 
 .up-next-actions button {
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
   background: transparent;
-  color: inherit;
+  color: var(--text-secondary);
 }
+
+.up-next-actions svg { width: 20px; height: 20px; }
+.up-next-actions button:disabled { opacity: .35; }
+@media (hover: hover) { .up-next-actions button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); } }
 
 /* Wide desktop workspace: headers and tabs keep their full shared-shell
    width; contextual rails supplement the primary task without changing DOM
