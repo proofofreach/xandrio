@@ -15,7 +15,7 @@
 // 2. `createProviderNetworkStub(searchResults)` — the landing point for every
 //    request lib/network-guard.js redirects, matched by the
 //    `x-scenario-target-host` header the guard attaches: Gutenberg
-//    (gutendex.com), Internet Archive (archive.org), Standard Ebooks
+//    (www.gutenberg.org), Internet Archive (archive.org), Standard Ebooks
 //    (standardebooks.org — its own real default feed URL; there is no local
 //    override that survives lib/remote-fetch.js's HTTPS-only SSRF guard),
 //    the custom OPDS source (example.com, an IANA-reserved domain used as a
@@ -34,6 +34,7 @@
 // intercept — so it must never be allowed to run at all.
 
 const http = require('node:http');
+const zlib = require('node:zlib');
 const { URL } = require('node:url');
 const { ttsResponseWavForText } = require('./wav');
 
@@ -77,10 +78,10 @@ function closeServer(server) {
   return new Promise(resolve => server.close(() => resolve()));
 }
 
-// The real gutendex.com and archive.org APIs filter server-side by the
-// incoming query — lib/gutenberg.js and lib/search-providers/internet-archive.js
-// trust that and do no client-side re-filtering (unlike lib/search-providers/opds.js,
-// which does filter locally, so its stub feeds can stay unfiltered). Mirroring
+// The real archive.org API filters server-side by the incoming query, and
+// lib/search-providers/internet-archive.js trusts that (unlike
+// lib/gutenberg-catalog.js and lib/search-providers/opds.js, which filter
+// locally, so their stub catalogs stay unfiltered). Mirroring
 // that filtering here — not just returning the canned fixture set for every
 // query — is what lets the "search-results.json" emptyQuery/defaultQuery
 // distinction actually produce different result counts, matching how the
@@ -90,6 +91,18 @@ function matchesQuery(haystack, query) {
   if (words.length === 0) return true;
   const normalized = String(haystack || '').toLowerCase();
   return words.every(word => normalized.includes(word));
+}
+
+// The columns of the real https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz.
+function gutenbergCatalog(books) {
+  const cell = value => `"${String(value).replaceAll('"', '""')}"`;
+  return zlib.gzipSync([
+    'Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves',
+    ...books.map(book => [
+      book.id, 'Text', '2020-01-01', cell(book.title), book.languages.join('; '),
+      cell(book.authors.map(author => author.name).join('; ')), cell(book.subjects.join('; ')), '', ''
+    ].join(','))
+  ].join('\n'));
 }
 
 function createTtsEngineStub(name, { failing = false, responseDelayMs = 0 } = {}) {
@@ -156,15 +169,8 @@ function createProviderNetworkStub(searchResults) {
       const url = new URL(req.url, `http://${targetHost || '127.0.0.1'}`);
       requestLog.push({ host: targetHost, path: url.pathname, method: req.method });
 
-      if (targetHost === 'gutendex.com' && url.pathname === '/books') {
-        const query = url.searchParams.get('search') || '';
-        const matched = searchResults.gutenberg.filter(book =>
-          matchesQuery(`${book.title || ''} ${(book.authors || []).map(a => a.name).join(' ')}`, query)
-        );
-        return sendJson(res, 200, { count: matched.length, results: matched });
-      }
-      if (targetHost === 'gutendex.com' && url.pathname.startsWith('/files/')) {
-        return res.end(placeholderDownload('Gutenberg fixture', 'Fixture Author'));
+      if (targetHost === 'www.gutenberg.org' && url.pathname === '/cache/epub/feeds/pg_catalog.csv.gz') {
+        return res.end(gutenbergCatalog(searchResults.gutenberg));
       }
 
       if (targetHost === 'archive.org' && url.pathname === '/advancedsearch.php') {
@@ -206,7 +212,7 @@ function createProviderNetworkStub(searchResults) {
       // Any other path on a known, modeled host (e.g. an OPDS acquisition
       // link's own href) — most likely a download attempt. See
       // docs/SCENARIO_SERVER.md: acquisition fidelity is out of scope.
-      if (['gutendex.com', 'archive.org', 'standardebooks.org', 'example.com'].includes(targetHost)) {
+      if (['www.gutenberg.org', 'archive.org', 'standardebooks.org', 'example.com'].includes(targetHost)) {
         return res.end(placeholderDownload('Scenario fixture download', 'Fixture Author'));
       }
 

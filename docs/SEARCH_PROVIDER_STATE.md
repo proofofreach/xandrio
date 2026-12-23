@@ -47,7 +47,7 @@ and can require sign-in. A guest refusal directs the reader to Sources.
 If the configured origin is unavailable, verify the provider and origin
 independently before changing `ZLIBRARY_BASE_URL`. Restart the server and
 reconnect. Xandrio will not transfer the previous session to a new origin.
-The optional `BOOK_PROXY_URL` setting applies to Z-Library and Gutendex.
+The optional `BOOK_PROXY_URL` setting applies to Z-Library and Project Gutenberg.
 
 An authenticated account can still receive empty search pages during an
 outage. After an empty signed-in search with no other matches from Z-Library,

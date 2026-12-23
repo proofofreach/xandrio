@@ -77,7 +77,8 @@ The item moves pending → started → settled. Cancelling a pending item reject
 | absent | `putChapter` | pending |
 | pending | `recordChapterFailure`, transient | retryable |
 | pending / retryable | third failure, or a permanent error | quarantined |
-| quarantined | `putChapter` | throws (blocked) |
+| quarantined, transient, wait elapsed (5 min, doubling, at most 6 h) | `putChapter` | pending, with one attempt left |
+| quarantined, otherwise | `putChapter` | throws (blocked) |
 | quarantined | retry route | cleared |
 | any | chapter complete, or last claim removed | removed |
 | restart | — | claims from transient origins dropped |
@@ -106,6 +107,7 @@ A record is created, gains consumers, and aborts when the last consumer leaves. 
 | From | Event | To |
 |---|---|---|
 | — | first playlist request after admission passes | PREPARING |
+| — | an opening player names its stream while its audio is ready, and capacity is spare (`prestart`) | PREPARING, unclaimed; EVICTED after 30 s without a playlist request |
 | PREPARING | source ready, ffmpeg spawned | ENCODING |
 | ENCODING | `index.m3u8` size > 0 | READY |
 | PREPARING / ENCODING | 60 s timeout, or failure before ready | FAILED + EVICTED; the next poll rebuilds |

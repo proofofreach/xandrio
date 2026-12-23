@@ -539,7 +539,7 @@ async function run() {
       refreshGuideState: async () => {},
       showAudioLoading() {}, cacheBookMeta() {}, chapterResumeLabels: () => [], chapterTotal: () => 0, cleanDisplayText: v => v || '',
       formatDuration: () => '', displayChapterTitle: c => c.title,
-      escapeHTML: v => v, coverPlaceholderSrc: () => 'p', updatePlayerAmbient() {},
+      escapeHTML: v => v, coverPlaceholderSrc: () => 'p', libraryCoverSrc: book => `/api/cover/${book.id}`, updatePlayerAmbient() {},
       getLocalPlaybackCheckpoint: () => null, positionMatchesChapterStructure: () => false,
       normalizeServerPosition: () => null, chooseFreshestPosition: () => null,
       shouldAllowBackwardReconciliation: () => false,

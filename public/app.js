@@ -4,7 +4,7 @@ import { API_BASE, CLIENT_BUILD, apiGet, apiSend, canClaimLegacyOfflineStorage, 
 import { clearPlaybackCheckpoints, readPlaybackCheckpoint, writePlaybackCheckpoint } from './js/playback-checkpoints.mjs';
 import { initLogin, showLoginGate } from './js/views/login.js';
 import { initRouter, navigateTo, syncPlayerHash, clearSheetStack } from './js/router.js';
-import { formatDuration, escapeHTML, cleanDisplayText, isIOSLike, needsReliablePlayback, coverPlaceholderSrc } from './js/util/format.js';
+import { formatDuration, escapeHTML, cleanDisplayText, isIOSLike, needsReliablePlayback, coverPlaceholderSrc, libraryCoverSrc } from './js/util/format.js';
 import { showToast } from './js/ui/toast.js';
 import { initCoverImages } from './js/ui/cover-images.js';
 import { initKeys, onActivate } from './js/ui/keys.js';
@@ -2120,8 +2120,16 @@ function renderBookIdentity(book) {
   // Same book with a loaded cover: keep it (no flash). A different book, or a
   // cover that fell back to the placeholder, loads again.
   if (bookCover.dataset.bookId === id && bookCover.dataset.coverState === 'loaded') return;
-  const coverUrl = `${API_BASE}/api/cover/${encodeURIComponent(id)}`;
+  const coverUrl = libraryCoverSrc(book);
   bookCover.dataset.bookId = id;
+  if (!coverUrl) {
+    bookCover.onload = null;
+    bookCover.onerror = null;
+    bookCover.dataset.coverState = 'placeholder';
+    bookCover.src = coverPlaceholderSrc(book.title);
+    updatePlayerAmbient(null);
+    return;
+  }
   bookCover.dataset.coverState = 'loading';
   bookCover.onload = () => {
     if (bookCover.dataset.bookId === id && bookCover.src === coverUrl) bookCover.dataset.coverState = 'loaded';
@@ -3385,7 +3393,9 @@ function updateMediaSessionMetadata() {
     title: currentBook.title || 'Xandrio',
     artist: [chapterName, currentBook.author].filter(Boolean).join(' · ') || 'Unknown Author',
     album: currentBook.author || currentBook.title || 'Xandrio',
-    artwork: [{ src: `${API_BASE}/api/cover/${encodeURIComponent(currentBook.id)}`, sizes: '512x512', type: 'image/jpeg' }]
+    artwork: libraryCoverSrc(currentBook)
+      ? [{ src: libraryCoverSrc(currentBook), sizes: '512x512', type: 'image/jpeg' }]
+      : []
   });
 }
 

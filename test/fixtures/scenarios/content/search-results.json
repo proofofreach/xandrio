@@ -8,25 +8,14 @@
       "title": "A Treatise on Old Boundaries",
       "authors": [{ "name": "Fairweather, Constance" }],
       "languages": ["en"],
-      "download_count": 4213,
-      "subjects": ["Surveying", "Boundaries", "Public domain"],
-      "summaries": ["A 19th-century public-domain treatise on how towns historically settled boundary disputes."],
-      "formats": {
-        "application/epub+zip": "https://gutendex.com/files/71001/pg71001-images.epub",
-        "image/jpeg": "https://gutendex.com/files/71001/pg71001.cover.medium.jpg"
-      }
+      "subjects": ["Surveying", "Boundaries", "Public domain"]
     },
     {
       "id": 71002,
       "title": "Lighthouses of the Northern Coast",
       "authors": [{ "name": "Marsh, Theodore" }],
       "languages": ["en"],
-      "download_count": 1897,
-      "subjects": ["Lighthouses", "Maritime history"],
-      "summaries": ["A public-domain survey of coastal lighthouses and the keepers who maintained them."],
-      "formats": {
-        "application/epub+zip": "https://gutendex.com/files/71002/pg71002-images.epub"
-      }
+      "subjects": ["Lighthouses", "Maritime history"]
     }
   ],
   "internetArchive": {
