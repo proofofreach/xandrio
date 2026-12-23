@@ -141,6 +141,11 @@ for the tap; any `await` first loses it.
   Rewind applies via a synchronous seek or is deferred — it never reloads a
   nonseekable HLS source, which both closed the activation window and minted a
   server session.
+- iOS drops a paused stream's buffer within minutes. While a stream is paused,
+  iOS clients fetch the current chapter file into memory. If the stream cannot
+  serve the position, Play swaps to that copy and calls `play()` in the same
+  task. The copy is released on chapter change. It is not fetched when automatic
+  downloads are not allowed.
 - Manual recovery **prepares the source before offering Resume**, so the tap only
   plays. A failed preparation offers "Try again" instead of claiming a one-tap
   resume.

@@ -13,7 +13,7 @@ import { initBookmarks, renderBookmarksSection, addBookmarkAtCurrentPosition } f
 import { initOffline, prepareOfflineStorage, renderOfflineState, queuePendingPosition, ensureRollingOfflineWindow, prepareNetworkChapterUrl, hasOfflineBookData, getOfflineBookData, noteServerBookLayout, shouldUseOfflineBookFallback, offlinePlaybackUrl, localChapterSource, markLocalChapterSuspect, classifyLocalChapter, OFFLINE_WORKER_SCRIPT_URL, certifyOfflineWorkerController, offlineWorkerControllerState, offlineWorkInProgress } from './js/features/offline.js';
 import { initPronunciationRepair } from './js/features/pronunciations.js';
 import { initQueueStatus } from './js/features/queue-status.js';
-import { loadClientSettings, getSkipInterval, isSmartRewindEnabled, isRollingOfflineEnabled } from './js/client-settings.js';
+import { loadClientSettings, getSkipInterval, isSmartRewindEnabled, isRollingOfflineEnabled, isPauseKeepAwakeEnabled } from './js/client-settings.js';
 import { initSystemLanguage } from './js/system-language.js';
 import { initLibrary, loadLibrary, cacheBookMeta, getRecentInProgress, getLibraryBook } from './js/views/library.js';
 import { initShell, openUploadSection } from './js/ui/shell.js';
@@ -33,6 +33,7 @@ import { initPlayerUI, refreshPlaybackTimes, setPlaybackBuffering, paintChapterT
 import { findPreferredStartChapterIndex, chapterResumeLabels, chapterTotal } from './js/util/chapter-labels.mjs';
 import { isPlayableChapter, findPlayableChapterIndex, resolvePlayableChapterIndex } from './js/util/chapter-playability.mjs';
 import { applyRewindForResume, createSmartRewindController } from './js/smart-rewind.mjs';
+import { createTrackJumpMemory, createPauseKeepAwake } from './js/lock-screen.mjs';
 import { initListeningQueue, loadListeningQueue, getListeningQueueBooks, addToListeningQueue, advanceListeningQueue, getBookPlaybackSettings, saveBookPlaybackSettings } from './js/features/listening-queue.js';
 import { initDeploymentGuard } from './js/deployment-origin.js';
 import { createClientStalenessMonitor } from './js/client-staleness.mjs';
@@ -559,9 +560,13 @@ function interruptStablePlaybackWindow() {
   stablePlaybackTimer = null;
 }
 
+function automaticDownloadsAllowed() {
+  return currentBookPlaybackSettings.rollingOfflineEnabled ?? isRollingOfflineEnabled();
+}
+
 function scheduleRollingOfflineAfterStablePlayback() {
   if (!window.setTimeout || currentBookOfflineFallback) return;
-  const enabled = currentBookPlaybackSettings.rollingOfflineEnabled ?? isRollingOfflineEnabled();
+  const enabled = automaticDownloadsAllowed();
   if (!enabled || !navigator.onLine) return;
   if (rollingOfflineTimer !== null) window.clearTimeout(rollingOfflineTimer);
   rollingOfflineTimer = window.setTimeout(() => {
@@ -1109,6 +1114,7 @@ function makePlaybackCallbacks() {
     onPlaybackChange: (isPlaying, detail = {}) => {
       updatePlaybackUI(isPlaying);
       if (isPlaying) {
+        pauseKeepAwake.stop();
         checkAutomaticSleepTimer();
         if (detail.reason === 'external') playbackPausedByUser = false;
         setResumePromptVisible(false);
@@ -1170,6 +1176,9 @@ function createSingleFileChapterEngine(options = {}) {
       if (!bookId || bookId !== currentBook?.id || !navigator.onLine) return null;
       return prepareNetworkChapterUrl(bookId, chapterIndex, signal);
     },
+    // Only iOS drops a paused stream's buffer. The copy is an automatic
+    // download, so the listener's choice about those covers it too.
+    shouldHoldPausedChapter: () => isIOSLike() && automaticDownloadsAllowed(),
     resolveServedTier: async (bookId, chapterIndex) => {
       const status = await apiGet(`/api/chunks/${encodeURIComponent(bookId)}/${chapterIndex}/status`);
       return status ? { servedTier: status.servedTier, voiceId: status.voiceId } : null;
@@ -1400,7 +1409,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initListeningQueue({ openBook: resumeBook });
   initSearch({ openBook, navigateTo });
   initSleepTimer({
-    pausePlayback: pausePlaybackForUser,
+    pausePlayback: () => pausePlaybackForUser({ keepAwake: false }),
     getCurrentBook: () => currentBook,
     getCurrentChapter: () => currentChapter,
     getChunkPlayer: () => chunkPlayer,
@@ -3034,7 +3043,10 @@ async function selectChapter(requestedChapter, options = {}) {
 }
 
 async function seekAcrossBook(percent) {
-  const target = getBookSeekTarget(percent);
+  return seekToBookPosition(getBookSeekTarget(percent));
+}
+
+async function seekToBookPosition(target) {
   if (!target || !chunkPlayer) return;
   if (target.chapterIndex === currentChapter) {
     return seekWithinChapter(target.chapterTime, { force: true });
@@ -3426,8 +3438,13 @@ async function resumeNativeSingleFileFromMediaSession() {
   }
 }
 
-function pausePlaybackForUser() {
+const pauseKeepAwake = createPauseKeepAwake({
+  onChange: reason => recordPlaybackEvent({ type: 'pause-keep-awake', reason })
+});
+
+function pausePlaybackForUser({ keepAwake = true } = {}) {
   recordPlaybackEvent({ type: 'pause-intent', chapterIndex: currentChapter });
+  const wasPlaying = Boolean(chunkPlayer?.isPlaying);
   activePlaybackAttempt = null;
   const keepSelection = willResumeChapter();
   resumePauseRevision++;
@@ -3443,12 +3460,62 @@ function pausePlaybackForUser() {
   setResumePromptVisible(false);
   hideAudioLoading();
   setPlaybackReliabilityState('active', 'Paused');
+  // Before updatePlaybackUI: that publishes "paused" over the silent audio.
+  if (keepAwake && wasPlaying && isIOSLike() && isPauseKeepAwakeEnabled()) pauseKeepAwake.start();
+  else if (!keepAwake) pauseKeepAwake.stop();
   updatePlaybackUI(false);
   checkpointPlayback();
   scheduleServerPositionSave();
 }
 
+const trackJumps = createTrackJumpMemory();
+// Previous restarts a chapter that is further in than this, as media apps do.
+const PREVIOUS_RESTARTS_AFTER_SECONDS = 5;
+
+// Track controls on the lock screen and on headphones are easy to press by
+// accident and show no confirmation. The position they leave is remembered.
+async function changeTrackRemotely(direction) {
+  if (!currentBook || !chunkPlayer) return;
+  const bookId = currentBook.id;
+  const chapterIndex = currentChapter;
+  const seconds = chunkPlayer.getCurrentTime?.() || 0;
+  const undo = direction < 0 && !chapterLoadIntent ? trackJumps.undoNext(bookId) : null;
+  if (undo) {
+    trackJumps.clear();
+    await seekToBookPosition({ chapterIndex: undo.chapterIndex, chapterTime: undo.seconds });
+    return;
+  }
+  trackJumps.remember({ bookId, chapterIndex, seconds, direction });
+  if (direction < 0 && !chapterLoadIntent && seconds > PREVIOUS_RESTARTS_AFTER_SECONDS) await seekWithinChapter(0);
+  else changeChapter(direction);
+  if (document.visibilityState === 'visible') offerTrackJumpReturn();
+}
+
+function offerTrackJumpReturn() {
+  const jump = currentBook ? trackJumps.takeOffer(currentBook.id) : null;
+  if (!jump) return;
+  const book = currentBook;
+  showToast('Your place moved from the lock screen or headphones.', '', {
+    key: 'track-jump-return',
+    actionLabel: 'Go back',
+    duration: 10000,
+    onAction: () => {
+      if (currentBook === book) void seekToBookPosition({ chapterIndex: jump.chapterIndex, chapterTime: jump.seconds });
+    }
+  });
+}
+
+// iOS states a fixed distance on its skip buttons and sends it along; the
+// listener's own setting applies where the platform names none.
+function remoteSkipSeconds(details) {
+  const offset = Number(details?.seekOffset);
+  return offset > 0 ? offset : getSkipInterval();
+}
+
 function setupMediaSessionHandlers() {
+  // Narration is ordinary media playback: it ignores the silent switch and is
+  // not mixed under another app.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
   if (!('mediaSession' in navigator)) return;
   const handlers = {
     play: async () => {
@@ -3459,17 +3526,22 @@ function setupMediaSessionHandlers() {
       if (!chunkPlayer) return;
       pausePlaybackForUser();
     },
-    seekbackward: () => skip(-getSkipInterval()),
-    seekforward: () => skip(getSkipInterval()),
-    previoustrack: () => changeChapter(-1),
-    nexttrack: () => changeChapter(1),
+    seekbackward: details => skip(-remoteSkipSeconds(details)),
+    seekforward: details => skip(remoteSkipSeconds(details)),
+    previoustrack: () => changeTrackRemotely(-1),
+    nexttrack: () => changeTrackRemotely(1),
     seekto: async (details) => {
       if (!chunkPlayer || typeof details.seekTime !== 'number') return;
       await seekWithinChapter(details.seekTime);
     }
   };
   Object.entries(handlers).forEach(([action, handler]) => {
-    try { navigator.mediaSession.setActionHandler(action, handler); } catch {}
+    try {
+      navigator.mediaSession.setActionHandler(action, details => {
+        recordPlaybackEvent({ type: 'remote-action', reason: action });
+        return handler(details);
+      });
+    } catch {}
   });
   updatePlaybackUI();
 }
@@ -3500,7 +3572,10 @@ function setupLifecycleHandlers() {
     checkpointPlayback();
     if (document.visibilityState === 'hidden') playbackHealth.flush();
     if (document.visibilityState === 'hidden' && !beaconSavePosition()) savePosition();
-    if (document.visibilityState === 'visible') void prioritizeForegroundBook();
+    if (document.visibilityState === 'visible') {
+      void prioritizeForegroundBook();
+      offerTrackJumpReturn();
+    }
     updatePlaybackUI();
   });
   window.addEventListener('pagehide', () => {

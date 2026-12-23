@@ -548,6 +548,13 @@
                 </span>
                 <input id="smart-rewind-control" class="switch" type="checkbox" role="switch">
               </label>
+              <label class="settings-row settings-row-switch">
+                <span class="settings-label">
+                  <span class="settings-label-text">Keep lock-screen Play ready (experimental)</span>
+                  <span class="settings-label-hint">On iPhone and iPad, Play on the lock screen can stop responding soon after a pause. This keeps Xandrio awake for 10 minutes. It uses some battery.</span>
+                </span>
+                <input id="pause-keep-awake-control" class="switch" type="checkbox" role="switch">
+              </label>
               <div class="settings-row settings-row-stacked">
                 <div class="settings-label">
                   <span class="settings-label-text">Chapter time display</span>
@@ -1714,6 +1721,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=9"></script>
-  <script type="module" src="app.js?v=199"></script>
+  <script type="module" src="app.js?v=202"></script>
 </body>
 </html>
