@@ -209,6 +209,36 @@ function fakeAudio() {
     }
   });
 
+  await test('a native HLS player opens the stream its primed runway named', async () => {
+    for (const { iosLike, offset } of [{ iosLike: true, offset: 45 }, { iosLike: true, offset: 46 }, { iosLike: false, offset: 45 }]) {
+      const audio = fakeAudio();
+      audio.canPlayType = type => type === 'application/vnd.apple.mpegurl' ? 'maybe' : '';
+      const bodies = [];
+      const { player } = makePlayer(audio, {
+        isIOSLike: () => iosLike,
+        getChapterCount: () => 5,
+        preparePlaybackRunway: true,
+        fetch: async (_url, options = {}) => {
+          if (options.method === 'POST') bodies.push(JSON.parse(options.body));
+          return { ok: true, status: 200, json: async () => ({ ready: true, status: 'ready', servedTier: 'instant', voiceId: 'v1' }) };
+        }
+      });
+      player.primeRunway('book1', 2, 45);
+      const load = player.loadChapter('book1', 2, { startOffsetSeconds: offset });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const media = new URL(audio.src, 'https://xandrio.test');
+      const { stream } = bodies[0];
+      if (!iosLike) assert.strictEqual(stream, undefined, 'other transports have no encode to start');
+      else {
+        assert.strictEqual(media.searchParams.get('owner'), stream.owner);
+        assert.strictEqual(media.searchParams.get('session') === stream.session, offset === 45,
+          'only the exact position joins the named stream');
+      }
+      audio.emit('loadedmetadata');
+      await load;
+    }
+  });
+
   await test('runway polls briskly at first so fast engines are not held by the poll interval', async () => {
     const audio = fakeAudio();
     const pollTimes = [];

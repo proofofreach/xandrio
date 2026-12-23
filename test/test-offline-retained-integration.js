@@ -19,8 +19,8 @@ const { createOfflineAudioPackage, sourceVariantKey: sourceKeyForPackage } = req
   process.env.CHATTERBOX_AUTO_START = 'false';
   const book = { id: 'napoleon-fixture', title: 'Napoleon fixture', language: 'en',
     addedAt: '2026-08-01T00:00:00Z', path: path.join(cache, 'napoleon-fixture.epub') };
-  const chapters = [{ text: 'First chapter', title: 'First' }, { empty: true, text: '', title: 'Part' },
-    { text: 'Last chapter', title: 'Last' }];
+  const chapters = [{ text: 'The first chapter has words to narrate.', title: 'First' }, { empty: true, text: '', title: 'Part' },
+    { text: 'The last chapter has words to narrate.', title: 'Last' }];
   await fs.writeFile(book.path, 'source identity fixture');
   await fs.utimes(book.path, new Date(0), new Date(0));
   await fs.writeFile(book.path.replace('.epub', '.chapters.json'), JSON.stringify({ _cacheVersion: 31, chapters }));

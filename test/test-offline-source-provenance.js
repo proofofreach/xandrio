@@ -235,6 +235,30 @@ const sha = bytes => `sha256-${crypto.createHash('sha256').update(bytes).digest(
       resolveShared('stitched.mp3');
       assert.strictEqual(await second, 'stitched.mp3');
 
+      const lookahead = signal => ({
+        claim: { origin: 'playback-lookahead', priority: 'lookahead' }, signal, retired: 0,
+        retire() { this.retired += 1; }
+      });
+      const live = lookahead(new AbortController().signal);
+      const unmanaged = lookahead(undefined);
+      const download = { claim: { origin: 'offline-download', priority: 'download' }, retire() { throw new Error('kept'); } };
+      const shared2 = { consumers: new Set([live, unmanaged, download]) };
+      __test.chapterAudioPrepareJobs.set('shared-book:3:voice', shared2);
+      assert.strictEqual(__test.retireChapterLookahead('shared-book', 3, 'voice'), false,
+        'a look-ahead another listener still wants keeps its claim');
+      assert.strictEqual(unmanaged.retired, 0);
+      shared2.consumers.delete(live);
+      assert.strictEqual(__test.retireChapterLookahead('shared-book', 3, 'voice'), true);
+      assert.strictEqual(unmanaged.retired, 1, 'a request nobody can withdraw ends with the claim');
+      __test.chapterAudioPrepareJobs.delete('shared-book:3:voice');
+      const retiredRecord = {
+        controller: new AbortController(), consumers: new Set(), settled: false, promise: new Promise(() => {})
+      };
+      const retiredWait = __test.consumeChapterPreparation(retiredRecord);
+      [...retiredRecord.consumers][0].retire();
+      await assert.rejects(retiredWait, { name: 'AbortError' });
+      assert.strictEqual(retiredRecord.controller.signal.aborted, true);
+
       const soleController = new AbortController();
       const soleRecord = {
         controller: new AbortController(),
@@ -246,6 +270,20 @@ const sha = bytes => `sha256-${crypto.createHash('sha256').update(bytes).digest(
       soleController.abort(new Error('only caller left'));
       await assert.rejects(sole, error => error.name === 'AbortError');
       assert.strictEqual(soleRecord.controller.signal.aborted, true);
+    });
+
+    await test('chapters with nothing to speak are empty for offline preparation', async () => {
+      const prose = 'This chapter has ordinary narration that a listener can hear. '.repeat(3);
+      const chapters = [
+        { title: 'One', text: prose }, { title: 'Two', text: '* * *' },
+        { title: 'Three', text: prose.repeat(40) }, { title: 'Four', text: '', empty: true }
+      ];
+      const marked = await __test.markUnspeakableChapters('silent-book', { language: 'en' }, chapters);
+      assert.deepStrictEqual(marked.map(chapter => Boolean(chapter.empty)), [false, true, false, true]);
+      assert.strictEqual(chapters[1].empty, undefined, 'the shared chapter objects are not changed');
+      assert.strictEqual(marked[0], chapters[0]);
+      const spoken = [chapters[0], chapters[2]];
+      assert.strictEqual(await __test.markUnspeakableChapters('silent-book', { language: 'en' }, spoken), spoken);
     });
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

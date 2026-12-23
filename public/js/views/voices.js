@@ -99,6 +99,7 @@ let currentVoice = '';
 let defaultVoice = '';
 let bookNarration = null;
 let narrationLoadGeneration = 0;
+let narrationLoad = null;
 let voiceSelectionPending = false;
 let preparationStale = false;
 let unavailableCurrent = null;
@@ -288,9 +289,23 @@ function voicePill(voice) {
   return '';
 }
 
-async function loadBookNarration() {
+// Opening a book asks for its narrator from several places at once; they share
+// one request. A saved choice advances the generation, so a read that started
+// before it can neither be joined nor overwrite it.
+function loadBookNarration() {
   const bookId = deps.getCurrentBook()?.id;
+  if (bookId && narrationLoad?.bookId === bookId && narrationLoad.generation === narrationLoadGeneration) {
+    return narrationLoad.done;
+  }
   const generation = ++narrationLoadGeneration;
+  const load = { bookId, generation, done: readBookNarration(bookId, generation) };
+  narrationLoad = load;
+  const settle = () => { if (narrationLoad === load) narrationLoad = null; };
+  load.done.then(settle, settle);
+  return load.done;
+}
+
+async function readBookNarration(bookId, generation) {
   if (bookNarration?.bookId !== bookId) {
     stopHighQualityPrepPolling();
     premiumBookStatus = null;
@@ -312,11 +327,17 @@ async function loadBookNarration() {
 
 export async function loadVoices() {
   try {
-    const [data] = await Promise.all([apiGet('/api/voices'), loadEngineStatus()]);
+    // The open book's narrator does not depend on the catalog, so it loads
+    // beside it. Without a book, it follows the default the catalog names.
+    const [data] = await Promise.all([
+      apiGet('/api/voices'),
+      loadEngineStatus(),
+      deps.getCurrentBook()?.id ? loadBookNarration() : null
+    ]);
     voices = data.voices;
     defaultVoice = data.current;
     unavailableCurrent = data.unavailableCurrent || null;
-    await loadBookNarration();
+    if (!deps.getCurrentBook()?.id) currentVoice = defaultVoice;
     await loadVoiceCacheStatus();
     renderVoices();
     updatePlayerVoiceStatus();
@@ -343,8 +364,7 @@ function refreshStartingEngine() {
   clearTimeout(engineStatusTimer);
   if (!voices.some(v => providerId(v) === 'moss-nano') || engineStatus?.engines?.['moss-nano']?.up) return;
   engineStatusTimer = setTimeout(async () => {
-    const visible = [...document.querySelectorAll('#voice-list, #player-voice-list')].some(list => list.offsetParent !== null);
-    if (!visible || document.hidden) return;
+    if (!voiceListVisible() || document.hidden) return;
     const previous = JSON.stringify(engineStatus);
     await loadEngineStatus(true);
     if (JSON.stringify(engineStatus) !== previous) {
@@ -373,7 +393,17 @@ function unavailableVoiceMessage() {
     ? `Using ${getVoiceName(unavailableCurrent.fallback)} until it is available.` : 'Choose another voice to listen.');
 }
 
+// The closed voice sheet keeps its layout, so an offsetParent alone would call
+// its list visible.
+function voiceListVisible() {
+  return [...document.querySelectorAll('#voice-list, #player-voice-list')]
+    .some(list => list.offsetParent !== null && !list.closest('[aria-hidden="true"]'));
+}
+
+// Only the voice lists show this, and the server checks every voice's audio to
+// answer it, so a hidden list does not ask. Opening either list loads it.
 async function loadVoiceCacheStatus() {
+  if (!voiceListVisible()) { voiceCache = {}; return; }
   const bookId = deps.getCurrentBook()?.id;
   const chapterIndex = deps.getCurrentChapter();
   if (!bookId || !deps.getChapters()[chapterIndex]) { voiceCache = {}; return; }
@@ -860,6 +890,7 @@ async function changeFallbackPolicy(event) {
   try {
     const saved = await apiSend('POST', `/api/narration/${encodeURIComponent(book.id)}`, { fallbackPolicy: value });
     if (deps.getCurrentBook()?.id !== book.id) return;
+    narrationLoadGeneration++;
     bookNarration = saved;
     const visible = ['hq-prep-choice', 'hq-prep-actions'].map(id => document.getElementById(id)).find(el => el && !el.hidden);
     showInlineConfirmation(visible || event.target, 'Choice saved');
@@ -995,10 +1026,12 @@ async function selectVoice(voiceId, scope = 'book') {
     if (forBook) {
       const saved = await apiSend('POST', `/api/narration/${encodeURIComponent(book.id)}`, { voiceId });
       if (deps.getCurrentBook()?.id !== book.id) return;
+      narrationLoadGeneration++;
       bookNarration = saved;
       currentVoice = saved.voiceId;
     } else {
       await apiSend('POST', '/api/voice', { voiceId });
+      narrationLoadGeneration++;
       defaultVoice = voiceId;
       if (!book || bookNarration?.inherited) currentVoice = voiceId;
     }

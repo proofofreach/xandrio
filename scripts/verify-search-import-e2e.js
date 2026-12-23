@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
 const { createSyntheticImportEpub } = require('./lib/import-benchmark-fixtures');
 
@@ -27,10 +28,13 @@ fs.writeFileSync(path.join(process.env.DATA_DIR, 'settings.json'), JSON.stringif
 // Replace external catalog requests only.
 require('../lib/remote-fetch').requestRemote = async url => {
   const parsed = new URL(url);
-  if (parsed.href === 'https://www.gutenberg.org/ebooks/4.epub') {
+  if (parsed.href === 'https://www.gutenberg.org/ebooks/4.epub3.images') {
     return { response: new Response(fs.readFileSync(path.join(dir, 'english.epub'))), close() {} };
   }
   if (parsed.hostname === 'archive.org') {
+    const query = parsed.searchParams.get('q') || '';
+    if (query.includes('stalled')) return new Promise(() => {});
+    if (query.includes('offline')) throw new Error('Unavailable');
     const title = 'Spanish Edition';
     const identifier = parsed.searchParams.get('q')?.includes('broken') ? 'broken' : 'fixture';
     if (parsed.pathname === '/metadata/broken') throw new Error('No metadata');
@@ -39,14 +43,14 @@ require('../lib/remote-fetch').requestRemote = async url => {
       : { files: [{ name: 'fixture.epub', format: 'EPUB', size: 2097152 }] };
     return { response: Response.json(body), close() {} };
   }
-  if (parsed.hostname !== 'gutendex.com') throw new Error('Network disabled');
-  const query = parsed.searchParams.get('search');
-  if (['stalled', 'cached'].includes(query)) return new Promise(() => {});
-  if (query === 'offline') throw new Error('Unavailable');
-  const results = query === 'Slaugterhouse-Five' ? [] : query === 'Slaughterhouse-Five'
-    ? [edition('en', 5, query, 'Kurt Vonnegut')]
-    : ['fr-CA', '[fre] French', 'fra', 'eng'].map((language, index) => edition(language, index + 1));
-  return { response: Response.json({ results }), close() {} };
+  if (parsed.pathname !== '/cache/epub/feeds/pg_catalog.csv.gz') throw new Error('Network disabled');
+  const rows = [
+    'Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves',
+    ...['fr', 'fr', 'fr', 'en'].map((language, index) =>
+      `${index + 1},Text,2020-01-01,Synthetic Import Benchmark,${language},"Author, Fixture",,,`),
+    '5,Text,2020-01-01,Slaughterhouse-Five,en,"Vonnegut, Kurt, 1922-2007",,,'
+  ];
+  return { response: new Response(zlib.gzipSync(rows.join('\n'))), close() {} };
 };
 const gutenberg = require('../lib/gutenberg');
 const metadata = require('../lib/metadata-service');
@@ -60,16 +64,7 @@ metadata.resolveSearchQueryCorrection = async input => {
   corrections.push(input.query);
   return { title: 'Slaughterhouse-Five', author: 'Kurt Vonnegut', openLibraryWorkKey: '/works/OL1W', language: 'eng' };
 };
-function edition(language, id, title = 'Synthetic Import Benchmark', author = 'Fixture Author') {
-  return { id, title, authors: [{ name: author }], languages: [language],
-    formats: { 'application/epub+zip': 'https://www.gutenberg.org/ebooks/' + id + '.epub' } };
-}
 gutenberg.isEnabled = () => true;
-fs.writeFileSync(path.join(process.env.DATA_DIR, 'gutenberg-cache.json'), JSON.stringify({
-  'fr:cached': { cachedAt: new Date().toISOString(), results: [
-    { hash: 'pg-20', source: 'gutenberg', title: 'Cached Edition', author: 'Fixture Author', format: 'EPUB', language: 'fr' }
-  ] }
-}));
 const server = http.createServer(require('../server').app);
 const checks = [];
 function check(name, passed, observed) {
@@ -86,15 +81,12 @@ async function run() {
     body: JSON.stringify({ query, language, sources: [source] })
   }).then(response => response.json());
 
-  const stalled = await search('stalled', 'en');
-  check('timeout is not a successful empty search or a typo', stalled.sourceStatus?.gutenberg?.ok === false &&
-    !corrections.includes('stalled'), { status: stalled.sourceStatus?.gutenberg, corrections: [...corrections] });
-  const offline = await search('offline', 'en');
-  check('provider errors reach the reader', offline.sourceStatus?.gutenberg?.ok === false &&
-    !corrections.includes('offline'), offline.sourceStatus?.gutenberg);
-  const cached = await search('cached', 'fr');
-  check('timeout keeps cached editions and marks them as cached', cached.works?.length === 1 &&
-    cached.sourceStatus?.gutenberg?.cached, cached.sourceStatus?.gutenberg);
+  const stalled = await search('stalled', 'en', 'internetarchive');
+  check('timeout is not a successful empty search or a typo', stalled.sourceStatus?.internetarchive?.ok === false &&
+    !corrections.includes('stalled'), { status: stalled.sourceStatus?.internetarchive, corrections: [...corrections] });
+  const offline = await search('offline', 'en', 'internetarchive');
+  check('provider errors reach the reader', offline.sourceStatus?.internetarchive?.ok === false &&
+    !corrections.includes('offline'), offline.sourceStatus?.internetarchive);
   const spanish = await search('Spanish Edition', 'es', 'internetarchive');
   check('Archive language spa is Spanish', spanish.works?.[0]?.bestEdition?.language === 'es', spanish.works?.[0]?.bestEdition?.language);
   const broken = await search('broken', 'all', 'internetarchive');
@@ -102,7 +94,7 @@ async function run() {
     broken.sourceStatus?.internetarchive);
   const french = await search('Synthetic Import Benchmark', 'fr');
   const hashes = french.works?.flatMap(work => work.editions.map(item => item.hash)).sort();
-  check('French aliases form one work without English editions', french.works?.length === 1 &&
+  check('French editions form one work without English editions', french.works?.length === 1 &&
     hashes?.join() === 'pg-1,pg-2,pg-3', hashes);
   const corrected = await search('Slaugterhouse-Five', 'all');
   check('all languages permits a validated spelling correction', corrected.works?.[0]?.title === 'Slaughterhouse-Five', corrected.searchCorrection);

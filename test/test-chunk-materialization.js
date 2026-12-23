@@ -329,6 +329,52 @@ async function test(name, fn) {
     }
   });
 
+  await test('a waiting chapter gets back claims that another owner released', async () => {
+    const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xandrio-unclaimed-'));
+    try {
+      const queue = new ControlledQueue();
+      const tts = new ChunkedTTS(cacheDir, queue, {
+        chunkSize: 90,
+        maxMaterializedChunks: 3,
+        chapterLivenessIntervalMs: 10,
+        chapterLivenessRecoveries: 2
+      });
+      tts._fileExists = async () => false;
+      const claim = {
+        priority: 'lookahead', origin: 'playback-lookahead', requestId: null, sessionId: null, chunkIndexes: null
+      };
+      const manifest = await tts.generateChapter('unclaimed-book', 0, longChapter(12), 'en', 'lookahead', {
+        origin: claim.origin
+      });
+      let owners = [claim];
+      const waiting = tts.waitForChapter('unclaimed-book', 0, { claimsProvider: () => owners });
+
+      await tts.releaseClaimsWhere(candidate => candidate.origin === claim.origin);
+      queue.jobs.clear();
+      assert.strictEqual(manifest._generation.claims.length, 0);
+      await waitUntil(() => queue.live().length > 0, 'the remaining owner resumed the chapter');
+      assert.strictEqual(manifest._generation.claims.length, 1);
+      while (!manifest.chunks.every(chunk => chunk.status === 'ready')) {
+        for (const job of queue.live()) queue.complete(job.id);
+        await settle();
+      }
+      await waiting;
+
+      // Without any remaining owner the wait still ends.
+      owners = [];
+      const orphan = await tts.generateChapter('unclaimed-book', 1, longChapter(12), 'en', 'lookahead', {
+        origin: claim.origin
+      });
+      const orphanWait = tts.waitForChapter('unclaimed-book', 1, { claimsProvider: () => owners });
+      await tts.releaseClaimsWhere(candidate => candidate.origin === claim.origin);
+      queue.jobs.clear();
+      await assert.rejects(orphanWait, { code: 'CHAPTER_GENERATION_STRANDED' });
+      assert.strictEqual(orphan._generation.claims.length, 0);
+    } finally {
+      await fs.rm(cacheDir, { recursive: true, force: true });
+    }
+  });
+
   await test('a chapter that cannot be revived fails instead of preparing forever', async () => {
     const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'xandrio-stranded-fail-'));
     try {

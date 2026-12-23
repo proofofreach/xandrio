@@ -1,5 +1,5 @@
-import { API_BASE, apiGet } from '../api.js';
-import { formatDuration, formatTime, escapeHTML, coverImageHTML, isIOSLike, needsReliablePlayback } from '../util/format.js';
+import { apiGet } from '../api.js';
+import { formatDuration, formatTime, escapeHTML, coverImageHTML, coverPlaceholderSrc, libraryCoverSrc, isIOSLike, needsReliablePlayback } from '../util/format.js';
 import { getProgressDisplayMode, setClientSetting } from '../client-settings.js';
 import { bookProgressInfo, normalizedChapterDurations } from './library.js';
 import { registerSheet } from '../ui/sheets.js';
@@ -1375,7 +1375,7 @@ export function syncMiniPlayerInfo() {
   if (titleEl) titleEl.textContent = deps.getCurrentBook().title;
   syncMiniPlayerTimeLeft();
   if (coverEl) {
-    coverEl.src = `${API_BASE}/api/cover/${encodeURIComponent(deps.getCurrentBook().id)}`;
+    coverEl.src = libraryCoverSrc(deps.getCurrentBook()) || coverPlaceholderSrc(deps.getCurrentBook().title);
     coverEl.alt = deps.getCurrentBook().title;
     coverEl.onerror = () => { coverEl.style.display = 'none'; };
     coverEl.onload = () => { coverEl.style.display = 'block'; };
