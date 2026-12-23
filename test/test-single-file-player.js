@@ -239,6 +239,108 @@ function fakeAudio() {
     }
   });
 
+  await test('a warm start buffers the likely book, and only its exact load adopts the stream', async () => {
+    const cases = [
+      { name: 'exact, already buffered', load: ['book1', 2, 45], readyState: 3, warm: true },
+      { name: 'exact, still loading', load: ['book1', 2, 45], readyState: 0, warm: true },
+      { name: 'exact, stream failed before the tap', load: ['book1', 2, 45], readyState: 0, error: { code: 4 }, warm: false },
+      { name: 'other position', load: ['book1', 2, 60], readyState: 3, warm: false },
+      { name: 'other book', load: ['book2', 2, 45], readyState: 3, warm: false },
+      { name: 'downloaded copy', load: ['book1', 2, 45], readyState: 3, standard: true, warm: false }
+    ];
+    for (const item of cases) {
+      const audio = fakeAudio();
+      audio.canPlayType = type => type === 'application/vnd.apple.mpegurl' ? 'maybe' : '';
+      audio.removeAttribute = name => { if (name === 'src') audio.src = ''; };
+      let loads = 0;
+      let plays = 0;
+      audio.load = () => { loads++; };
+      audio.play = async () => { plays++; };
+      const posts = [];
+      const { player } = makePlayer(audio, {
+        isIOSLike: () => true,
+        getChapterCount: () => 5,
+        preparePlaybackRunway: true,
+        fetch: async (url, options = {}) => {
+          if (options.method === 'POST') posts.push(JSON.parse(options.body));
+          return { ok: true, status: 200, json: async () => ({ ready: true, status: 'ready', servedTier: 'instant', voiceId: 'v1' }) };
+        }
+      });
+      assert.strictEqual(await player.warmStart('book1', 2, 45), true, item.name);
+      const warmUrl = audio.src;
+      const media = new URL(warmUrl, 'https://xandrio.test');
+      assert.strictEqual(media.searchParams.get('session'), posts[0].stream.session, 'opens the encode it asked for');
+      assert.strictEqual(media.searchParams.get('tier'), 'instant');
+      assert.strictEqual(player.bookId, null, 'no book is open');
+      assert.strictEqual(plays, 0, 'nothing plays');
+      assert.strictEqual(loads, 1);
+      player.primeRunway('book1', 2, 45);
+      assert.strictEqual(posts.length, 1, 'opening the same position does not prepare it twice');
+
+      audio.readyState = item.readyState;
+      audio.error = item.error || null;
+      player.preferStandardAudio = Boolean(item.standard);
+      const [bookId, chapterIndex, startOffsetSeconds] = item.load;
+      const load = player.loadChapter(bookId, chapterIndex, { startOffsetSeconds });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      if (item.warm) {
+        assert.strictEqual(audio.src, warmUrl, `${item.name}: keeps the buffered stream`);
+        assert.strictEqual(loads, 1, `${item.name}: does not reload it`);
+        assert.strictEqual(posts.length, 1, `${item.name}: no second preparation`);
+      } else {
+        assert.notStrictEqual(audio.src, warmUrl, `${item.name}: opens its own source`);
+      }
+      if (!(item.warm && item.readyState)) audio.emit('loadedmetadata');
+      await load;
+      assert.strictEqual(player._warm, null, item.name);
+      assert.ok(player.ownsReadySource(bookId, chapterIndex), `${item.name}: is ready to play`);
+      if (item.warm) {
+        assert.strictEqual(player.playbackSessionId, posts[0].stream.session);
+        assert.strictEqual(player.getCurrentTime(), 45, 'chapter time starts at the saved position');
+      }
+    }
+  });
+
+  await test('a warm stream that fails after the tap is reopened, and an ignored one is closed', async () => {
+    const make = () => {
+      const audio = fakeAudio();
+      audio.removeAttribute = name => { if (name === 'src') audio.src = ''; };
+      const sources = [];
+      audio.load = () => { sources.push(audio.src); };
+      const { player } = makePlayer(audio, {
+        isIOSLike: () => false,
+        getChapterCount: () => 5,
+        preparePlaybackRunway: true,
+        fetch: async () => ({ ok: true, status: 200, json: async () => ({ ready: true, status: 'ready' }) })
+      });
+      return { audio, sources, player };
+    };
+    const failing = make();
+    failing.audio.readyState = 0;
+    await failing.player.warmStart('book1', 2, 45);
+    const load = failing.player.loadChapter('book1', 2, { startOffsetSeconds: 45 });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    failing.audio.emit('error');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepStrictEqual(failing.sources, [failing.sources[0], failing.sources[0]], 'the same stream is opened again');
+    failing.audio.emit('loadedmetadata');
+    await load;
+    assert.strictEqual(failing.player.isContinuous, true);
+
+    const ignored = make();
+    await ignored.player.warmStart('book1', 2, 45, { keepMs: 5 });
+    assert.notStrictEqual(ignored.audio.src, '');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.strictEqual(ignored.audio.src, '', 'an ignored guess stops using the network');
+
+    const busy = make();
+    const controller = new AbortController();
+    const warming = busy.player.warmStart('book1', 2, 45, { signal: controller.signal });
+    controller.abort();
+    assert.strictEqual(await warming, false);
+    assert.strictEqual(busy.audio.src, '', 'an abandoned guess never touches the element');
+  });
+
   await test('runway polls briskly at first so fast engines are not held by the poll interval', async () => {
     const audio = fakeAudio();
     const pollTimes = [];

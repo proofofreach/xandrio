@@ -430,6 +430,58 @@ const quiet = { log() {}, warn() {} };
     }
   });
 
+  await test('a low disk frees whole-chapter copies before audio that needs narrating again', async () => {
+    const { root, cacheDir } = fixture();
+    const has = name => fs.existsSync(path.join(cacheDir, name));
+    try {
+      for (const book of ['old', 'recent', 'held']) {
+        write(cacheDir, `${book}_tts1111111111_ch0_chunk0.mp3`, 1000, book === 'recent' ? 1 : 30);
+        write(cacheDir, `${book}_tts1111111111_ch0.mp3`, 1000, book === 'recent' ? 1 : 30);
+        write(cacheDir, `${book}_tts1111111111_ch0.mp3.narration-artifact.json`, 10, 30);
+      }
+      // Its chunks are gone, or belong to another voice: this is the only copy.
+      write(cacheDir, 'sole_tts1111111111_ch0.mp3', 1000, 40);
+      write(cacheDir, 'sole_tts2222222222_ch0_chunk0.mp3', 1000, 40);
+      const low = createAudioCacheBudget({
+        cacheDir, now: () => NOW, log: quiet, minFreeBytes: 2000, minFreeRatio: 0,
+        fsp: { ...fs.promises, statfs: async () => ({ blocks: 1e9, bsize: 1, bavail: 1990 }) }
+      });
+      low.retain('held', 0);
+      const result = await low.sweep(); // needs 1010 bytes
+      assert.equal(result.rebuildableRemoved, 1);
+      assert.equal(result.evictedChapters, 0, 'no narrated audio is lost while copies can go');
+      assert.ok(!has('old_tts1111111111_ch0.mp3'));
+      assert.ok(!has('old_tts1111111111_ch0.mp3.narration-artifact.json'));
+      for (const name of ['old_tts1111111111_ch0_chunk0.mp3', 'recent_tts1111111111_ch0.mp3',
+        'held_tts1111111111_ch0.mp3', 'sole_tts1111111111_ch0.mp3']) assert.ok(has(name), name);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test('a scan reads a few files at a time so requests are served in between', async () => {
+    const { root, cacheDir } = fixture();
+    try {
+      for (let index = 0; index < 400; index++) {
+        write(cacheDir, `book_tts1111111111_ch${index}.mp3`, 1, 1);
+        write(cacheDir, `book_narration_artifacts_v1/ch${index}/${'a'.repeat(64)}.mp3`, 1, 1);
+      }
+      let active = 0;
+      let peak = 0;
+      const lstat = async filePath => {
+        peak = Math.max(peak, ++active);
+        try { return await fs.promises.lstat(filePath); } finally { active--; }
+      };
+      const budget = createAudioCacheBudget({ cacheDir, fsp: { ...fakeFs(GIB), lstat }, now: () => NOW, log: quiet });
+      const groups = await budget.scan();
+      assert.equal(groups.length, 400);
+      assert.ok(groups.every(group => group.files.length === 2 && group.artifactDir));
+      assert.ok(peak <= 32, `peak ${peak}`);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   await test('reading a file does not make its chapter look used', async () => {
     const { root, cacheDir } = fixture();
     try {
