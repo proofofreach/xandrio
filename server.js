@@ -1745,7 +1745,10 @@ const audioCacheBudget = createAudioCacheBudget({
   cacheDir: CACHE_DIR,
   usageFile: path.join(DATA_DIR, 'audio-cache-usage.json'),
   jsonStore,
-  workers: () => [chunkedTTS, instantChunkedTTS, bookGuideNarrationTTS, ...premiumVariantTtsWorkers.values()]
+  workers: () => [chunkedTTS, instantChunkedTTS, bookGuideNarrationTTS, ...premiumVariantTtsWorkers.values()],
+  // Every registered voice, including ones the operator currently excludes.
+  currentVariantSegments: () => registeredVoiceEntries()
+    .map(voice => chunkedTTS.variantSegment(getTTSVariantKeyForVoice(voice.id)))
 });
 // Every route that serves or prepares one chapter's audio records its use.
 app.use(createAudioUseRecorder(audioCacheBudget, { isSafeBookId: requestGuardIsSafeBookId }));
@@ -4815,6 +4818,7 @@ chapterRebuildService = createChapterRebuildService({
 });
 registerLibraryBookRoutes(app, {
   coverDisplay: createCoverDisplay({ cacheDir: CACHE_DIR }),
+  onLibraryOpened: () => narrationEngines.warm(getActiveVoice()),
   booksFile: BOOKS_FILE,
   shelvesFile: SHELVES_FILE,
   loadJSON,

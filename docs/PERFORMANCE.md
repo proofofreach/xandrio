@@ -72,6 +72,23 @@ the same six public-domain passages (98.8 s of audio):
   mastering. The queue now releases the engine as soon as the audio arrives;
   at most two passages are mastered at once.
 
+## Idle memory, disk and download size (December 2026)
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Kokoro resident memory, idle (production host) | 3,367 MB | 57 MB |
+| Kokoro resident memory, after eight renders | 2,320 MB | 2,320 MB |
+| App shell download for a new version, compressed | 1,639 KB | 680 KB |
+
+- Unloading changes idle memory only. Size a host for the loaded engine.
+- The first narration after an unload waits for the model. Opening the library
+  sends `POST /warm` so that the wait usually ends before Play.
+- Verification of the fast kernel is kept for the life of the service. A
+  reload skips it, which saves about 7 s on the production CPU.
+- Each narration version renames every cached file. Stitched chapters of old
+  versions are duplicates, and chunks without a verified marker are never
+  reused; `lib/audio-cache-budget.js` deletes both.
+
 ## Rejected Optimizations
 
 - Removing ffmpeg `-ar 24000 -ac 1` from Kokoro WAV-to-MP3 conversion was not measurable: both tested variants averaged ~78ms for a 30s synthetic WAV.

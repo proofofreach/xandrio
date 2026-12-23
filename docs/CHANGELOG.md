@@ -16,6 +16,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Kokoro and MOSS Nano give their memory back after 15 minutes without
+  narration. Kokoro drops from about 1.5 GB or more to about 60 MB. Opening
+  the library starts loading the engine again. Set
+  `KOKORO_IDLE_UNLOAD_SECONDS` or `MOSS_NANO_IDLE_UNLOAD_SECONDS` to `0` to
+  keep a model loaded.
+- The server deletes saved audio that no current narration version can read:
+  seven days after the version changed, or at once when the disk is low.
+  Rendered passages that a new version can reuse stay.
+- Reading a cached file no longer counts as listening to it. A restart used
+  to make the whole audio cache look recently used, so a full disk could not
+  recover for two days.
+- The app downloads about 1 MB less with each update. Icons are now stored
+  near the size at which they are shown.
 - Kokoro narrates about four times faster on a CPU server. Its vocoder runs
   through a small C++ kernel that is compiled for the host at startup and
   checked against PyTorch before use. Without a compiler, the engine runs as

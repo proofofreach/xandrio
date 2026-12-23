@@ -14,12 +14,18 @@ import wave
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'vendor'))
+sys.path.insert(0, str(ROOT.parent / 'm4-server'))
+import engine_idle
+
 MODEL_DIR = Path(os.environ.get('MOSS_NANO_MODEL_DIR', ROOT / 'models')).expanduser()
 VOICES = json.loads((ROOT / 'voices.json').read_text())
 MAX_FRAMES = max(1, min(375, int(os.environ.get('MOSS_NANO_MAX_FRAMES', '375'))))
 DECODE_BATCH = 8
 TIMEOUT = 180
 slot = threading.Lock()
+load_lock = threading.Lock()
+# Unloads the models after this long without synthesis (0 = never).
+idle_clock = engine_idle.IdleClock(engine_idle.idle_seconds('MOSS_NANO_IDLE_UNLOAD_SECONDS'))
 state = {'status': 'starting', 'runtime': None, 'tokenizer': None}
 
 
@@ -73,6 +79,41 @@ def load_runtime():
         state['status'] = 'offline'
 
 
+def ensure_loaded():
+    with load_lock:
+        if state['runtime'] is None and state['status'] in ('starting', 'online'):
+            load_runtime()
+        idle_clock.touch()
+
+
+class Server(ThreadingHTTPServer):
+    """Counts open connections, so an idle restart never cuts one off."""
+
+    def __init__(self, sock):
+        super().__init__(sock.getsockname()[:2], Handler, bind_and_activate=False)
+        self.socket.close()
+        self.socket = sock
+        self.open_connections = 0
+        self.unloading = False
+        self.count_lock = threading.Lock()
+
+    def process_request(self, request, client_address):
+        with self.count_lock:
+            self.open_connections += 1
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):
+        super().shutdown_request(request)
+        with self.count_lock:
+            self.open_connections -= 1
+
+    def unload_when_idle(self):
+        while not (state['runtime'] is not None and idle_clock.expired):
+            time.sleep(idle_clock.poll_seconds)
+        self.unloading = True
+        self.shutdown()
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -92,12 +133,21 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/health':
             ready = state['status'] == 'online'
             return self.json(200 if ready else 503, {'ok': ready, 'status': state['status'], 'device': 'cpu',
-                'busy': slot.locked(), 'voices': [v['id'].split(':')[1] for v in VOICES]})
+                'loaded': state['runtime'] is not None, 'busy': slot.locked(), 'voices': [v['id'].split(':')[1] for v in VOICES]})
         if self.path == '/voices':
             return self.json(200, {'voices': VOICES})
         self.json(404, {'error': 'Not found'})
 
     def do_POST(self):
+        if self.path == '/warm':
+            self.rfile.read(min(16384, max(0, int(self.headers.get('Content-Length') or 0))))
+            loaded = state['runtime'] is not None
+            threading.Thread(target=ensure_loaded, daemon=True).start()
+            return self.json(202, {'loaded': loaded})
+        with idle_clock.busy():
+            self.synthesize()
+
+    def synthesize(self):
         if self.path != '/tts':
             return self.json(404, {'error': 'Not found'})
         try:
@@ -119,6 +169,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, AttributeError):
             self.close_connection = True
             return self.json(400, {'error': 'Invalid synthesis request'})
+        if state['status'] == 'online':
+            ensure_loaded()
         if state['status'] != 'online':
             return self.json(503, {'error': 'Nano is unavailable', 'status': state['status']})
         tokens = state['tokenizer'].encode(text.strip(), out_type=int)
@@ -208,11 +260,24 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    # Yield CPU time to the web process and interactive host work. Four ONNX
-    # threads can still use idle cores; app TTS jobs also share one queue slot.
-    if hasattr(os, 'nice'):
-        os.nice(10)
     host = os.environ.get('MOSS_NANO_HOST', '127.0.0.1')
     port = int(os.environ.get('MOSS_NANO_PORT', '8768'))
-    threading.Thread(target=load_runtime, daemon=True).start()
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    listener, resumed_unloaded = engine_idle.listen(host, port)
+    # Yield CPU time to the web process and interactive host work. Four ONNX
+    # threads can still use idle cores; app TTS jobs also share one queue slot.
+    # The priority survives an unloaded restart, so lower it only once.
+    if hasattr(os, 'nice') and not resumed_unloaded:
+        os.nice(10)
+    if resumed_unloaded:
+        # The models loaded before; they load again with the next request.
+        state['status'] = 'online'
+    else:
+        threading.Thread(target=ensure_loaded, daemon=True).start()
+    server = Server(listener)
+    if idle_clock.seconds:
+        threading.Thread(target=server.unload_when_idle, daemon=True).start()
+    server.serve_forever()
+    while server.unloading and server.open_connections:
+        time.sleep(0.05)
+    if server.unloading:
+        engine_idle.restart_unloaded(listener)

@@ -56,14 +56,32 @@ def _build(directory: str) -> str:
     return output
 
 
+def _built_library() -> str:
+    """Build once per service start: the binary then matches this CPU and source.
+
+    An idle engine restarts in place (engine_idle.py) and keeps its environment,
+    so it finds the library it already built. discard_build() ends that.
+    """
+    directory = os.environ.get("KOKORO_FAST_BUILD_DIR")
+    if not directory or not os.path.isdir(directory):
+        directory = os.environ["KOKORO_FAST_BUILD_DIR"] = tempfile.mkdtemp(prefix="kokoro-fast-")
+    output = os.path.join(directory, "kokoro_fast.so")
+    return output if os.path.exists(output) else _build(directory)
+
+
+def discard_build() -> None:
+    os.environ.pop("KOKORO_FAST_VERIFIED", None)
+    directory = os.environ.pop("KOKORO_FAST_BUILD_DIR", None)
+    if directory:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 def _load():
     prebuilt = os.environ.get("KOKORO_FAST_LIB")
     if prebuilt:
         lib = ctypes.CDLL(prebuilt)
     else:
-        # Rebuilt at each start: the binary always matches this CPU and source.
-        with tempfile.TemporaryDirectory(prefix="kokoro-fast-") as directory:
-            lib = ctypes.CDLL(_build(directory))
+        lib = ctypes.CDLL(_built_library())
     if lib.kf_abi() != ABI:
         raise RuntimeError("library does not match kokoro_fast.py")
     if not lib.kf_parallel():
@@ -220,15 +238,19 @@ def install(model, threads: int) -> dict:
             raise RuntimeError(f"model runs on {model.device.type}")
         lib = _load()
         generator = model.decoder.generator
+        # An unloaded restart keeps this library, CPU and environment. The
+        # comparison it already passed takes longer than loading the weights.
+        verified = os.environ.get("KOKORO_FAST_VERIFIED")
         with torch.no_grad():
-            replacements, worst, checked = [], 0.0, set()
+            replacements, worst, checked = [], float(verified or 0), set()
             for blocks in (generator.resblocks, generator.noise_res):
                 for index, block in enumerate(blocks):
                     fast = _fast_block(lib, block, threads)
                     shape = (block.convs1[0].in_channels, block.convs1[0].kernel_size[0])
-                    for length in (37,) if shape in checked else (37, 1500):
-                        worst = max(worst, _check(block, fast, length))
-                    checked.add(shape)
+                    if not verified:
+                        for length in (37,) if shape in checked else (37, 1500):
+                            worst = max(worst, _check(block, fast, length))
+                        checked.add(shape)
                     replacements.append((blocks, index, fast))
             source = _source_forward(generator.m_source)
             text = _text_encoder_forward(model.text_encoder)
@@ -245,5 +267,6 @@ def install(model, threads: int) -> dict:
     generator.m_source.forward = source
     model.text_encoder.forward = text
     model.predictor.text_encoder.forward = duration
+    os.environ["KOKORO_FAST_VERIFIED"] = repr(worst)
     log.info("Kokoro fast path ready: %d blocks, %d threads, max error %.1e", len(replacements), threads, worst)
     return {"enabled": True, "maxRelativeError": float(f"{worst:.1e}")}

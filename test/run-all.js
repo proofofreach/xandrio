@@ -12,6 +12,7 @@ const tests = [
   'test-processing-judgments-benchmark.js',
   'test-generation-scheduler.js',
   'test-kokoro-fast-kernel.js',
+  'test-engine-idle.js',
   'test-generation-journal-indexes.js',
   'test-book-guide-source.js',
   'test-response-compression.js',

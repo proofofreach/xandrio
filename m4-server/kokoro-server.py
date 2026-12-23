@@ -12,7 +12,11 @@ Run:
 
 POST /tts { "text": "...", "voice": "af_heart", "language": "en" }
      -> WAV audio bytes (24kHz mono)
+POST /warm { "voice": "af_heart" }  loads the model before it is needed
 GET /health
+
+The model is unloaded after KOKORO_IDLE_UNLOAD_SECONDS (default 900, 0 = never)
+without synthesis. See engine_idle.py.
 """
 
 import asyncio
@@ -24,6 +28,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
+import engine_idle
 import kokoro_fast
 
 # Allocator settings only cover memory allocated after this call.
@@ -96,6 +101,10 @@ LANG_MAP = {
 pipelines = {}
 shared_model = None
 acceleration = {"enabled": False, "reason": "model not loaded"}
+idle_clock = engine_idle.IdleClock(engine_idle.idle_seconds("KOKORO_IDLE_UNLOAD_SECONDS"))
+resumed_unloaded = False
+unloading = False
+http_server = None
 _inference_lock = threading.Lock()
 # Inference is serialized, so one long-lived thread runs all of it. A pool gave
 # every worker its own OpenMP team and its own cached tensor memory.
@@ -117,8 +126,25 @@ async def lifespan(_app: FastAPI):
             except Exception:
                 log.exception("Failed to preload Kokoro voice=%s", voice)
 
-    await asyncio.get_running_loop().run_in_executor(_inference_executor, load_all)
+    async def unload_when_idle():
+        global unloading
+        while not (shared_model is not None and idle_clock.expired):
+            await asyncio.sleep(idle_clock.poll_seconds)
+        log.info("No synthesis for %.0fs; unloading the model", idle_clock.seconds)
+        unloading = True
+        http_server.should_exit = True
+
+    # A first start proves that the model loads. A restart after idling must
+    # stay small until somebody listens.
+    if not resumed_unloaded:
+        await asyncio.get_running_loop().run_in_executor(_inference_executor, load_all)
+        idle_clock.touch()
+    watcher = asyncio.create_task(unload_when_idle()) if http_server and idle_clock.seconds else None
     yield
+    if watcher:
+        watcher.cancel()
+    if not unloading:
+        kokoro_fast.discard_build()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -129,6 +155,26 @@ class TTSRequest(BaseModel):
     voice: str = "af_heart"
     language: str = "en"
     format: str = "wav"
+
+
+class WarmRequest(BaseModel):
+    voice: str = "af_heart"
+
+
+@app.post("/warm", status_code=202)
+async def warm(req: WarmRequest):
+    def load():
+        try:
+            with idle_clock.busy():
+                _get_pipeline(_language_for_voice(req.voice)).load_voice(req.voice)
+        except Exception:
+            log.exception("Failed to warm Kokoro voice=%s", req.voice)
+
+    loaded = shared_model is not None
+    idle_clock.touch()
+    if not loaded:
+        _inference_executor.submit(load)
+    return {"loaded": loaded}
 
 
 @app.get("/health")
@@ -145,6 +191,8 @@ def health():
         "formats": ["wav", "mp3"],
         "device": str(_get_model().device) if shared_model is not None else DEVICE or "cpu",
         "torchThreads": TORCH_THREADS or "torch-default",
+        "loaded": shared_model is not None,
+        "idleUnloadSeconds": idle_clock.seconds,
         "acceleration": acceleration,
     }
 
@@ -264,14 +312,15 @@ async def synthesize(req: TTSRequest):
         raise HTTPException(400, "Empty text")
 
     try:
-        audio_bytes, media_type = await asyncio.get_running_loop().run_in_executor(
-            _inference_executor,
-            _run_inference,
-            req.text,
-            req.voice,
-            req.language,
-            req.format,
-        )
+        with idle_clock.busy():
+            audio_bytes, media_type = await asyncio.get_running_loop().run_in_executor(
+                _inference_executor,
+                _run_inference,
+                req.text,
+                req.voice,
+                req.language,
+                req.format,
+            )
     except ValueError as err:
         raise HTTPException(400, str(err)) from err
     except Exception as err:
@@ -287,4 +336,15 @@ async def synthesize(req: TTSRequest):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host=HOST, port=PORT, log_level="info")
+    listener, resumed_unloaded = engine_idle.listen(HOST, PORT)
+    # uvicorn closes the socket it is given; the duplicate keeps the port open.
+    handover = listener.dup()
+    http_server = uvicorn.Server(uvicorn.Config(app, log_level="info"))
+    try:
+        http_server.run(sockets=[listener])
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    if not http_server.started:
+        raise SystemExit(3)
+    if unloading:
+        engine_idle.restart_unloaded(handover)
