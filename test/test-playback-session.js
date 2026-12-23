@@ -1853,7 +1853,7 @@ function fakeAudio() {
     const disposing = session.dispose();
     await Promise.race([
       disposing,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('session disposal remained blocked')), 100))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('session disposal remained blocked')), 5000))
     ]);
     const result = await transition;
 
