@@ -1928,10 +1928,11 @@ function chapterPreparationAbortError(signal) {
 
 function consumeChapterPreparation(record, signal, setup = async () => {}, claim = null) {
   if (signal?.aborted) return Promise.reject(chapterPreparationAbortError(signal));
-  const token = { claim, signal };
+  const token = { claim, signal, retire: null };
   record.consumers.add(token);
   let removeAbort = () => {};
   const aborted = new Promise((_, reject) => {
+    token.retire = () => reject(chapterPreparationAbortError());
     if (!signal) return;
     const onAbort = () => reject(chapterPreparationAbortError(signal));
     signal.addEventListener('abort', onAbort, { once: true });
@@ -1945,6 +1946,33 @@ function consumeChapterPreparation(record, signal, setup = async () => {}, claim
       record.controller.abort(chapterPreparationAbortError(signal));
     }
   });
+}
+
+function isLookaheadConsumer({ claim }) {
+  return claim?.origin === GENERATION_ORIGIN.PLAYBACK_LOOKAHEAD
+    && claim.priority === GENERATION_PRIORITY.LOOKAHEAD;
+}
+
+/**
+ * Give up look-ahead on one chapter unless a listener still wants it.
+ *
+ * Every look-ahead request for a chapter carries the same claim, so releasing
+ * the claim takes the work from all of them. Requests with a signal are
+ * managed: their owner aborts them when it loses interest, so a live one means
+ * the claim must stay. Requests without a signal cannot be withdrawn by their
+ * caller; they end here together with the claim. Leaving one behind kept a job
+ * open that nothing owned, which failed later as a stalled chapter.
+ *
+ * Returns whether the claim may be released.
+ */
+function retireChapterLookahead(bookId, chapterIndex, variantKey) {
+  const key = `${bookId}:${chapterIndex}:${variantKey}`;
+  const lookahead = [chapterAudioPrepareJobs, cleanChapterAudioPrepareJobs]
+    .flatMap(jobs => [...(jobs.get(key)?.consumers || [])])
+    .filter(isLookaheadConsumer);
+  if (lookahead.some(({ signal }) => signal && !signal.aborted)) return false;
+  for (const consumer of lookahead) consumer.retire?.();
+  return true;
 }
 
 function closeImportJobSubscribers(job) {
@@ -2148,6 +2176,10 @@ async function ensureChapterAudioPrepared(bookId, chapterIndex, options = {}) {
   const record = { controller, consumers: new Set(), settled: false, promise: null, assemble, tts };
   jobs.set(key, record);
   const jobSignal = controller.signal;
+  const claimsProvider = () => [...record.consumers]
+    .filter(owner => !owner.signal?.aborted)
+    .map(owner => owner.claim)
+    .filter(Boolean);
   const throwIfJobAborted = () => {
     if (jobSignal.aborted) throw chapterPreparationAbortError(jobSignal);
   };
@@ -2189,7 +2221,7 @@ async function ensureChapterAudioPrepared(bookId, chapterIndex, options = {}) {
         sessionId: options.sessionId || null,
         chunkIndexes: playbackChunkIndexes,
         signal: jobSignal,
-        claimsProvider: () => [...record.consumers].filter(owner => !owner.signal?.aborted).map(owner => owner.claim).filter(Boolean)
+        claimsProvider
       });
     } else {
       throwIfJobAborted();
@@ -2213,7 +2245,7 @@ async function ensureChapterAudioPrepared(bookId, chapterIndex, options = {}) {
       });
     }
 
-    await tts.waitForChapter(bookId, chapterIndex, { signal: jobSignal });
+    await tts.waitForChapter(bookId, chapterIndex, { signal: jobSignal, claimsProvider });
     throwIfJobAborted();
 
     const refreshed = tts.getChapterManifest(bookId, chapterIndex) || manifest;
@@ -2548,7 +2580,11 @@ const playbackOrchestrator = createPlaybackOrchestrator({
     }
     return { book, chapter, chapters };
   },
-  onBackgroundError: (error, context) => console.error(`Look-ahead generation failed for chapter ${context.chapterIndex}:`, error)
+  onBackgroundError: (error, context) => {
+    // The listener moved on; nothing failed.
+    if (error?.name === 'AbortError') return;
+    console.error(`Look-ahead generation failed for chapter ${context.chapterIndex}:`, error);
+  }
 });
 
 const playbackPrefetch = createPlaybackPrefetchCoordinator({
@@ -2570,7 +2606,9 @@ const playbackPrefetch = createPlaybackPrefetchCoordinator({
     signal: request.signal
   }),
   cancelChapters: async request => {
-    const chapterIndexes = new Set(request.chapterIndexes);
+    const chapterIndexes = new Set(request.chapterIndexes.filter(chapterIndex =>
+      retireChapterLookahead(request.bookId, chapterIndex, request.variantKey)));
+    if (chapterIndexes.size === 0) return 0;
     const cancelled = await releaseGenerationClaimsWhere(claim =>
       claim.origin === GENERATION_ORIGIN.PLAYBACK_LOOKAHEAD &&
       claim.priority === GENERATION_PRIORITY.LOOKAHEAD &&
@@ -2583,7 +2621,7 @@ const playbackPrefetch = createPlaybackPrefetchCoordinator({
       variantKey: request.variantKey,
       origin: GENERATION_ORIGIN.PLAYBACK_LOOKAHEAD,
       priority: GENERATION_PRIORITY.LOOKAHEAD,
-      chapterIndexes: request.chapterIndexes
+      chapterIndexes: [...chapterIndexes]
     });
     return cancelled;
   },
@@ -4119,10 +4157,51 @@ async function getOfflineBookChapters(bookId) {
     error.statusCode = 404;
     throw error;
   }
-  return {
-    book,
-    chapters: await getChaptersCached(book.path)
-  };
+  return { book, chapters: await markUnspeakableChapters(bookId, book, await getChaptersCached(book.path)) };
+}
+
+// Long text with this many words always yields speech, so it needs no check.
+const SPEAKABLE_WITHOUT_CHECK_CHARS = 2000;
+const TWENTY_WORDS = /(?:\p{L}{2,}\P{L}+){20}/u;
+const unspeakableChapterIndexes = new WeakMap();
+
+/**
+ * Chapters whose text has nothing to speak (a page number, a row of symbols)
+ * are `empty` to every offline reader, as playback already skips them. Without
+ * this one such chapter failed the whole book's preparation on every attempt.
+ * The cached chapter objects are shared, so marked chapters are copies.
+ */
+async function markUnspeakableChapters(bookId, book, chapters) {
+  const candidates = chapters.flatMap((chapter, index) => {
+    const text = String(chapter?.text || '');
+    if (chapter?.empty) return [];
+    if (text.length >= SPEAKABLE_WITHOUT_CHECK_CHARS && TWENTY_WORDS.test(text)) return [];
+    return [index];
+  });
+  if (candidates.length === 0) return chapters;
+  const voice = voiceForTier('active', bookId);
+  const rules = effectiveRules(await loadJSON(PRONUNCIATIONS_FILE, {}), bookId);
+  const key = JSON.stringify([bookId, voice, book.language || 'en', rules]);
+  let known = unspeakableChapterIndexes.get(chapters);
+  if (known?.key !== key) {
+    const worker = fixedNarrationWorker(voice);
+    known = { key, indexes: (async () => {
+      const silent = new Set();
+      for (const index of candidates) {
+        if (!await worker.hasSpeakableText(bookId, index, chapters[index].text || '', book.language || 'en')) silent.add(index);
+      }
+      return silent;
+    })() };
+    unspeakableChapterIndexes.set(chapters, known);
+    // A failed check must not answer later requests.
+    known.indexes.catch(() => {
+      if (unspeakableChapterIndexes.get(chapters) === known) unspeakableChapterIndexes.delete(chapters);
+    });
+  }
+  const silent = await known.indexes;
+  return silent.size === 0
+    ? chapters
+    : chapters.map((chapter, index) => silent.has(index) ? { ...chapter, empty: true } : chapter);
 }
 
 const offlineAudioPackage = createOfflineAudioPackage({ cacheDir: CACHE_DIR });
@@ -5693,6 +5772,9 @@ app.post('/api/validate/:bookId', async (req, res) => {
 
 module.exports.app = app;
 module.exports.__test = {
+  chapterAudioPrepareJobs,
+  retireChapterLookahead,
+  markUnspeakableChapters,
   buildPdfPageGroups: pdfExtractionTestHooks.buildPdfPageGroups,
   resolveNarrationContext,
   dropExcludedBookPins,

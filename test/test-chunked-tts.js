@@ -695,6 +695,35 @@ trackAsyncTest('Transient generation recovery', (async () => {
       .find(job => job.bookId === 'transient-book');
     assertEqual(transientQuarantine.attempts, 3, 'Transient retry budget is persisted and exhausted');
     assertEqual(transientQuarantine.failureKind, 'transient', 'Quarantine retains failure classification');
+
+    let clock = transientQuarantine.lastFailureAt;
+    const later = new GenerationJournal(path.join(tmpDir, 'journal.json'), { now: () => clock });
+    const intent = { bookId: 'transient-book', chapterIndex: 0, variantKey: 'transient-v1', text: transientText };
+    const blocked = () => later.putChapter(intent).then(() => false, error => error.code === 'GENERATION_QUARANTINED');
+    const probe = async () => {
+      assertEqual(await blocked(), false, 'A transient quarantine ends after its cooldown');
+      return later.recordChapterFailure('transient-book', 0, 'transient-v1', { error: new Error('still down') });
+    };
+    clock += 4 * 60 * 1000;
+    assert(await blocked(), 'A transient quarantine holds during its cooldown');
+    clock += 2 * 60 * 1000;
+    assertEqual((await later.listQuarantinedChapters()).some(job => job.bookId === 'transient-book'), false,
+      'A finished cooldown is not reported as quarantine');
+    const second = await probe();
+    assert(second.exhausted, 'One failed probe quarantines the chapter again');
+    assertEqual(second.quarantines, 2, 'Repeated quarantines are counted');
+    clock += 6 * 60 * 1000;
+    assert(await blocked(), 'The second cooldown is longer');
+    clock += 5 * 60 * 1000;
+    await probe();
+    clock += 7 * 24 * 60 * 60 * 1000;
+    assertEqual(await blocked(), false, 'The cooldown is capped');
+    await later.removeChapter('transient-book', 0, 'transient-v1');
+    await journal.recordChapterFailure('permanent-book', 0, 'permanent-v1', { error: new Error('no'), permanent: true });
+    const permanentBlocked = await later.putChapter({
+      bookId: 'permanent-book', chapterIndex: 0, variantKey: 'permanent-v1', text: 'Permanent.'
+    }).then(() => false, error => error.code === 'GENERATION_QUARANTINED');
+    assert(permanentBlocked, 'A permanent quarantine never expires on its own');
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }
