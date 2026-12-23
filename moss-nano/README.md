@@ -79,6 +79,11 @@ limit with no swap; an earlier complete run measured 1.27 GiB peak cgroup memory
 This is a short-book result, not a multi-hour audiobook stress test. Prepare
 ahead for 1.5× or 2× listening. No larger server is required for this integration.
 
+After 15 minutes without synthesis the worker replaces itself with an unloaded
+process on the same PID and socket. `MOSS_NANO_IDLE_UNLOAD_SECONDS` changes the
+delay; `0` keeps the models loaded. `/health` reports `loaded`, and `POST /warm`
+loads the models ahead of a request.
+
 The worker loads four ONNX graphs, disables idle thread-pool spinning, and
 incrementally decodes eight frames at a time. It writes anonymous temporary
 48 kHz stereo PCM, then the app masters to 24 kHz mono MP3 (or the configured
