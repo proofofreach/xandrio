@@ -27,6 +27,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reading a cached file no longer counts as listening to it. A restart used
   to make the whole audio cache look recently used, so a full disk could not
   recover for two days.
+- The book you will probably continue starts almost at once. When the library
+  opens, the app loads that book's details and the first seconds of audio at
+  the saved position. In an iPhone simulator with a 150 ms network delay, the
+  time from tap to sound fell from about 1.2 s to 0.3 s. The app does not do
+  this when automatic downloads are off.
+- Opening the app no longer loads the library, positions and covers twice after
+  a recent import.
+- When the server disk is low, it first deletes whole-chapter files that it can
+  rebuild from saved passages in seconds. Audio that needs narration again goes
+  last. The cleanup also reads a few files at a time, so it no longer pauses
+  the server for two to three seconds.
 - The app downloads about 1 MB less with each update. Icons are now stored
   near the size at which they are shown.
 - Kokoro narrates about four times faster on a CPU server. Its vocoder runs

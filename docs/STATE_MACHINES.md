@@ -166,7 +166,7 @@ A write is rejected in two cases:
 | Playback health (`playback-health.js`) | daily counters per platform, 35-day retention |
 | Premium prep | generating, paused, engineOffline, ready, error, idle, userPaused or disabled, plus `desiredState` |
 | Artifact provenance | null, legacy-unverified, verified or invalid |
-| Cache eviction | 48 h protection; skipped while the manifest is loaded |
+| Cache eviction | 48 h protection; skipped while the manifest is loaded. Whole-chapter copies that chunks can rebuild go first, then whole chapters |
 
 ---
 
@@ -176,6 +176,9 @@ A write is rejected in two cases:
 
 | From | Event | To |
 |---|---|---|
+| no book, no source | `warmStart` after the first library render: the server says the likely position is ready | warm: `src` set and buffering, no `bookId`, nothing plays or is reported |
+| warm | `loadChapter` for exactly that book, chapter and offset | loading, on the same source; a failure opens it once more, then the finite chapter |
+| warm | any other load, 2 min, a hidden page, or a screen other than the library or player | source removed |
 | any | `loadChapter` | loading (`gen++`, ready source cleared, `_pendingChapterTime` set) |
 | loading | metadata or canplay | ready (`_commitReadySource`, `_pendingChapterTime` cleared) |
 | loading | runway or media error | failed (the error carries `chapterIndex` and `chapterTime`) |

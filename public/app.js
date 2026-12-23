@@ -10,7 +10,7 @@ import { initCoverImages } from './js/ui/cover-images.js';
 import { initKeys, onActivate } from './js/ui/keys.js';
 import { registerSheet } from './js/ui/sheets.js';
 import { initBookmarks, renderBookmarksSection, addBookmarkAtCurrentPosition } from './js/features/bookmarks.js';
-import { initOffline, prepareOfflineStorage, renderOfflineState, queuePendingPosition, ensureRollingOfflineWindow, prepareNetworkChapterUrl, hasOfflineBookData, getOfflineBookData, noteServerBookLayout, shouldUseOfflineBookFallback, offlinePlaybackUrl, localChapterSource, markLocalChapterSuspect, classifyLocalChapter, OFFLINE_WORKER_SCRIPT_URL, certifyOfflineWorkerController, offlineWorkerControllerState, offlineWorkInProgress } from './js/features/offline.js';
+import { initOffline, prepareOfflineStorage, renderOfflineState, queuePendingPosition, ensureRollingOfflineWindow, prepareNetworkChapterUrl, hasOfflineBookData, isBookDownloadedForOffline, getOfflineBookData, noteServerBookLayout, shouldUseOfflineBookFallback, offlinePlaybackUrl, localChapterSource, markLocalChapterSuspect, classifyLocalChapter, OFFLINE_WORKER_SCRIPT_URL, certifyOfflineWorkerController, offlineWorkerControllerState, offlineWorkInProgress } from './js/features/offline.js';
 import { initPronunciationRepair } from './js/features/pronunciations.js';
 import { initQueueStatus } from './js/features/queue-status.js';
 import { loadClientSettings, getSkipInterval, isSmartRewindEnabled, isRollingOfflineEnabled, isPauseKeepAwakeEnabled } from './js/client-settings.js';
@@ -19,6 +19,7 @@ import { initLibrary, loadLibrary, cacheBookMeta, getRecentInProgress, getLibrar
 import { initShell, openUploadSection } from './js/ui/shell.js';
 import { initSearch } from './js/views/search.js';
 import { initImportActivity } from './js/features/import-activity.js';
+import { createWarmStart } from './js/features/warm-start.js';
 import { initSettings } from './js/views/settings.js';
 import { initStats } from './js/views/stats.js';
 import { initBookGuide, openBookGuide, refreshGuideState } from './js/views/book-guide.js';
@@ -1464,7 +1465,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     showAudioLoading,
     hideAudioLoading
   });
-  loadLibrary();
+  warmStart = createWarmStart({
+    getPlayer: () => chunkedPlayer,
+    isIdle: () => !currentBook && !openingBookId && navigator.onLine && automaticDownloadsAllowed(),
+    getLikelyBook: likelyResumePoint,
+    getLibraryBook,
+    fetchDetails: (bookId, signal) => apiGet(`/api/book/${encodeURIComponent(bookId)}?playback=1`, { signal, timeoutMs: 6000 })
+  });
+  const initialLibrary = loadLibrary();
   setupEventListeners();
   setupLifecycleHandlers();
   setupMediaSessionHandlers();
@@ -1490,7 +1498,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Search can start early, but a restored import's Open button needs the
   // player, shell and router ready to handle the first click together.
-  initImportActivity({ openBook, loadLibrary });
+  initImportActivity({
+    openBook,
+    loadLibrary,
+    libraryHasBook: async bookId => {
+      await initialLibrary?.catch(() => {});
+      return Boolean(getLibraryBook(bookId));
+    }
+  });
 
   initBookmarks({
     containerId: 'chapter-sheet-bookmarks',
@@ -2241,6 +2256,25 @@ async function clearDeletedBookFromPlayer(bookId) {
   updatePlaybackUI(false);
 }
 
+// Opens the book most likely to be resumed ahead of the tap (warm-start.js).
+let warmStart = null;
+
+/** The position openBook would restore for the book at the top of Continue. */
+function likelyResumePoint() {
+  const [recent] = getRecentInProgress(1);
+  if (!recent) return null;
+  const bookId = String(recent.book.id);
+  const position = chooseFreshestPosition(getLocalPlaybackCheckpoint(bookId), normalizeServerPosition(recent.position));
+  if (!Number.isInteger(position?.chapterIndex) || position.finished) return null;
+  return {
+    bookId,
+    chapterIndex: position.chapterIndex,
+    startOffsetSeconds: checkpointSeconds(position),
+    // A downloaded chapter plays from this device.
+    streams: !isBookDownloadedForOffline(bookId, position.chapterIndex)
+  };
+}
+
 // Player Functions
 let openBookToken = 0;
 let openingBookId = null;
@@ -2255,6 +2289,7 @@ window.addEventListener('xandrio:signedout', event => {
   clearPlaybackCheckpoints(event.detail?.scope);
 });
 window.addEventListener('xandrio:authscopechange', () => {
+  warmStart?.release();
   cancelPendingBookOpen();
   openBookToken++;
   loadChapterToken++;
@@ -2336,6 +2371,7 @@ async function resumeBook(bookId, { navigationReady = null } = {}) {
 
 async function openBook(bookId, { attempt = null } = {}) {
   cancelPendingBookOpen();
+  const detailsAhead = warmStart?.claim(bookId);
   const token = ++openBookToken;
   const openStartedAt = telemetryNow();
   telemetryMark('book:open', { id: String(bookId), token, urgent: true });
@@ -2372,14 +2408,14 @@ async function openBook(bookId, { attempt = null } = {}) {
     const offlineDataAvailable = hasOfflineBookData(bookId);
     // Usually this device was the last to play the book, so the server can
     // check that position's audio while the reads above are on their way.
-    const likelyPosition = offlineDataAvailable || !navigator.onLine ? null : getLocalPlaybackCheckpoint(bookId);
-    if (likelyPosition && !likelyPosition.finished) {
+    const likelyPosition = navigator.onLine ? getLocalPlaybackCheckpoint(bookId) : null;
+    if (likelyPosition && !likelyPosition.finished && !isBookDownloadedForOffline(bookId, likelyPosition.chapterIndex)) {
       chunkedPlayer?.primeRunway?.(bookId, likelyPosition.chapterIndex, checkpointSeconds(likelyPosition), controller.signal);
     }
     let data;
     let usedOfflineFallback = false;
     try {
-      data = await apiGet(`/api/book/${encodeURIComponent(bookId)}?playback=1`, {
+      data = (detailsAhead && await detailsAhead) || await apiGet(`/api/book/${encodeURIComponent(bookId)}?playback=1`, {
         signal: controller.signal,
         timeoutMs: offlineDataAvailable ? 1500 : 6000
       });

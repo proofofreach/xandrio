@@ -33,6 +33,7 @@ const STALL_PROBE_INTERVAL_MS = 2000;
 // asked for at the fastest selectable speed, so "ready" holds at any speed.
 const PRIMED_RUNWAY_MAX_AGE_MS = 10000;
 const PRIMED_RUNWAY_PLAYBACK_RATE = 3;
+const WARM_START_KEEP_MS = 2 * 60 * 1000;
 // Comfortably longer than any legitimate rebuffer, because the recovery this
 // arms is a reload. The server-side runway gate (lib/routes/playback-routes.js)
 // means a stream is only opened once its audio exists, so a freeze this long is
@@ -286,6 +287,8 @@ export class SingleFileChapterPlayer {
     this._playsHeldChapter = false;
     // One early runway request, see primeRunway.
     this._primedRunway = null;
+    // A stream opened before the listener chose its book, see warmStart.
+    this._warm = null;
     // Object URL currently assigned to the media element, so it can be revoked
     // once the element has moved on from it.
     this._activeObjectUrl = null;
@@ -386,6 +389,9 @@ export class SingleFileChapterPlayer {
         this.getContinuousEndChapter(bookId, chapterIndex),
         chapterIndex
       );
+    const warm = this._takeWarm({
+      bookId, chapterIndex, startOffsetSeconds, endChapterIndex: this.endChapterIndex, pinned: Boolean(options.servedTier)
+    });
     this._timelineDurations.clear();
     this.currentChunk = 0;
     this.totalChunks = 1;
@@ -427,7 +433,7 @@ export class SingleFileChapterPlayer {
     if (!this.preferStandardAudio && this.preparePlaybackRunway && this.fetch) {
       this.onWaiting?.('Preparing uninterrupted audio…');
       try {
-        const runway = await this._waitForPlaybackRunway({
+        const runway = warm?.answer || await this._waitForPlaybackRunway({
           encodedBookId,
           chapterIndex,
           tierQuery,
@@ -470,14 +476,19 @@ export class SingleFileChapterPlayer {
     const sourceCandidates = this.preferStandardAudio
       ? [{ url: standardUrl, continuous: false }]
       : [
-          ...continuousCandidates,
+          // A warm stream that fails is opened again before giving up on it.
+          ...continuousCandidates.flatMap(candidate => (
+            warm?.url === candidate.url ? [{ ...candidate, warm: true }, candidate] : [candidate]
+          )),
           { url: `${standardUrl}${tierQuery}`, continuous: false }
         ];
     let lastError = null;
     try {
       for (const candidate of sourceCandidates) {
         if (gen !== this._generation) return;
-        const wait = waitForMediaEvents(this.audio, {
+        // A warm stream may have announced itself before anyone listened.
+        const alreadyLoaded = candidate.warm && this.audio.readyState >= 1;
+        const wait = alreadyLoaded ? { promise: Promise.resolve(), cancel() {} } : waitForMediaEvents(this.audio, {
           resolveEvents: ['loadedmetadata', 'canplay'],
           rejectEvents: ['error'],
           timeoutMs: this.loadTimeoutMs,
@@ -490,15 +501,16 @@ export class SingleFileChapterPlayer {
           cancelledError: () => new LifecycleCancelledError('Chapter load cancelled')
         });
         this._loadWait = wait;
-        this.audio.src = candidate.url;
+        if (!candidate.warm) this.audio.src = candidate.url;
         // The element has let go of the pre-warmed blob it may have been
         // playing; holding the object URL any longer only pins its memory.
         this._revokeObjectUrl(this._activeObjectUrl);
         this._emitDiagnostic('source-load', {
-          sourceKind: candidate.continuous ? 'continuous' : 'chapter'
+          sourceKind: candidate.continuous ? 'continuous' : 'chapter',
+          ...(candidate.warm ? { reason: 'warm' } : {})
         });
         try {
-          this.audio.load();
+          if (!candidate.warm) this.audio.load();
           this._applyPlaybackRate();
           await wait.promise;
           // WebKit and Chromium can reset the effective rate while committing
@@ -742,9 +754,9 @@ export class SingleFileChapterPlayer {
     }
   }
 
-  _attemptKey(transport, chapterIndex, tierQuery, endChapterIndex, startOffset) {
+  _attemptKey(transport, chapterIndex, tierQuery, endChapterIndex, startOffset, bookId = this.bookId) {
     return JSON.stringify([
-      transport, this.bookId, chapterIndex, tierQuery, endChapterIndex ?? 'book', startOffset || 0
+      transport, String(bookId), chapterIndex, tierQuery, endChapterIndex ?? 'book', startOffset || 0
     ]);
   }
 
@@ -797,6 +809,11 @@ export class SingleFileChapterPlayer {
    */
   primeRunway(bookId, chapterIndex, startOffsetSeconds, signal = undefined) {
     if (!this.fetch || !this.preparePlaybackRunway || this.preferStandardAudio) return;
+    // The warm start already asked for exactly this position.
+    const same = known => known && known.bookId === String(bookId) && known.chapterIndex === chapterIndex
+      && known.startOffsetSeconds === startOffsetSeconds;
+    if (same(this._warm)
+      || (same(this._primedRunway) && this.now() - this._primedRunway.at < PRIMED_RUNWAY_MAX_AGE_MS / 2)) return;
     const url = `/api/chunks/${encodeURIComponent(bookId)}/${chapterIndex}/prepare-chapter-audio`
       + `?purpose=playback-runway&offsetSeconds=${startOffsetSeconds}&playbackRate=${PRIMED_RUNWAY_PLAYBACK_RATE}`;
     // Naming the stream lets the server start its encode with this answer.
@@ -817,6 +834,78 @@ export class SingleFileChapterPlayer {
       return response.ok ? response.json() : null;
     })().catch(() => null);
     this._primedRunway = { bookId: String(bookId), chapterIndex, startOffsetSeconds, at: this.now(), sessionId, answer };
+  }
+
+  /**
+   * Open the stream of the book this listener will probably resume, while the
+   * player holds no book. The element buffers in silence, so the tap that
+   * opens that book at that position plays from memory. Only a guess: any
+   * other load replaces it, it changes no player state and reports nothing,
+   * and it closes by itself so an ignored guess stops using the network.
+   */
+  async warmStart(bookId, chapterIndex, startOffsetSeconds, { signal, keepMs = WARM_START_KEEP_MS } = {}) {
+    const idle = () => !signal?.aborted && !this.bookId && !this._isLoading && !this._warm
+      && !this.preferStandardAudio && !this.audio.src;
+    if (!idle()) return false;
+    this.primeRunway(bookId, chapterIndex, startOffsetSeconds, signal);
+    const primed = this._primedRunway;
+    const answer = await primed?.answer;
+    if (answer?.ready !== true || this._primedRunway !== primed || !idle()) return false;
+    const tierQuery = answer.servedTier === 'instant' || answer.servedTier === 'premium'
+      ? this._narrationQuery(answer.servedTier, answer.voiceId)
+      : '';
+    if (primed.sessionId) {
+      this._attemptSessions.set(
+        this._attemptKey('hls', chapterIndex, tierQuery, null, startOffsetSeconds, bookId),
+        primed.sessionId
+      );
+    }
+    const [candidate] = this._continuousCandidates(
+      encodeURIComponent(bookId), chapterIndex, tierQuery, startOffsetSeconds, null, bookId
+    );
+    if (!candidate) return false;
+    this._primedRunway = null;
+    this._warm = {
+      bookId: String(bookId),
+      chapterIndex,
+      startOffsetSeconds,
+      url: candidate.url,
+      attemptKey: this._attemptKey(candidate.transport, chapterIndex, tierQuery, null, startOffsetSeconds, bookId),
+      answer,
+      timer: this.clock.setTimeout(() => this.releaseWarmStart(), keepMs)
+    };
+    this.audio.autoplay = false;
+    this.audio.preload = 'auto';
+    this.audio.src = candidate.url;
+    this.audio.load();
+    return true;
+  }
+
+  /** Close a warm stream nobody opened. */
+  releaseWarmStart() {
+    if (!this._warm) return;
+    this.clock.clearTimeout(this._warm.timer);
+    // A later open names a new stream; the server may have dropped this one.
+    this._attemptSessions.delete(this._warm.attemptKey);
+    this._warm = null;
+    this.audio.removeAttribute('src');
+    this.audio.load();
+  }
+
+  /** The warm stream when it is exactly what this load needs and still sound. */
+  _takeWarm({ bookId, chapterIndex, startOffsetSeconds, endChapterIndex, pinned }) {
+    const warm = this._warm;
+    if (!warm) return null;
+    const usable = !pinned && !this.preferStandardAudio && !Number.isInteger(endChapterIndex)
+      && warm.bookId === String(bookId) && warm.chapterIndex === chapterIndex
+      && warm.startOffsetSeconds === startOffsetSeconds && !this.audio.error;
+    if (!usable) {
+      this.releaseWarmStart();
+      return null;
+    }
+    this.clock.clearTimeout(warm.timer);
+    this._warm = null;
+    return warm;
   }
 
   /** The primed answer when it is ready for exactly this load, else null. */
@@ -1013,11 +1102,12 @@ export class SingleFileChapterPlayer {
     chapterIndex,
     tierQuery,
     startOffset,
-    endChapterIndex = this.endChapterIndex
+    endChapterIndex = this.endChapterIndex,
+    bookId = this.bookId
   ) {
     const candidateFor = transport => {
       const sessionId = this._sessionIdForAttempt(
-        this._attemptKey(transport, chapterIndex, tierQuery, endChapterIndex, startOffset)
+        this._attemptKey(transport, chapterIndex, tierQuery, endChapterIndex, startOffset, bookId)
       );
       const parameters = new URLSearchParams(tierQuery.replace(/^\?/, ''));
       parameters.set('session', sessionId);
@@ -1471,10 +1561,10 @@ export class SingleFileChapterPlayer {
    * earlier is the only difference. A downloaded session goes through
    * prepareNextChapterUrl instead, because its chapter may need narrating first.
    */
-  _narrationQuery() {
+  _narrationQuery(servedTier = this.servedTier, voiceId = this.voiceId) {
     const params = new URLSearchParams();
-    if (this.servedTier) params.set('tier', this.servedTier);
-    if (this.voiceId) params.set('voiceId', this.voiceId);
+    if (servedTier) params.set('tier', servedTier);
+    if (voiceId) params.set('voiceId', voiceId);
     return params.size ? `?${params}` : '';
   }
 
@@ -2499,6 +2589,7 @@ export class SingleFileChapterPlayer {
     };
   }
   cancelPendingLoad({ releaseSource = false } = {}) {
+    if (releaseSource) this.releaseWarmStart();
     this._generation++;
     this._isLoading = false;
     this._invalidateReadySource();
@@ -2515,6 +2606,7 @@ export class SingleFileChapterPlayer {
     }
   }
   dispose() {
+    this.releaseWarmStart();
     this.cancelPendingLoad();
     this.audio.removeAttribute('src');
     this.audio.load();
