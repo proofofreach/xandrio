@@ -95,6 +95,7 @@ const tests = [
   'test-playback-health.js',
   'test-page-exit-monitor.js',
   'test-smart-rewind.js',
+  'test-lock-screen.js',
   'test-smart-rewind-sync.js',
   'test-resume-activation.js',
   'test-rolling-offline.js',
