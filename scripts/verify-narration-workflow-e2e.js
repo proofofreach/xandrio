@@ -321,6 +321,27 @@ const results = [];
       assert.equal(selected.voiceId, 'moss-nano:Nathan'); assert.equal(selected.desiredState, 'paused');
       assert.notEqual(selected.jobId, 'paused-before-choice');
     });
+    await check('opening a book checks saved voice audio only when a voice list is open', async () => {
+      const browser = await chromium.launch();
+      try {
+        const context = await browser.newContext({ serviceWorkers: 'block', extraHTTPHeaders: { Authorization: 'Bearer narration-e2e-token' } });
+        const page = await context.newPage();
+        const seen = [];
+        page.on('request', request => seen.push(new URL(request.url()).pathname));
+        const count = prefix => seen.filter(route => route.startsWith(prefix)).length;
+        await page.goto(`${origin}/#/player/narration-a`);
+        await page.waitForFunction(() => document.getElementById('player-voice-name')?.textContent.includes('Nathan'));
+        await delay(2000);
+        assert.equal(count('/api/voice-cache/'), 0, 'a closed voice sheet asks nothing');
+        const narrationReads = count('/api/narration/');
+        assert(narrationReads <= 2, `${narrationReads} narrator reads`);
+        await page.locator('#player-voice-status').click();
+        await page.locator('#voice-sheet .voice-card--current').waitFor();
+        await until(() => count('/api/voice-cache/') === 1, 'an open voice sheet loads readiness');
+        await until(async () => /ready/i.test(await page.locator('#voice-sheet .voice-card--current .voice-card-meta').innerText()), 'readiness label');
+        return { narrationReads };
+      } finally { await browser.close(); }
+    });
     await check('desktop and phone pickers support keyboard selection and truthful preparation states', async () => {
       const browser = await chromium.launch();
       const context = await browser.newContext({ serviceWorkers: 'block', extraHTTPHeaders: { Authorization: 'Bearer narration-e2e-token' } });

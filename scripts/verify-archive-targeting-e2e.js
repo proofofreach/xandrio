@@ -44,7 +44,7 @@ async function verify() {
       if (target.pathname.startsWith('/metadata/')) {
         const id = target.pathname.split('/').pop();
         trace.files.push(id);
-        if (trace.kind === 'slow' && id === 'edition-5') {
+        if (trace.kind === 'slow' && id === 'slow-edition') {
           const row = trace;
           await new Promise((resolve, reject) => {
             const timer = setTimeout(resolve, 2800);
@@ -69,6 +69,8 @@ async function verify() {
         const pool = Array.from({ length: 78 }, (_, i) => ({ ...sameTitle, identifier: 'edition-' + i,
           creator: 'Writer ' + String.fromCharCode(65 + i % 26) }));
         pool[0] = sameTitle;
+        // Item records are kept between searches, so the slow one is new here.
+        if (trace.kind === 'slow') pool[1] = { ...pool[1], identifier: 'slow-edition' };
         docs = [...pool, candidate, candidate];
       } else if (q.includes('title:"forgotten story"')) {
         docs = [];

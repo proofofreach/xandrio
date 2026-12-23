@@ -443,6 +443,12 @@ export class SingleFileChapterPlayer {
           this.voiceId = runway.voiceId || this.voiceId;
           tierQuery = this._narrationQuery();
         }
+        if (runway?.primedSessionId) {
+          this._attemptSessions.set(
+            this._attemptKey('hls', chapterIndex, tierQuery, this.endChapterIndex, startOffsetSeconds),
+            runway.primedSessionId
+          );
+        }
       } catch (error) {
         if (gen === this._generation) {
           this._isLoading = false;
@@ -736,6 +742,12 @@ export class SingleFileChapterPlayer {
     }
   }
 
+  _attemptKey(transport, chapterIndex, tierQuery, endChapterIndex, startOffset) {
+    return JSON.stringify([
+      transport, this.bookId, chapterIndex, tierQuery, endChapterIndex ?? 'book', startOffset || 0
+    ]);
+  }
+
   // Stable session id for one canonical request tuple. Reusing the id makes the
   // server's own session key repeat, so a retry joins the encoder already
   // running instead of starting — and rate-limiting — another one.
@@ -787,6 +799,8 @@ export class SingleFileChapterPlayer {
     if (!this.fetch || !this.preparePlaybackRunway || this.preferStandardAudio) return;
     const url = `/api/chunks/${encodeURIComponent(bookId)}/${chapterIndex}/prepare-chapter-audio`
       + `?purpose=playback-runway&offsetSeconds=${startOffsetSeconds}&playbackRate=${PRIMED_RUNWAY_PLAYBACK_RATE}`;
+    // Naming the stream lets the server start its encode with this answer.
+    const sessionId = this._supportsNativeHls() ? this._newPlaybackSessionId() : null;
     const answer = (async () => {
       const response = await this.fetch(url, {
         method: 'POST',
@@ -796,12 +810,13 @@ export class SingleFileChapterPlayer {
         body: JSON.stringify({
           purpose: 'playback-runway',
           playbackRate: PRIMED_RUNWAY_PLAYBACK_RATE,
-          offsetSeconds: startOffsetSeconds
+          offsetSeconds: startOffsetSeconds,
+          ...(sessionId ? { stream: { session: sessionId, owner: this.playbackOwnerId } } : {})
         })
       });
       return response.ok ? response.json() : null;
     })().catch(() => null);
-    this._primedRunway = { bookId: String(bookId), chapterIndex, startOffsetSeconds, at: this.now(), answer };
+    this._primedRunway = { bookId: String(bookId), chapterIndex, startOffsetSeconds, at: this.now(), sessionId, answer };
   }
 
   /** The primed answer when it is ready for exactly this load, else null. */
@@ -825,7 +840,7 @@ export class SingleFileChapterPlayer {
           signal.addEventListener('abort', onAbort, { once: true });
         })
       ]);
-      return answer?.ready === true ? answer : null;
+      return answer?.ready === true ? { ...answer, primedSessionId: primed.sessionId } : null;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);
@@ -1001,14 +1016,9 @@ export class SingleFileChapterPlayer {
     endChapterIndex = this.endChapterIndex
   ) {
     const candidateFor = transport => {
-      const sessionId = this._sessionIdForAttempt(JSON.stringify([
-        transport,
-        this.bookId,
-        chapterIndex,
-        tierQuery,
-        endChapterIndex ?? 'book',
-        startOffset || 0
-      ]));
+      const sessionId = this._sessionIdForAttempt(
+        this._attemptKey(transport, chapterIndex, tierQuery, endChapterIndex, startOffset)
+      );
       const parameters = new URLSearchParams(tierQuery.replace(/^\?/, ''));
       parameters.set('session', sessionId);
       if (startOffset > 0) parameters.set('offsetSeconds', String(startOffset));

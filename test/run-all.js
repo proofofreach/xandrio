@@ -53,6 +53,7 @@ const tests = [
   'test-narration-runtime.js',
   'test-playback-orchestrator.js',
   'test-finalized-audio-seek.js',
+  'test-hls-head-start.js',
   'test-playback-runway.js',
   'test-continuous-stream-resume.js',
   'test-playback-prefetch.js',
