@@ -406,12 +406,11 @@ body.has-shell .mini-player-btn--secondary { display: none; }
   border-radius: var(--radius);
   background: var(--surface-raised);
   color: var(--text);
-  box-shadow: var(--shadow);
   font-size: var(--text-subhead);
   font-weight: var(--weight-semibold);
   text-decoration: none;
   transform: translateY(calc(-100% - 64px));
 }
 .skip-link:focus,
-.skip-link:focus-visible { transform: none; }
+.skip-link:focus-visible { transform: none; box-shadow: var(--shadow); }
 .skip-link[hidden] { display: none; }

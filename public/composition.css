@@ -43,7 +43,6 @@
   grid-template-columns: minmax(0,1fr) minmax(0,1fr); margin: -8px 0 0;
   padding: 0; color: var(--text-secondary); font-size: var(--text-footnote);
 }
-#chapter-progress-total { min-height: 44px; display: flex; justify-content: flex-end; align-items: center; }
 .player-controls { display: flex; justify-content: space-between; gap: var(--space-2); padding-block: var(--space-2); }
 .player-controls > button { flex-shrink: 0; }
 .player-controls .ctrl-btn:not(.ctrl-btn-chapter) svg { width: 32px; height: 32px; }

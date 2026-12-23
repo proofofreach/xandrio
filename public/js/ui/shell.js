@@ -6,7 +6,6 @@
 // getters and actions in initShell().
 //
 // Hooks for later phases:
-//   - openRecentSheet() is exported for the player's Recent button.
 //   - [data-shell-count] spans in the sidebar take scope counts (library.js
 //     fills them on every filter pass).
 //   - body[data-view] names the active view for view-specific styling.
@@ -64,7 +63,7 @@ export function focusPlayerPane() {
   const pane = document.getElementById('player-view');
   if (!pane || !pane.classList.contains('active')) return false;
   if (pane.contains(document.activeElement)) return true;
-  return focusProgrammatically(document.getElementById('book-title') || pane);
+  return focusProgrammatically(document.getElementById('player-about-btn') || pane);
 }
 
 function syncSkipLink() {
@@ -213,15 +212,19 @@ function recentRowHTML(entry, currentId, isPlaying) {
 
 function renderRecent() {
   if (!recentList) return;
-  const entries = deps.getRecentBooks?.(RECENT_LIMIT) || [];
   const currentId = deps.getCurrentBookId?.() || null;
+  // The sheet is for switching: the last other book comes first, and the open
+  // book closes the list.
+  const recent = deps.getRecentBooks?.(RECENT_LIMIT + 1) || [];
+  const isCurrent = entry => currentId != null && String(entry.book.id) === String(currentId);
+  const entries = [...recent.filter(entry => !isCurrent(entry)).slice(0, RECENT_LIMIT), ...recent.filter(isCurrent)];
   const isPlaying = Boolean(deps.isPlaying?.());
   recentList.innerHTML = entries.length
     ? entries.map(entry => recentRowHTML(entry, currentId, isPlaying)).join('')
     : '<li class="recent-empty">Books you start listening to appear here.</li>';
 }
 
-export function openRecentSheet() {
+function openRecentSheet() {
   if (!recentSheet) return;
   dismissCoachHint();
   recentSheet.open();
@@ -238,12 +241,9 @@ function initRecentSheet() {
     // Focus the title, not the close button: no ring on open.
     initialFocus: el => el.querySelector('#recent-sheet-title')
   });
-  recentList?.addEventListener('click', event => {
-    const row = event.target.closest('[data-recent-book]');
-    if (!row) return;
-    const bookId = row.dataset.recentBook;
-    // Dismissal traverses history. Starting a new route before that traversal
-    // completes lets Back overwrite it, especially for an already loaded book.
+  // Dismissal traverses history. Starting a new route before that traversal
+  // completes lets Back overwrite it, especially for an already loaded book.
+  const dismissRecent = () => {
     const navigationReady = new Promise(resolve => {
       let timer;
       const finish = () => {
@@ -255,30 +255,45 @@ function initRecentSheet() {
       timer = setTimeout(finish, 350);
     });
     recentSheet.dismiss();
-    void deps.resumeBook?.(bookId, { navigationReady });
+    return navigationReady;
+  };
+  recentList?.addEventListener('click', event => {
+    const row = event.target.closest('[data-recent-book]');
+    if (!row) return;
+    void deps.resumeBook?.(row.dataset.recentBook, { navigationReady: dismissRecent() });
+  });
+  document.getElementById('recent-sheet-all')?.addEventListener('click', () => {
+    void dismissRecent().then(() => navigateTo('library'));
   });
 }
 
 // ---- Chapter sheet ----------------------------------------------------------
 // The chapter list (labels and all) is rendered by player-ui.js. This layer
-// switches the sheet between Chapters and Bookmarks.
+// switches the sheet between Chapters, Bookmarks and Places.
+
+const CHAPTER_SHEET_TABS = [
+  { name: 'chapters', panel: 'chapter-list', title: 'Chapters' },
+  { name: 'bookmarks', panel: 'chapter-sheet-bookmarks', title: 'Bookmarks' },
+  { name: 'places', panel: 'chapter-sheet-places', title: 'Places' }
+];
 
 export function showChapterSheetTab(tab) {
   const sheet = document.getElementById('chapter-sheet');
   if (!sheet) return;
-  const name = tab === 'bookmarks' ? 'bookmarks' : 'chapters';
+  const active = CHAPTER_SHEET_TABS.find(item => item.name === tab) || CHAPTER_SHEET_TABS[0];
+  const { name } = active;
   sheet.querySelectorAll('[data-chapter-sheet-tab]').forEach(button => {
     const on = button.dataset.chapterSheetTab === name;
     button.setAttribute('aria-selected', String(on));
     button.tabIndex = on ? 0 : -1;
   });
-  const list = document.getElementById('chapter-list');
-  const bookmarks = document.getElementById('chapter-sheet-bookmarks');
-  if (list) list.hidden = name !== 'chapters';
-  if (bookmarks) bookmarks.hidden = name !== 'bookmarks';
+  for (const item of CHAPTER_SHEET_TABS) {
+    const panel = document.getElementById(item.panel);
+    if (panel) panel.hidden = item !== active;
+  }
   // The title names what the sheet shows.
   const title = document.getElementById('chapter-sheet-title');
-  if (title) title.textContent = name === 'bookmarks' ? 'Bookmarks' : 'Chapters';
+  if (title) title.textContent = active.title;
   sheet.dataset.tab = name;
 }
 
@@ -307,7 +322,9 @@ function initChapterSheet() {
     event.preventDefault();
     event.stopPropagation();
     if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const next = sheet.dataset.tab === 'bookmarks' ? 'chapters' : 'bookmarks';
+    const index = CHAPTER_SHEET_TABS.findIndex(item => item.name === sheet.dataset.tab);
+    const step = event.key === 'ArrowRight' ? 1 : CHAPTER_SHEET_TABS.length - 1;
+    const next = CHAPTER_SHEET_TABS[(index + step) % CHAPTER_SHEET_TABS.length].name;
     showChapterSheetTab(next);
     sheet.querySelector(`[data-chapter-sheet-tab="${next}"]`)?.focus();
   });

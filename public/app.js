@@ -30,11 +30,13 @@ import { readJSON, writeJSON, readText } from './js/util/storage.js';
 import { createPlaybackSession, restorePlaybackPosition } from './js/playback-session.js';
 import { navigateChapterSelection, positionMatchesChapterStructure, shouldAllowBackwardReconciliation } from './js/chapter-navigation.mjs';
 import { SingleFileChapterPlayer } from './js/single-file-chapter-player.js';
-import { initPlayerUI, refreshPlaybackTimes, setPlaybackBuffering, paintChapterTimes, paintScrubPreview, toggleTimeDisplayMode, syncTimeDisplayModeFromClientSettings, getPlaybackProgressScope, getBookSeekTarget, syncPlaybackProgressScope, setPlaybackReliabilityState, setResumePromptVisible, handleChunkWaiting, handleChunkPreparing, setChunkOverlayState, displayChapterTitle, updateChapterTrigger, updateBookProgress, updatePlayerAmbient, renderChapterList, openChapterSheet, closeChapterSheet, dismissChapterSheet, showAudioLoading, hideAudioLoading, updateMiniPlayer, syncMiniPlayerInfo, syncPlaybackControls, confirmBookmarkSaved } from './js/views/player-ui.js';
+import { initPlayerUI, refreshPlaybackTimes, setPlaybackBuffering, paintChapterTimes, paintScrubPreview, toggleTimeDisplayMode, syncTimeDisplayModeFromClientSettings, getPlaybackProgressScope, getBookSeekTarget, syncPlaybackProgressScope, setPlaybackReliabilityState, setResumePromptVisible, handleChunkWaiting, handleChunkPreparing, setChunkOverlayState, displayChapterTitle, updateChapterTrigger, updateBookProgress, updatePlayerAmbient, renderChapterList, openChapterSheet, closeChapterSheet, dismissChapterSheet, showAudioLoading, hideAudioLoading, updateMiniPlayer, syncMiniPlayerInfo, syncPlaybackControls, confirmBookmarkSaved, setSleepRecovery, placeLabel } from './js/views/player-ui.js';
 import { findPreferredStartChapterIndex, chapterResumeLabels, chapterTotal } from './js/util/chapter-labels.mjs';
 import { isPlayableChapter, findPlayableChapterIndex, resolvePlayableChapterIndex } from './js/util/chapter-playability.mjs';
 import { applyRewindForResume, createSmartRewindController } from './js/smart-rewind.mjs';
 import { createTrackJumpMemory, createPauseKeepAwake } from './js/lock-screen.mjs';
+import { listPlaces, recordPlace, removeBookPlaces, placeBefore, saveSleepStop, readSleepStop, clearSleepStop, saveLastView, lastPlayerBook, clearPlaces } from './js/places.mjs';
+import { initPlaces, renderPlacesSection } from './js/features/places.js';
 import { initListeningQueue, loadListeningQueue, getListeningQueueBooks, addToListeningQueue, advanceListeningQueue, getBookPlaybackSettings, saveBookPlaybackSettings } from './js/features/listening-queue.js';
 import { initDeploymentGuard } from './js/deployment-origin.js';
 import { createClientStalenessMonitor } from './js/client-staleness.mjs';
@@ -489,7 +491,7 @@ function handleContinuousChapterTransition(detail = {}) {
   updateBookProgress();
   checkpointPlayback({ force: true });
   scheduleServerPositionSave(0);
-  if (stopForSleepTimer) expireSleepTimer('chapter');
+  if (stopForSleepTimer) expireSleepTimer('chapter', chapterEndPlace(detail.previousChapterIndex));
 }
 
 /**
@@ -1346,9 +1348,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     iconPlay: ICON_PLAY,
     iconPause: ICON_PAUSE,
     loadChapter,
-    selectChapter,
+    selectChapter: jumpToChapter,
     checkpointPlayback,
     renderBookmarksSection,
+    renderPlacesSection,
+    resumeAfterSleep,
     haptic,
     // ••• menu: per-book settings, Up Next and book-wide seeking.
     getCurrentBookPlaybackSettings: () => currentBookPlaybackSettings,
@@ -1364,7 +1368,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       await loadLibrary();
     },
-    selectChapter: (index, options) => selectChapter(index, options),
+    selectChapter: jumpToChapter,
     pauseBookPlayback: () => {
       try { chunkPlayer?.pause?.(); } catch {}
       updatePlaybackUI(false);
@@ -1405,7 +1409,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
     openBookGuide: bookId => navigateTo('guide', bookId),
     addToListeningQueue,
-    onBookDeleted: clearDeletedBookFromPlayer
+    onBookDeleted: bookId => {
+      removeBookPlaces(getOfflineStorageScopeId(), bookId);
+      return clearDeletedBookFromPlayer(bookId);
+    }
   });
   initListeningQueue({ openBook: resumeBook });
   initSearch({ openBook, navigateTo });
@@ -1416,6 +1423,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     getChunkPlayer: () => chunkPlayer,
     updatePlaybackUI,
     savePosition,
+    onExpire: noteSleepStop,
     onChapterTargetChange: handleSleepTimerChapterTargetChange
   });
   initPlaybackSpeed({
@@ -1494,6 +1502,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     openBook,
     openGuide: openBookGuide,
     isBookOpen: (bookId) => currentBook?.id === bookId,
+    getRestoredBookId: () => {
+      const bookId = lastPlayerBook(getOfflineStorageScopeId());
+      return bookId && !getLocalPlaybackCheckpoint(bookId)?.finished ? bookId : null;
+    },
+    isBookFinished: () => currentBookFinished
   });
 
   // Search can start early, but a restored import's Open button needs the
@@ -1517,12 +1530,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
     getCharacterOffset: () => playbackCharacterOffset(),
     getChapterTitle: (index) => displayChapterTitle(chapters[index], index),
-    selectChapter: (index, options) => selectChapter(index, options),
-    seek: seconds => seekWithinChapter(seconds, { force: true }),
+    selectChapter: jumpToChapter,
+    seek: seconds => jumpFromHere(() => seekWithinChapter(seconds, { force: true })),
     dismissChapterSheet: () => dismissChapterSheet(),
     // "Saved · 12:04" on the Bookmark tool instead of a toast over the
     // player; true tells bookmarks.js not to toast.
     onBookmarkAdded: ({ timestamp } = {}) => confirmBookmarkSaved(timestamp),
+  });
+  initPlaces({
+    getPlaces: () => listPlaces(getOfflineStorageScopeId(), currentBook),
+    getChapterTitle: index => displayChapterTitle(chapters[index], index),
+    goToPlace: place => jumpFromHere(() =>
+      seekToBookPosition({ chapterIndex: place.chapterIndex, chapterTime: place.seconds })),
+    dismissChapterSheet: () => dismissChapterSheet()
   });
   initPronunciationRepair({
     getCurrentBook: () => currentBook,
@@ -1548,7 +1568,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     togglePlay: () => { if (currentBook) togglePlayPause(); },
     getSkipInterval,
     skip: (seconds) => { if (currentBook) skip(seconds); },
-    chapter: (direction) => { if (currentBook) changeChapter(direction); },
+    chapter: (direction) => { if (currentBook) changeTrack(direction); },
     speed: (direction) => { if (currentBook) stepPlaybackSpeed(direction); },
     chapters: () => { if (currentBook) openChapterSheet(); },
     voices: () => { if (currentBook) document.getElementById('voice-btn')?.click(); },
@@ -1847,8 +1867,8 @@ function setupEventListeners() {
   playbackResumeBtn?.addEventListener('click', resumePlaybackFromPrompt);
   skipBackBtn.addEventListener('click', () => { haptic(); skip(-getSkipInterval()); });
   skipForwardBtn.addEventListener('click', () => { haptic(); skip(getSkipInterval()); });
-  prevChapterBtn.addEventListener('click', () => { haptic(); changeChapter(-1); });
-  nextChapterBtn.addEventListener('click', () => { haptic(); changeChapter(1); });
+  prevChapterBtn.addEventListener('click', () => { haptic(); changeTrack(-1); });
+  nextChapterBtn.addEventListener('click', () => { haptic(); changeTrack(1); });
 
   // Mini player
   const miniPlayBtn = document.getElementById('mini-player-play');
@@ -1952,7 +1972,7 @@ function setupEventListeners() {
         });
       });
     } else if (chunkPlayer) {
-      void seekWithinChapter((Number(e.target.value) / 100) * chunkPlayer.getTotalTime());
+      void scrubWithinChapter((Number(e.target.value) / 100) * chunkPlayer.getTotalTime());
     }
   });
 
@@ -1961,7 +1981,7 @@ function setupEventListeners() {
 
   chapterSelect.addEventListener('change', (e) => {
     const nextChapter = parseInt(e.target.value);
-    selectChapter(nextChapter).catch(error => console.error('Chapter selection failed:', error));
+    jumpToChapter(nextChapter).catch(error => console.error('Chapter selection failed:', error));
   });
   // Bookmark button — bookmarks the current playback position.
   bookmarkBtn?.addEventListener('click', () => {
@@ -2032,6 +2052,9 @@ function showView(viewName, route = null) {
       document.getElementById('guide-view')?.classList.add('active');
       break;
   }
+
+  // A fresh launch returns to the player only when it was left open.
+  saveLastView(getOfflineStorageScopeId(), viewName, currentBook?.id);
 
   // Mini player: show on non-player views when a book is loaded
   updateMiniPlayer(viewName);
@@ -2105,8 +2128,22 @@ function renderBookIdentity(book) {
   // Until a book's chapters are loaded the player has no position to show,
   // so its chapter row, scrubber, transport and tools stay hidden (CSS).
   if (playerView) playerView.dataset.book = book && book === currentBook ? 'loaded' : 'none';
-  bookTitle.textContent = book?.title || '';
-  bookAuthorHeader.textContent = book?.author || '';
+  const title = book?.title || '';
+  const author = book?.author || '';
+  bookTitle.textContent = title;
+  bookAuthorHeader.textContent = author;
+  // The whole title and author, where the header has room for one line each:
+  // About this book, and the lettered cover of a book without an image.
+  for (const id of ['book-about-title', 'book-cover-type-title']) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = title;
+  }
+  for (const id of ['book-about-author', 'book-cover-type-author']) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = author;
+  }
+  document.getElementById('player-about-btn')?.setAttribute('aria-label',
+    `${title}${author ? ` by ${author}` : ''}. About this book`);
 
   const cleanDescription = cleanDisplayText(book?.description);
   if (!book) bookDescription.textContent = '';
@@ -2147,7 +2184,14 @@ function renderBookIdentity(book) {
   }
   bookCover.dataset.coverState = 'loading';
   bookCover.onload = () => {
-    if (bookCover.dataset.bookId === id && bookCover.src === coverUrl) bookCover.dataset.coverState = 'loaded';
+    if (bookCover.dataset.bookId !== id || bookCover.src !== coverUrl) return;
+    const { naturalWidth: width, naturalHeight: height } = bookCover;
+    // Some sources answer with a one-pixel image in place of a cover.
+    bookCover.dataset.coverState = width < 40 || height < 40 ? 'placeholder' : 'loaded';
+    // The cover fills its space at its own shape (player.css), but a small
+    // file is not stretched until it blurs.
+    bookCover.style.setProperty('--pl-cover-ratio', String(width / height || 2 / 3));
+    bookCover.style.setProperty('--pl-cover-natural', `${Math.round(height * 1.5)}px`);
   };
   // A missing cover falls back to a lettered placeholder, not a blank.
   bookCover.onerror = () => {
@@ -2198,6 +2242,7 @@ function renderChapterIdentity() {
   renderChapterList();
   syncMiniPlayerInfo();
   updateMediaSessionMetadata();
+  refreshSleepRecovery();
 }
 
 async function prioritizeForegroundBook(bookId = currentBook?.id) {
@@ -2287,6 +2332,7 @@ function cancelPendingBookOpen() {
 // A signed-out account's checkpoints must not survive for the next account.
 window.addEventListener('xandrio:signedout', event => {
   clearPlaybackCheckpoints(event.detail?.scope);
+  clearPlaces(event.detail?.scope);
 });
 window.addEventListener('xandrio:authscopechange', () => {
   warmStart?.release();
@@ -2306,6 +2352,16 @@ function clearChapterLoadIntent(intent) {
   if (chapterLoadIntent !== intent) return;
   chapterLoadIntent = null;
   updatePlaybackUI();
+}
+// WebKit HTMLMediaElement::attributeChanged(autoplayAttr) grants the gesture
+// without playing or reloading, so play() may follow later work. Call it in the
+// tap's own task.
+function grantPlaybackGesture() {
+  const autoplay = audioPlayer.autoplay;
+  const autoplayAttribute = audioPlayer.getAttribute('autoplay');
+  audioPlayer.autoplay = !autoplay;
+  audioPlayer.autoplay = autoplay;
+  if (autoplayAttribute !== null) audioPlayer.setAttribute('autoplay', autoplayAttribute);
 }
 // Snapshot of the outgoing session, filled at commit time so the catch block
 // can restore what the user was doing if a late open failure strands them.
@@ -2343,15 +2399,7 @@ async function resumeBook(bookId, { navigationReady = null } = {}) {
     // source would disturb its position and ownership before the open commits.
     if (audioPlayer && !chunkPlayer?.isPreparingSource?.()) {
       if (!audioPlayer.getAttribute('src') && !audioPlayer.currentSrc) audioPlayer.load();
-      else if (audioPlayer.paused) {
-        // WebKit HTMLMediaElement::attributeChanged(autoplayAttr) grants the
-        // gesture without playing or reloading. Restore it in this same task.
-        const autoplay = audioPlayer.autoplay;
-        const autoplayAttribute = audioPlayer.getAttribute('autoplay');
-        audioPlayer.autoplay = !autoplay;
-        audioPlayer.autoplay = autoplay;
-        if (autoplayAttribute !== null) audioPlayer.setAttribute('autoplay', autoplayAttribute);
-      }
+      else if (audioPlayer.paused) grantPlaybackGesture();
     }
     if (navigationReady) await navigationReady;
     if (token !== openBookToken || pauseRevision !== resumePauseRevision) return false;
@@ -2545,6 +2593,7 @@ async function openBook(bookId, { attempt = null } = {}) {
     const reconcileBackward = restorePosition === localCheckpoint &&
       shouldAllowBackwardReconciliation(localCheckpoint, serverCheckpoint);
     currentBookFinished = Boolean(restorePosition?.finished);
+    noteEarlierStop(restorePosition);
     let chapterToLoad = 0;
 
     if (restorePosition) {
@@ -3087,7 +3136,8 @@ async function selectChapter(requestedChapter, options = {}) {
 }
 
 async function seekAcrossBook(percent) {
-  return seekToBookPosition(getBookSeekTarget(percent));
+  const target = getBookSeekTarget(percent);
+  return scrubTo(target, () => seekToBookPosition(target));
 }
 
 async function seekToBookPosition(target) {
@@ -3336,6 +3386,7 @@ function updatePlaybackUI(forcePlaying = null) {
   const isPlaying = forcePlaying ?? (playbackIntended() ||
     Boolean(chunkPlayer?.supportsNativeMediaSession && audioPlayer && !audioPlayer.paused));
   syncPlaybackControls(isPlaying);
+  if (isPlaying && chunkPlayer?.isPlaying) dismissSleepRecovery();
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
 }
 
@@ -3517,31 +3568,75 @@ function pausePlaybackForUser({ keepAwake = true } = {}) {
 const trackJumps = createTrackJumpMemory();
 // Previous restarts a chapter that is further in than this, as media apps do.
 const PREVIOUS_RESTARTS_AFTER_SECONDS = 5;
+// A move shorter than this inside a chapter did not lose the listener's place.
+const JUMP_MIN_SECONDS = 15;
+// Dragging the scrubber less than this is fine adjustment, not a jump.
+const LONG_SCRUB_SECONDS = 60;
 
-// Track controls on the lock screen and on headphones are easy to press by
-// accident and show no confirmation. The position they leave is remembered.
-async function changeTrackRemotely(direction) {
-  if (!currentBook || !chunkPlayer) return;
-  const bookId = currentBook.id;
+// Every deliberate jump goes through here (Previous and Next, a chapter pick,
+// a bookmark, a long scrub), so each one has the same way back: an offer to
+// return now, and the Places list later. Skips, automatic chapter advance and
+// Smart Rewind are ordinary listening and do not. `remote` is a press on the
+// lock screen or headphones, which is easy to make by accident.
+async function jumpFromHere(move, { direction = 0, remote = false } = {}) {
+  if (!currentBook || !chunkPlayer) return move();
+  const book = currentBook;
   const chapterIndex = currentChapter;
-  const seconds = chunkPlayer.getCurrentTime?.() || 0;
-  const undo = direction < 0 && !chapterLoadIntent ? trackJumps.undoNext(bookId) : null;
+  const seconds = selectedChapterTime();
+  // Before the move: Previous may undo this Next while its chapter loads.
+  const jump = trackJumps.remember({ bookId: book.id, chapterIndex, seconds, direction, remote });
+  let moved = false;
+  try {
+    const result = await move();
+    moved = currentBook === book && (currentChapter !== chapterIndex ||
+      Math.abs(selectedChapterTime() - seconds) >= JUMP_MIN_SECONDS);
+    return result;
+  } finally {
+    if (moved) {
+      // The start of a chapter is one tap away in the chapter list.
+      if (jump.seconds >= JUMP_MIN_SECONDS) {
+        recordPlace(getOfflineStorageScopeId(), book, { reason: 'jump', chapterIndex: jump.chapterIndex, seconds: jump.seconds });
+      }
+      if (document.visibilityState === 'visible') offerTrackJumpReturn();
+    } else trackJumps.forget(jump);
+  }
+}
+
+function jumpToChapter(index, options) {
+  return jumpFromHere(() => selectChapter(index, options));
+}
+
+function scrubTo(target, move, options) {
+  const long = target && (target.chapterIndex !== currentChapter ||
+    Math.abs(target.chapterTime - selectedChapterTime()) >= LONG_SCRUB_SECONDS);
+  return long ? jumpFromHere(move, options) : move();
+}
+
+function scrubWithinChapter(seconds, options) {
+  return scrubTo({ chapterIndex: currentChapter, chapterTime: seconds }, () => seekWithinChapter(seconds), options);
+}
+
+// Previous and Next, the same everywhere: Previous takes back one Next, else
+// restarts a chapter that is under way, else goes to the chapter before.
+async function changeTrack(direction, { remote = false } = {}) {
+  if (!currentBook || !chunkPlayer) return;
+  const undo = direction < 0 && !chapterLoadIntent ? trackJumps.undoNext(currentBook.id) : null;
   if (undo) {
     trackJumps.clear();
     await seekToBookPosition({ chapterIndex: undo.chapterIndex, chapterTime: undo.seconds });
     return;
   }
-  trackJumps.remember({ bookId, chapterIndex, seconds, direction });
-  if (direction < 0 && !chapterLoadIntent && seconds > PREVIOUS_RESTARTS_AFTER_SECONDS) await seekWithinChapter(0);
-  else changeChapter(direction);
-  if (document.visibilityState === 'visible') offerTrackJumpReturn();
+  const restart = direction < 0 && !chapterLoadIntent && selectedChapterTime() > PREVIOUS_RESTARTS_AFTER_SECONDS;
+  await jumpFromHere(() => (restart ? seekWithinChapter(0) : changeChapter(direction)), { direction, remote });
 }
 
 function offerTrackJumpReturn() {
   const jump = currentBook ? trackJumps.takeOffer(currentBook.id) : null;
   if (!jump) return;
   const book = currentBook;
-  showToast('Your place moved from the lock screen or headphones.', '', {
+  showToast(jump.remote
+    ? 'Your place moved from the lock screen or headphones.'
+    : `Moved from ${placeLabel(jump.chapterIndex, jump.seconds)}`, '', {
     key: 'track-jump-return',
     actionLabel: 'Go back',
     duration: 10000,
@@ -3549,6 +3644,63 @@ function offerTrackJumpReturn() {
       if (currentBook === book) void seekToBookPosition({ chapterIndex: jump.chapterIndex, chapterTime: jump.seconds });
     }
   });
+}
+
+// ---- After the sleep timer ----
+// Where the timer stopped the open book, until it plays again.
+let sleepStop = null;
+
+function chapterEndPlace(chapterIndex) {
+  return { chapterIndex, seconds: estimateChapterPlaybackDuration(chapters[chapterIndex], chapterIndex) };
+}
+
+// The timer is about to pause playback. `stop` is given when a chapter ended;
+// a timer that runs out while nothing plays stopped nothing.
+function noteSleepStop(stop = null) {
+  if (!currentBook || !chunkPlayer || (!stop && !playbackIntended())) return;
+  const place = stop || { chapterIndex: currentChapter, seconds: selectedChapterTime() };
+  const scope = getOfflineStorageScopeId();
+  recordPlace(scope, currentBook, { reason: 'sleep', ...place });
+  saveSleepStop(scope, currentBook, place);
+  refreshSleepRecovery();
+}
+
+function refreshSleepRecovery() {
+  sleepStop = currentBook ? readSleepStop(getOfflineStorageScopeId(), currentBook) : null;
+  setSleepRecovery(sleepStop);
+}
+
+function dismissSleepRecovery() {
+  if (!sleepStop) return;
+  sleepStop = null;
+  clearSleepStop(getOfflineStorageScopeId());
+  setSleepRecovery(null);
+}
+
+// Resume at the stop, or `back` seconds of listening before it.
+async function resumeAfterSleep(back) {
+  const stop = sleepStop;
+  if (!stop || !currentBook || !chunkPlayer) return;
+  if (back > 0) {
+    const book = currentBook;
+    const pauseRevision = resumePauseRevision;
+    grantPlaybackGesture();
+    // The listener chose the distance; Smart Rewind must not add to it.
+    smartRewind.clear();
+    await seekToBookPosition(placeBefore(chapters.map(estimateChapterPlaybackDuration), stop, back));
+    if (currentBook !== book || pauseRevision !== resumePauseRevision) return;
+  }
+  await togglePlayPause(true);
+}
+
+// A book left some time ago is resumed at its saved position. That position is
+// also kept as a place, for when it turns out to be wrong.
+const EARLIER_SESSION_MS = 30 * 60 * 1000;
+function noteEarlierStop(position) {
+  const at = checkpointUpdatedAtMs(position);
+  const seconds = checkpointSeconds(position);
+  if (!at || position.finished || seconds < JUMP_MIN_SECONDS || Date.now() - at < EARLIER_SESSION_MS) return;
+  recordPlace(getOfflineStorageScopeId(), currentBook, { reason: 'stopped', chapterIndex: position.chapterIndex, seconds, at });
 }
 
 // iOS states a fixed distance on its skip buttons and sends it along; the
@@ -3574,11 +3726,11 @@ function setupMediaSessionHandlers() {
     },
     seekbackward: details => skip(-remoteSkipSeconds(details)),
     seekforward: details => skip(remoteSkipSeconds(details)),
-    previoustrack: () => changeTrackRemotely(-1),
-    nexttrack: () => changeTrackRemotely(1),
+    previoustrack: () => changeTrack(-1, { remote: true }),
+    nexttrack: () => changeTrack(1, { remote: true }),
     seekto: async (details) => {
       if (!chunkPlayer || typeof details.seekTime !== 'number') return;
-      await seekWithinChapter(details.seekTime);
+      await scrubWithinChapter(details.seekTime, { remote: true });
     }
   };
   Object.entries(handlers).forEach(([action, handler]) => {
@@ -3676,9 +3828,8 @@ function changeChapter(direction) {
     ? chapterLoadIntent.chapterIndex
     : currentChapter;
   const newChapter = adjacentPlayableChapter(from, direction < 0 ? -1 : 1);
-  if (newChapter !== null) {
-    selectChapter(newChapter).catch(error => console.error('Chapter change failed:', error));
-  }
+  if (newChapter === null) return Promise.resolve(null);
+  return selectChapter(newChapter).catch(error => console.error('Chapter change failed:', error));
 }
 
 // A chapter sleep timer stopped playback at the end of the current chapter,
@@ -3735,7 +3886,7 @@ async function handleAudioEnd(detail = {}) {
         chapterIndex: currentChapter,
         streamTime: audioPlayer?.currentTime
       });
-      expireSleepTimer('chapter');
+      expireSleepTimer('chapter', chapterEndPlace(currentChapter));
       await settleSleepTimerChapterStop(owner, stillOwnsCompletion);
       return;
     }
@@ -3743,7 +3894,7 @@ async function handleAudioEnd(detail = {}) {
     // has no audio left after this chapter.
     const nextPlayableChapter = adjacentPlayableChapter(owner.chapter, 1);
     if (isSleepTimerChapterTarget(currentBook?.id, currentChapter)) {
-      expireSleepTimer('chapter');
+      expireSleepTimer('chapter', chapterEndPlace(currentChapter));
       await settleSleepTimerChapterStop(owner, stillOwnsCompletion);
       return;
     }

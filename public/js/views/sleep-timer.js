@@ -359,8 +359,12 @@ function extendSleepTimer(minutes) {
   showToast(`Sleep timer extended by ${minutes} min`);
 }
 
-export function expireSleepTimer(reason = 'time') {
+// `stop` names the chapter that just ended when the player has already moved
+// on from it; otherwise the stop is the current position.
+export function expireSleepTimer(reason = 'time', stop = null) {
   const player = deps.getChunkPlayer();
+  // Before the pause: afterwards nothing tells a stop from an idle player.
+  deps.onExpire?.(stop);
   if (player) {
     // Expiry must cancel recovery as well as pause the media element.
     if (deps.pausePlayback) deps.pausePlayback();

@@ -4,14 +4,14 @@ import { getProgressDisplayMode, setClientSetting } from '../client-settings.js'
 import { bookProgressInfo, normalizedChapterDurations } from './library.js';
 import { registerSheet } from '../ui/sheets.js';
 import { markInlineStatus, registerInlineStatus, showInlineConfirmation, showToast } from '../ui/toast.js';
-import { openRecentSheet } from '../ui/shell.js';
 // Namespace import: the per-book setting helpers are optional (the sheets
 // work adds them); the ••• menu falls back to deps.saveBookPlaybackSettings.
 import * as playbackSpeed from './playback-speed.js';
 import { readText, writeText } from '../util/storage.js';
+import { coverGround } from '../util/cover-ground.mjs';
 import { getNarrationSummary, getPremiumChapterReadiness, isPremiumVoiceSelected } from './voices.js';
 import { bookTimelinePosition, bookTimelineSeekTarget } from '../util/book-timeline.mjs';
-import { timeLeftLabel, formatSpeed } from '../util/time-left.mjs';
+import { timeLeftLabel } from '../util/time-left.mjs';
 import { isPlayerFailureState, playerStatusShortLabel } from '../player-status.mjs';
 import { friendlyChapterType, chapterListItemState, chapterListOrdinal, chapterNumbering, chapterPositionLabel, chapterProgressContext, sharedTitlePrefixes, titleRepeatsChapterNumber, titleLeadingNumber, isNarrativeChapter, expandNumericChapterTitle, findPreferredStartChapterIndex, firstDisplaySentence } from '../util/chapter-labels.mjs';
 
@@ -63,8 +63,8 @@ export function initPlayerUI(options = {}) {
   registerInlineStatus(playbackReliability);
   registerInlineStatus(playbackResumePrompt);
   registerInlineStatus(document.getElementById('hq-voice-prep'));
+  initSleepRecovery();
   playPauseBtn = document.getElementById('play-pause-btn');
-  document.getElementById('player-recent-btn')?.addEventListener('click', () => openRecentSheet());
   initNarration();
   document.addEventListener('xandrio:playerstatus', event => renderPlayerStatus(event.detail));
   initMoreMenu();
@@ -121,6 +121,8 @@ function paintProgressLabels({ current, total, remaining, percent, context }) {
   if (slider && Number.isFinite(percent)) {
     slider.value = Math.max(0, Math.min(100, percent));
     slider.style.setProperty('--seek-percent', `${slider.value}%`);
+    // The place in the book is known from here on (offersNarrator).
+    if (!(Number(slider.dataset.duration) > 0)) scheduleNarrationSync();
     slider.dataset.duration = String(total);
     slider.setAttribute('aria-valuetext', `${formatTime(current)} of ${formatTime(total)}, ${context}. ${formatTime(listeningRemaining)} listening time left at ${rate}x`);
   }
@@ -333,14 +335,12 @@ export function handleChunkPreparing(info) {
 
   let title = isOpeningAudio ? 'Preparing narration…' : 'Preparing next audio…';
   let detail = narrationPreparationDetail();
-  let indeterminate = true;
-  let percent = 0;
 
   if (info.targetStatus === 'ready') {
-    title = isOpeningAudio ? 'Starting playback…' : 'Audio ready…';
-    detail = 'Ready to play.';
-    indeterminate = false;
-    percent = 100;
+    // The server has the audio; the player may not hold it yet. Say so until
+    // Play works, instead of "ready" beside a Play button that is not.
+    title = 'Loading audio…';
+    detail = '';
   } else if (info.targetStatus === 'generating') {
     detail = isOpeningAudio ? narrationPreparationDetail() : 'Finishing the next audio.';
   } else if (info.targetStatus === 'queued') {
@@ -359,16 +359,21 @@ export function handleChunkPreparing(info) {
 
   showAudioLoading(title, {
     detail,
-    percent,
-    indeterminate,
-    allowControls: info.targetStatus === 'ready',
+    percent: 0,
+    indeterminate: true,
     status: info.targetStatus === 'ready' ? 'ready' : (info.targetStatus === 'generating' ? 'generating' : 'preparing')
   });
-  if (info.targetStatus === 'ready') {
-    setTimeout(() => {
-      if (audioLoading?.dataset.status === 'ready') hideAudioLoading();
-    }, 1200);
-  }
+  if (info.targetStatus === 'ready') dismissLoadingWhenPlayable();
+}
+
+let loadingDismissTimer = null;
+function dismissLoadingWhenPlayable() {
+  clearTimeout(loadingDismissTimer);
+  loadingDismissTimer = setTimeout(() => {
+    if (audioLoading?.dataset.status !== 'ready') return;
+    if (deps.getPlaybackControlState?.()?.preparing) dismissLoadingWhenPlayable();
+    else hideAudioLoading();
+  }, 300);
 }
 
 function narrationPreparationDetail() {
@@ -477,14 +482,15 @@ function currentBookProgress() {
   }, deps.getCurrentPlaybackSpeed());
 }
 
-// "9h 12m left in the book at 1.25×", from the shared time-left helper.
+// "9h 12m left in book", from the shared time-left helper. It is listening
+// time at the current speed, which the Speed tool below it states.
 export function bookLineText(progress) {
   if (!progress || progress.timeLeft == null) return '';
   if (progress.timeLeft === 0) return 'Finished';
-  return `${timeLeftLabel(progress.timeLeft, progress.speed, { withSpeed: false })} in the book at ${formatSpeed(progress.speed)}`;
+  return `${timeLeftLabel(progress.timeLeft, progress.speed, { withSpeed: false })} in book`;
 }
 
-// Book position is one sentence under the chapter scrubber; book-wide
+// Book position sits between the chapter times under the scrubber; book-wide
 // seeking lives in the ••• menu (Go to position in book).
 let lastBookLine = null;
 export function updateBookProgress() {
@@ -507,15 +513,25 @@ function updateStartOverButton() {
   startOverBtn.hidden = !deps.getCurrentBook?.();
 }
 
-// Samples a tiny cover image and turns it into a restrained solid player tint.
-// The dark clamp protects text contrast even when the cover is very bright.
+// ---- Page colour --------------------------------------------------------------
+// The player's ground is a strong colour from the open book's cover
+// (util/cover-ground.mjs keeps the text contrast). player.css reads the two
+// colours; a cover that gives none keeps the neutral ground.
 export function updatePlayerAmbient(coverUrl) {
   const playerView = document.getElementById('player-view');
   if (!playerView) return;
   const requestId = ++ambientRequestId;
-  playerView.style.removeProperty('--player-cover-tint');
-  if (!coverUrl) return;
-
+  const paint = ground => {
+    playerView.toggleAttribute('data-tinted', Boolean(ground));
+    for (const scheme of ['dark', 'light']) {
+      if (ground) playerView.style.setProperty(`--player-ground-${scheme}`, `rgb(${ground[scheme].join(' ')})`);
+      else playerView.style.removeProperty(`--player-ground-${scheme}`);
+    }
+  };
+  if (!coverUrl) {
+    paint(null);
+    return;
+  }
   const img = new Image();
   img.onload = () => {
     if (requestId !== ambientRequestId) return;
@@ -525,30 +541,13 @@ export function updatePlayerAmbient(coverUrl) {
       canvas.height = 32;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-      let red = 0;
-      let green = 0;
-      let blue = 0;
-      let count = 0;
-      for (let i = 0; i < pixels.length; i += 16) {
-        if (pixels[i + 3] < 128) continue;
-        red += pixels[i];
-        green += pixels[i + 1];
-        blue += pixels[i + 2];
-        count += 1;
-      }
-      if (!count) return;
-      const base = [13, 15, 18];
-      const channels = [red / count, green / count, blue / count].map((value, index) =>
-        Math.round(Math.max(12, Math.min(48, base[index] * 0.72 + value * 0.18)))
-      );
-      playerView.style.setProperty('--player-cover-tint', `rgb(${channels.join(' ')})`);
+      paint(coverGround(ctx.getImageData(0, 0, canvas.width, canvas.height).data));
     } catch {
-      playerView.style.removeProperty('--player-cover-tint');
+      paint(null);
     }
   };
   img.onerror = () => {
-    if (requestId === ambientRequestId) playerView.style.removeProperty('--player-cover-tint');
+    if (requestId === ambientRequestId) paint(null);
   };
   img.src = coverUrl;
 }
@@ -649,6 +648,7 @@ export function openChapterSheet() {
   if (!chapterSheet) return;
   renderChapterList();
   deps.renderBookmarksSection?.();
+  deps.renderPlacesSection?.();
   // Auto-scroll to the current chapter, but only after the sheet's own
   // slide-up transition finishes — scrolling mid-transition looks janky.
   const panel = chapterSheet.querySelector('.chapter-sheet-panel');
@@ -942,8 +942,10 @@ export function renderPlayerStatus(status = deps.getPlayerStatus?.()) {
 }
 
 // --- Narration line and cards ---
-// One line, "Ryan · 2h 10m ready ahead", that opens the narrator picker. It
-// expands into a card while the book prepares, while a chapter loads, after
+// One row, "Ryan" over "2h 10m ready ahead", that opens the narrator picker. A
+// narrator is chosen at the start of a book and rarely after it, so the line
+// shows at the start, or when another narrator stands in or none is chosen;
+// later the picker is in •••. It expands into a card while the book prepares, while a chapter loads, after
 // a failure, or when playback needs a tap. voices.js keeps painting the
 // narrator name, the preparation panel (#hq-voice-prep*) and the fallback
 // choice; this module only composes them, so every preparation, recovery
@@ -962,6 +964,48 @@ let hqPrepActions = null;
 let hqPrepHeadAction = null;
 let narrationSyncQueued = false;
 
+const BOOK_START_SECONDS = 300;
+let narratorOffer = null;
+
+// Whether this visit to the player began at the start of the book. Settled
+// once, when the first chapter is ready, so the page does not move while the
+// listener looks at it.
+function offersNarrator() {
+  const bookId = deps.getCurrentBook?.()?.id ?? null;
+  if (bookId === null || document.body.dataset.view !== 'player') narratorOffer = null;
+  else if (narratorOffer?.bookId !== bookId) {
+    const loaded = Number(document.getElementById('progress-slider')?.dataset.duration) > 0 && !isShownEl(audioLoading);
+    if (!loaded) return false;
+    // Front matter counts as the start; so does the first numbered chapter.
+    const first = chapterNumbering(deps.getChapters?.()).numbers.findIndex(Boolean);
+    narratorOffer = {
+      bookId,
+      open: deps.getCurrentChapter?.() <= Math.max(0, first) && (deps.getCurrentChapterTime?.() || 0) < BOOK_START_SECONDS
+    };
+  }
+  return Boolean(narratorOffer?.open);
+}
+
+// How much room preparation gets on the page. A book prepares for hours; the
+// listener has something to decide only when the ready audio is about to end.
+//   none  half an hour or the rest of the book is ready (••• has the controls)
+//   row   there is audio to play, but little of it; ••• has the controls
+//   card  it needs the listener: failed, or nothing ready to play
+const PREP_QUIET_SECONDS = 30 * 60;
+const PREP_RETURN_SECONDS = 25 * 60;
+let prepQuiet = false;
+const PREP_WORDS = { generating: 'Preparing', paused: 'Preparing', userPaused: 'Paused', engineOffline: 'Narrator offline' };
+
+function prepRoom(state, ahead) {
+  if (['ready', 'loading'].includes(state)) return 'none';
+  if (state === 'error') return 'card';
+  const restReady = Boolean(ahead) && ahead.firstUnready === null && ahead.ready > 0;
+  prepQuiet = restReady || (ahead?.seconds || 0) >= (prepQuiet ? PREP_RETURN_SECONDS : PREP_QUIET_SECONDS);
+  if (prepQuiet) return 'none';
+  const playable = Boolean(ahead) && ahead.seconds > 0 && ahead.firstUnready !== deps.getCurrentChapter?.();
+  return playable ? 'row' : 'card';
+}
+
 function initNarration() {
   narrationEl = document.getElementById('player-narration');
   narrationLine = document.getElementById('player-voice-status');
@@ -977,16 +1021,21 @@ function initNarration() {
   hqPrepHeadAction = hqPrep?.querySelector('.pl-card-head-action') || null;
   if (!narrationEl) return;
 
-  narrationEl.addEventListener('click', event => {
-    const choice = event.target.closest('[data-fallback-choice]');
-    if (!choice || choice.disabled) return;
-    void chooseNarrationFallback(choice.dataset.fallbackChoice);
-  });
+  for (const surface of [narrationEl, document.getElementById('player-more-sheet')]) {
+    surface?.addEventListener('click', event => {
+      const choice = event.target.closest('[data-fallback-choice]');
+      if (!choice || choice.disabled) return;
+      void chooseNarrationFallback(choice.dataset.fallbackChoice);
+    });
+  }
+  document.getElementById('player-prep-row')?.addEventListener('click', () => moreSheetController?.open());
+  document.getElementById('player-more-prep-btn')?.addEventListener('click', () => hqPrepBtn?.click());
 
   if (typeof MutationObserver !== 'function') return;
   const observer = new MutationObserver(scheduleNarrationSync);
   const watch = (el, options) => { if (el) observer.observe(el, options); };
   watch(hqPrep, { attributes: true, attributeFilter: ['hidden', 'data-state'] });
+  watch(document.body, { attributes: true, attributeFilter: ['data-view'] });
   for (const id of ['hq-voice-prep-title', 'hq-voice-prep-detail', 'hq-voice-prep-count', 'player-voice-name', 'player-voice-cache']) {
     watch(document.getElementById(id), { childList: true, characterData: true, subtree: true });
   }
@@ -997,6 +1046,7 @@ function initNarration() {
   watch(audioLoading, { attributes: true, attributeFilter: ['style', 'data-status'] });
   watch(playbackReliability, { attributes: true, attributeFilter: ['hidden'] });
   watch(playbackResumePrompt, { attributes: true, attributeFilter: ['hidden'] });
+  watch(document.getElementById('sleep-recovery'), { attributes: true, attributeFilter: ['hidden'] });
   syncNarration();
 }
 
@@ -1043,7 +1093,7 @@ function readyAhead(summary) {
 function readyAheadText(ahead, state) {
   if (state === 'ready' || (ahead && ahead.firstUnready === null && ahead.ready > 0)) return 'All ready';
   if (!ahead) return '';
-  if (ahead.seconds >= 60) return `${formatDuration(ahead.seconds)} ready ahead`;
+  if (ahead.seconds > 0) return `${formatDuration(ahead.seconds)} ready ahead`;
   return state === 'generating' ? 'Preparing' : 'Not ready yet';
 }
 
@@ -1067,24 +1117,45 @@ export function syncNarration() {
   const audioError = loadingShown && ['error', 'engine'].includes(loadingStatus);
   // One card at a time: while a playback failure shows, the preparation card
   // steps aside (its own failure still shows when nothing else does).
-  const hqCard = hqVisible && !['ready', 'loading'].includes(hqState) && !(audioError && !hqError);
   const ahead = hqVisible ? readyAhead(summary) : null;
+  const room = hqVisible && !(audioError && !hqError) ? prepRoom(hqState, ahead) : 'none';
+  const hqCard = room === 'card';
   const fallback = document.getElementById('narration-fallback');
   const fallbackOffered = Boolean(fallback && !fallback.hidden);
 
-  // Keep the actual narrator and useful readiness on one compact line. The
-  // engine remains in its accessible label and narrator-selection sheet.
+  // The actual narrator, with useful readiness under the name. The engine
+  // remains in the accessible label and narrator-selection sheet.
   const ready = hqVisible && !summary.differsFromSelected ? readyAheadText(ahead, hqState) : '';
-  const lineParts = [ready].filter(Boolean);
   if (narrationReady) {
-    narrationReady.textContent = lineParts.length ? ` · ${lineParts.join(' · ')}` : '';
-    narrationReady.hidden = !lineParts.length;
+    narrationReady.textContent = ready;
+    narrationReady.hidden = !ready || room === 'row';
   }
   if (narrationCache) narrationCache.hidden = !summary.differsFromSelected;
   const spoken = [name, summary.engineLabel, ready, summary.differsFromSelected ? narrationCache?.textContent : ''].filter(Boolean);
   narrationLine?.setAttribute('aria-label', `Narration: ${spoken.join(', ')}. Change narrator`);
   const moreNarrator = document.getElementById('player-more-narrator');
-  if (moreNarrator) moreNarrator.textContent = name;
+  if (moreNarrator) moreNarrator.textContent = [name, summary.differsFromSelected ? narrationCache?.textContent : ready].filter(Boolean).join(' · ');
+
+  // The preparation row, and the same controls in •••.
+  const preparing = hqVisible && !['ready', 'loading'].includes(hqState);
+  const prepRow = document.getElementById('player-prep-row');
+  if (prepRow) {
+    prepRow.hidden = room !== 'row';
+    const instant = fallbackOffered && fallback.value === 'instant';
+    document.getElementById('player-prep-ready').textContent = `${PREP_WORDS[hqState] || 'Not preparing'} · ${readyAheadText(ahead, hqState)}`;
+    document.getElementById('player-prep-then').textContent = instant
+      ? `Then ${summary.instantVoiceName || 'the instant narrator'} takes over` : `Then waits for ${preparingName}`;
+  }
+  const morePrep = document.getElementById('player-more-prep');
+  if (morePrep) morePrep.hidden = !preparing;
+  const moreFallback = document.getElementById('player-more-fallback');
+  if (moreFallback) {
+    moreFallback.hidden = !preparing || !fallbackOffered;
+    moreFallback.querySelectorAll('[data-fallback-choice]').forEach(button => {
+      button.setAttribute('aria-pressed', String(fallback?.value === button.dataset.fallbackChoice));
+      button.disabled = Boolean(fallback?.disabled);
+    });
+  }
 
   // The preparation card.
   if (hqPrep) {
@@ -1096,6 +1167,8 @@ export function syncNarration() {
     const countedChapters = chapterNumbers.numbers.filter(Boolean).length;
     const readyChapters = chapterNumbers.numbers.filter((number, index) => number && readiness[index]).length;
     const counts = ahead && countedChapters ? `${readyChapters} of ${countedChapters} chapters` : '';
+    const moreCount = document.getElementById('player-more-prep-count');
+    if (moreCount) moreCount.textContent = counts ? `${counts} ready` : '';
     let heading;
     if (hqError) {
       const at = ahead?.firstUnready != null ? ` at ${chapterPositionLabel(deps.getChapters?.(), ahead.firstUnready, { withTotal: false })}` : '';
@@ -1110,7 +1183,7 @@ export function syncNarration() {
 
     const stretchParts = [];
     if (ahead && !hqError) {
-      if (ahead.seconds >= 60) stretchParts.push(`${formatDuration(ahead.seconds)} ready ahead`);
+      if (ahead.seconds > 0) stretchParts.push(`${formatDuration(ahead.seconds)} ready ahead`);
       if (ahead.firstUnready !== null) stretchParts.push(`${chapterPositionLabel(deps.getChapters?.(), ahead.firstUnready, { withTotal: false })} not ready yet`);
     }
     const stretch = stretchParts.join(' · ');
@@ -1129,8 +1202,15 @@ export function syncNarration() {
       if (home && hqPrepBtn.parentElement !== home) home.prepend(hqPrepBtn);
       hqPrepBtn.className = hqError ? 'pl-btn pl-btn-primary' : 'pl-textbtn';
       const label = hqPrepBtn.textContent.trim();
-      hqPrepBtn.setAttribute('aria-label', label === 'Pause' ? 'Pause preparation'
-        : label === 'Resume' ? 'Resume preparation' : label === 'Retry' ? 'Retry preparation' : label);
+      const spokenLabel = label === 'Pause' ? 'Pause preparation'
+        : label === 'Resume' ? 'Resume preparation' : label === 'Retry' ? 'Retry preparation' : label;
+      hqPrepBtn.setAttribute('aria-label', spokenLabel);
+      const moreButton = document.getElementById('player-more-prep-btn');
+      if (moreButton) {
+        moreButton.textContent = label;
+        moreButton.setAttribute('aria-label', spokenLabel);
+        moreButton.disabled = hqPrepBtn.disabled;
+      }
     }
     if (hqPrepActions) {
       hqPrepActions.hidden = !hqError;
@@ -1155,9 +1235,12 @@ export function syncNarration() {
 
   // The chapter-loading card sets its own glyph from its status (CSS).
   const failed = hqError || audioError;
-  narrationEl.dataset.mode = failed ? 'failed' : (hqCard || loadingShown ? 'card' : 'line');
-  // The card names the narrator itself, so the line steps aside for it.
-  if (narrationLine) narrationLine.hidden = (hqCard || audioError) && !summary.differsFromSelected;
+  // A card names the narrator itself, so the line steps aside for it.
+  const lineShown = summary.differsFromSelected || (!hqCard && !audioError && (offersNarrator() || summary.missing));
+  if (narrationLine) narrationLine.hidden = !lineShown;
+  const card = hqCard || loadingShown || isShownEl(document.getElementById('sleep-recovery'));
+  const notice = room === 'row' || isShownEl(playbackReliability) || isShownEl(playbackResumePrompt);
+  narrationEl.dataset.mode = failed ? 'failed' : card ? 'card' : lineShown || notice ? 'line' : 'quiet';
 }
 
 // --- ••• menu ---
@@ -1189,6 +1272,14 @@ function initMoreMenu() {
     onOpen: syncMoreMenu
   });
   document.getElementById('player-more-btn')?.addEventListener('click', () => moreSheetController.open());
+  // The header shows one line each of title and author; this shows them whole.
+  document.getElementById('player-about-btn')?.addEventListener('click', () => {
+    const about = document.getElementById('player-about');
+    moreSheetController.open();
+    if (!about) return;
+    about.open = true;
+    requestAnimationFrame(() => about.scrollIntoView({ block: 'start' }));
+  });
 
   // A row closes the menu first, then runs its existing action (which may
   // open its own sheet), so the history-backed sheets never interleave.
@@ -1342,6 +1433,33 @@ function paintBookSeekPreview() {
   bookSeekSlider?.setAttribute('aria-valuetext', `${formatTime(target.elapsed)} of ${formatTime(target.total)}. ${where}`);
 }
 
+// --- After the sleep timer ---
+// `place` is where the timer stopped this book, or null once the listener has
+// played again (app.js owns both).
+function initSleepRecovery() {
+  document.getElementById('sleep-recovery')?.addEventListener('click', event => {
+    const button = event.target.closest('[data-sleep-back]');
+    if (button) void deps.resumeAfterSleep?.(Number(button.dataset.sleepBack) * 60);
+  });
+}
+
+export function setSleepRecovery(place) {
+  const card = document.getElementById('sleep-recovery');
+  if (!card) return;
+  const text = place ? placeLabel(place.chapterIndex, place.seconds) : '';
+  const textEl = document.getElementById('sleep-recovery-place');
+  if (textEl && textEl.textContent !== text) textEl.textContent = text;
+  if (card.hidden !== !place) card.hidden = !place;
+}
+
+// "Chapter 4 · 12:31": a spot in the open book.
+export function placeLabel(chapterIndex, seconds) {
+  const chapters = deps.getChapters?.() || [];
+  const chapter = chapterPositionLabel(chapters, chapterIndex, { withTotal: false })
+    || displayChapterTitle(chapters[chapterIndex], chapterIndex);
+  return `${chapter} · ${formatTime(seconds)}`;
+}
+
 // --- Bookmark confirmation ---
 // Confirms on the Bookmark tool ("Saved · 12:04") instead of a toast when
 // the tool is on screen. Returns false otherwise so the caller can toast.
@@ -1457,7 +1575,7 @@ function initPaneUpNext() {
   paneUpNext.className = 'pl-up-next';
   paneUpNext.setAttribute('aria-labelledby', 'player-up-next-title');
   paneUpNext.hidden = true;
-  main.append(paneUpNext);
+  main.after(paneUpNext);
   paneUpNext.addEventListener('click', event => {
     const row = event.target.closest('[data-up-next-book]');
     if (row) void deps.resumeBook?.(row.dataset.upNextBook);
