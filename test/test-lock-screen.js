@@ -39,22 +39,31 @@ const functionSource = name => {
     const context = {
       currentBook: { id: 'book' }, currentChapter: chapter, chapterLoadIntent: null,
       chunkPlayer: { getCurrentTime: () => context.seconds }, seconds,
+      selectedChapterTime: () => context.seconds,
+      JUMP_MIN_SECONDS: 15, LONG_SCRUB_SECONDS: 60, places: [],
+      getOfflineStorageScopeId: () => 'scope',
+      recordPlace: (_scope, _book, place) => { context.places.push([place.reason, place.chapterIndex, place.seconds]); },
+      placeLabel: (index, at) => `Chapter ${index + 1} · ${at}`,
       trackJumps: createTrackJumpMemory({ now: () => clock.ms }),
       PREVIOUS_RESTARTS_AFTER_SECONDS: 5,
       document: { visibilityState: visibility },
       navigator: { audioSession: { type: 'auto' }, mediaSession: { setActionHandler: (action, fn) => { handlers[action] = fn; } } },
       changeChapter: direction => { calls.push(['chapter', direction]); context.currentChapter += direction; context.seconds = 0; },
       seekWithinChapter: async value => { calls.push(['seek', value]); context.seconds = value; },
-      seekToBookPosition: async target => { calls.push(['return', target.chapterIndex, target.chapterTime]); },
+      seekToBookPosition: async target => {
+        calls.push(['return', target.chapterIndex, target.chapterTime]);
+        context.currentChapter = target.chapterIndex;
+        context.seconds = target.chapterTime;
+      },
       skip: value => { calls.push(['skip', value]); },
       getSkipInterval: () => 30,
-      showToast: (message, type, options) => { calls.push(['toast']); context.goBack = options.onAction; },
+      showToast: (message, type, options) => { calls.push(['toast', message]); context.goBack = options.onAction; },
       recordPlaybackEvent: event => { calls.push([event.type, event.reason]); },
       updatePlaybackUI() {}, pausePlaybackForUser() {},
       resumeNativeSingleFileFromMediaSession: async () => true
     };
     vm.createContext(context);
-    vm.runInContext(['changeTrackRemotely', 'offerTrackJumpReturn', 'remoteSkipSeconds', 'setupMediaSessionHandlers']
+    vm.runInContext(['jumpFromHere', 'scrubTo', 'scrubWithinChapter', 'changeTrack', 'offerTrackJumpReturn', 'remoteSkipSeconds', 'setupMediaSessionHandlers']
       .map(functionSource).join('\n') + '\nsetupMediaSessionHandlers();', context);
     const press = async (action, details = { action }) => {
       calls.length = 0;
@@ -111,10 +120,45 @@ const functionSource = name => {
     assert.equal(early.offer(), 0, 'a few seconds are not worth a message');
     const other = mediaSession();
     await other.press('nexttrack');
+    assert.deepEqual(JSON.parse(JSON.stringify(other.context.places)), [['jump', 4, 300]]);
     other.context.currentBook = { id: 'another' };
     assert.equal(other.offer(), 0);
     const visible = mediaSession({ visibility: 'visible' });
     assert.ok((await visible.press('nexttrack')).some(([type]) => type === 'toast'));
+  });
+
+  await test('buttons in the app follow the same rules and name the place left', async () => {
+    const { context, calls } = mediaSession({ seconds: 724, chapter: 3, visibility: 'visible' });
+    await context.changeTrack(1);
+    assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['chapter', 1], ['toast', 'Moved from Chapter 4 · 724']]);
+    calls.length = 0;
+    await context.changeTrack(-1);
+    assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['return', 3, 724]], 'Previous takes the Next back');
+  });
+
+  await test('only a long scrub is a jump, on screen and on the lock screen', async () => {
+    const { press, context } = mediaSession({ seconds: 300, visibility: 'visible' });
+    assert.deepEqual(await press('seekto', { seekTime: 340 }), [['remote-action', 'seekto'], ['seek', 340]]);
+    assert.equal(context.places.length, 0);
+    assert.equal((await press('seekto', { seekTime: 900 })).at(-1)[0], 'toast');
+    assert.deepEqual(JSON.parse(JSON.stringify(context.places)), [['jump', 4, 340]]);
+  });
+
+  await test('a jump that fails leaves no offer and no place', async () => {
+    const { context, offer } = mediaSession({ seconds: 754 });
+    assert.equal(await context.jumpFromHere(async () => false), false);
+    await assert.rejects(context.jumpFromHere(async () => { throw new Error('offline'); }), /offline/);
+    assert.equal(offer(), 0);
+    assert.equal(context.places.length, 0);
+  });
+
+  await test('a failed jump does not cost the way back from the one before it', async () => {
+    const clock = { ms: 0 };
+    const memory = createTrackJumpMemory({ now: () => clock.ms });
+    memory.remember({ bookId: 'a', chapterIndex: 2, seconds: 500 });
+    clock.ms += 20_000;
+    memory.forget(memory.remember({ bookId: 'a', chapterIndex: 7, seconds: 90 }));
+    assert.equal(memory.takeOffer('a').chapterIndex, 2);
   });
 
   await test('keep-awake plays silence for a limited time and stops on refusal', async () => {

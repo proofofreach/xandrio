@@ -154,11 +154,11 @@ async function main() {
       await page.waitForTimeout(500);
       assert.ok(await overflowX(page) <= 0, `${width}: player has no horizontal overflow`);
       const nav = await page.evaluate(() => {
-        const title = document.querySelector('.pl-nav-title').getBoundingClientRect();
-        const recent = document.getElementById('player-recent-btn').getBoundingClientRect();
-        return title.width === 0 || title.right <= recent.left + 0.5;
+        const [back, title, more] = ['back-btn', 'player-about-btn', 'player-more-btn']
+          .map(id => document.getElementById(id).getBoundingClientRect());
+        return title.width > 0 && title.left >= back.right - 0.5 && title.right <= more.left + 0.5;
       });
-      assert.ok(nav, `${width}: the Now Playing title does not overlap Recent`);
+      assert.ok(nav, `${width}: the book title does not overlap the header buttons`);
       await browserContext.close();
     }
     passed++;
