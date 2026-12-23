@@ -70,6 +70,45 @@ function deferred() {
     assert(prepared.every(request => request.chunkSize === 2400));
   });
 
+  await test('a failed look-ahead is retried after a growing wait while still wanted', async () => {
+    let clock = 0;
+    let broken = true;
+    const attempts = [];
+    const errors = [];
+    const coordinator = createPlaybackPrefetchCoordinator({
+      getChapters: async () => Array.from({ length: 3 }, (_, index) => ({ text: `Narration ${index + 1}` })),
+      prepareChapter: async request => {
+        attempts.push(request.chapterIndex);
+        if (broken && request.chapterIndex === 1) throw new Error('engine down');
+      },
+      now: () => clock,
+      onError: error => errors.push(error.message)
+    });
+    const observe = async (chapterIndex = 0) => {
+      await coordinator.observe({ bookId: 'book', chapterIndex, sessionId: 'reader', variantKey: 'voice' });
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    await observe();
+    assert.deepStrictEqual(attempts, [1, 2]);
+    clock = 29_000;
+    await observe();
+    assert.deepStrictEqual(attempts, [1, 2], 'waits before retrying');
+    clock = 31_000;
+    await observe();
+    assert.deepStrictEqual(attempts, [1, 2, 1]);
+    clock = 80_000;
+    await observe();
+    assert.strictEqual(attempts.length, 3, 'the second wait is longer');
+    clock = 92_000;
+    broken = false;
+    await observe();
+    assert.deepStrictEqual(attempts, [1, 2, 1, 1]);
+    clock = 10_000_000;
+    await observe();
+    assert.strictEqual(attempts.length, 4, 'a prepared chapter is not requested again');
+    assert.deepStrictEqual(errors, ['engine down', 'engine down']);
+  });
+
   await test('active sessions share a union window before retired chapters cancel', async () => {
     const prepared = [];
     const cancelled = [];
