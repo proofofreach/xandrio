@@ -420,6 +420,7 @@ function fakeAudio() {
       syncPlayerHash: (...args) => appImports.syncedPlayerHashes.push(args),
       getOfflineBookData: () => null,
       hasOfflineBookData: () => false,
+      isBookDownloadedForOffline: () => false,
       shouldUseOfflineBookFallback: () => false,
       createPlaybackSession: () => ({
         setBook() {},

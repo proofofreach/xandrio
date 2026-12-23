@@ -76,6 +76,8 @@ function createHarness({
     shouldUseOfflineBookFallback: () => false,
     getOfflineBookData: () => null,
     hasOfflineBookData: () => false,
+    isBookDownloadedForOffline: () => false,
+    warmStart: null,
     noteServerBookLayout() {},
     syncPlayerHash(bookId) { events.hashes.push(bookId); },
     prioritizeForegroundBook: async () => true,
@@ -296,12 +298,28 @@ async function run() {
       open({ chapterIndex: 1, timestamp: 18 }),
       open(null),
       open({ chapterIndex: 1, timestamp: 18, finished: true }),
-      open({ chapterIndex: 1, timestamp: 18 }, { hasOfflineBookData: () => true }),
+      open({ chapterIndex: 1, timestamp: 18 }, { isBookDownloadedForOffline: (_id, chapter) => chapter === 1 }),
       open({ chapterIndex: 1, timestamp: 18 }, { navigator: { onLine: false } })
     ];
     assert.deepStrictEqual(primed, [['ready', 1, 18]], 'only an unfinished, online position is primed');
     book.resolve(bookData('ready'));
     await Promise.all(opening);
+  });
+
+  await test('details fetched ahead of the tap replace the request, and a failed guess does not', async () => {
+    for (const ahead of [bookData('ready'), null]) {
+      const requests = [];
+      const claims = [];
+      const harness = createHarness({
+        apiGet: async url => { requests.push(url); return url.startsWith('/api/book/') ? bookData('ready') : {}; },
+        getBookPlaybackSettings: async () => ({}),
+        overrides: { warmStart: { claim: id => { claims.push(id); return Promise.resolve(ahead); } } }
+      });
+      assert.strictEqual(await harness.openBook('ready'), true);
+      assert.deepStrictEqual(claims, ['ready']);
+      assert.strictEqual(requests.filter(url => url.startsWith('/api/book/')).length, ahead ? 0 : 1);
+      assert.strictEqual(requests.filter(url => url.startsWith('/api/position/')).length, 1, 'the position is always read live');
+    }
   });
 
   await test('playback-settings failure leaves the active session playing and route unchanged', async () => {
