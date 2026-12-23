@@ -28,7 +28,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { stagePublicSnapshot } from './public-snapshot.mjs';
-import { openPullRequestUrl, withGitHubRetry } from './github-retry.mjs';
+import { isTransientGitHubFailure, openPullRequestUrl, withGitHubRetry } from './github-retry.mjs';
 import { releaseDecision } from './release-decision.mjs';
 
 const args = process.argv.slice(2);
@@ -53,6 +53,7 @@ const git = (...a) => execFileSync('git', a, { cwd: REPO_ROOT, encoding: 'utf8' 
 const ghOnce = (...a) => execFileSync('gh', a, { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
 const retryOptions = () => ({ attempts: GH_ATTEMPTS, sleep, log: message => console.log(message) });
 const gh = (...a) => withGitHubRetry(() => ghOnce(...a), retryOptions());
+const gitRemote = (...a) => withGitHubRetry(() => git(...a), retryOptions());
 
 function fail(message) {
   console.error(`sync-public error: ${message}`);
@@ -112,10 +113,18 @@ function abandonRelease(reason) {
 function waitForMergedPullRequest(release, timeoutMs = 30 * 60 * 1000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const view = viewPullRequest(release.prUrl);
-    let decision = releaseDecision(view, { head: release.head });
-    if (decision.settled) {
-      decision = releaseDecision(view, { head: release.head, unresolvedThreads: countUnresolvedThreads(release.prUrl) });
+    let decision;
+    try {
+      const view = viewPullRequest(release.prUrl);
+      decision = releaseDecision(view, { head: release.head });
+      if (decision.settled) {
+        decision = releaseDecision(view, { head: release.head, unresolvedThreads: countUnresolvedThreads(release.prUrl) });
+      }
+    } catch (error) {
+      // GitHub finishes the checks and the merge without this machine, so a
+      // lost connection only delays seeing the result.
+      if (!isTransientGitHubFailure(error)) throw error;
+      continue;
     }
     if (decision.action === 'merged') return decision.detail;
     if (decision.action === 'failed') {
@@ -216,7 +225,7 @@ function createOrReusePullRequest({ branch, title, body }) {
 
 function persistCheckpoint(sha) {
   git('tag', '-f', 'public-sync-base', sha);
-  git('push', '--force', PRIVATE_REMOTE, 'refs/tags/public-sync-base');
+  gitRemote('push', '--force', PRIVATE_REMOTE, 'refs/tags/public-sync-base');
 }
 
 if (STEPS.length > 1) fail(`choose one of ${STEPS.join(', ')}`);
@@ -236,7 +245,7 @@ if (source !== 'main' && !has('--allow-source')) {
 }
 
 if (git('status', '--porcelain')) fail('working tree is not clean; commit or stash first');
-git('fetch', REMOTE, TARGET);
+gitRemote('fetch', REMOTE, TARGET);
 if (!DRY_RUN) pruneFinishedSyncBranches();
 
 // The public history is periodically re-rooted (squashed), so patch-id
@@ -383,7 +392,7 @@ function openRelease() {
       ...pending.map(sha => `- ${scrubMessage(git('log', '-1', '--format=%s', sha)).trim()}`)].join('\n');
 
     const head = git('rev-parse', branch);
-    git('push', REMOTE, `${branch}:${branch}`);
+    gitRemote('push', REMOTE, `${branch}:${branch}`);
     pushedBranch = branch;
     const prUrl = createOrReusePullRequest({ branch, title: subject, body });
     prOpened = true;
@@ -411,7 +420,7 @@ function finishRelease() {
   }
   console.log(`Waiting for the public checks and the protected merge: ${release.prUrl}`);
   const merged = waitForMergedPullRequest(release);
-  git('fetch', REMOTE, TARGET);
+  gitRemote('fetch', REMOTE, TARGET);
   assertSameTree(`${REMOTE}/${TARGET}`, release.source);
   persistCheckpoint(release.source);
   rmSync(RELEASE_FILE, { force: true });

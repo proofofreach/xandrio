@@ -34,6 +34,20 @@ const OUTAGE_NON200 =
     assert.equal(isTransientGitHubFailure(new Error('getaddrinfo EAI_AGAIN api.github.com')), true);
   });
 
+  await check('a lost connection is transient, whichever tool reports it', () => {
+    // The first one stopped a release after its pull request had merged.
+    for (const message of [
+      'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com',
+      'Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout',
+      'Post "https://api.github.com/graphql": net/http: TLS handshake timeout',
+      'dial tcp: lookup api.github.com: no such host',
+      "fatal: unable to access 'https://github.com/x/y.git/': Could not resolve host: github.com",
+      'ssh: connect to host github.com port 22: Operation timed out',
+      'ssh: Could not resolve hostname github.com: nodename nor servname provided, or not known',
+      'kex_exchange_identification: Connection closed by remote host'
+    ]) assert.equal(isTransientGitHubFailure({ stderr: message }), true, message);
+  });
+
   await check('a real answer is never retried', () => {
     // Retrying these would turn a decided outcome into a hang or a duplicate.
     assert.equal(isTransientGitHubFailure(new Error('pull request review required')), false);
@@ -41,6 +55,9 @@ const OUTAGE_NON200 =
     assert.equal(isTransientGitHubFailure(new Error('HTTP 422: Validation Failed')), false);
     assert.equal(isTransientGitHubFailure(new Error('a pull request already exists for sync/1')), false);
     assert.equal(isTransientGitHubFailure(new Error('checks failed: verify')), false);
+    assert.equal(isTransientGitHubFailure({ stderr: "fatal: unable to access 'https://github.com/x/y.git/': The requested URL returned error: 403" }), false);
+    assert.equal(isTransientGitHubFailure({ stderr: '! [rejected] main -> main (non-fast-forward)' }), false);
+    assert.equal(isTransientGitHubFailure({ stderr: 'git@github.com: Permission denied (publickey).' }), false);
     assert.equal(isTransientGitHubFailure(null), false);
   });
 
