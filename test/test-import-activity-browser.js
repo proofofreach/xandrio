@@ -293,6 +293,29 @@ async function verifyCompletedImportExpiry(browser, environment) {
   } finally { await context.close(); }
 }
 
+// A job that finished before this page loaded is normally in the library that
+// launch just fetched; asking again doubled every launch request.
+async function verifyLaunchLibraryLoads(browser, environment) {
+  for (const [bookId, loads] of [['scn-meridian', 1], ['not-in-library-yet', 2]]) {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    const page = await context.newPage();
+    try {
+      let libraryRequests = 0;
+      page.on('request', request => {
+        if (new URL(request.url()).pathname === '/api/library') libraryRequests++;
+      });
+      await page.route('**/api/imports', route => route.fulfill({ json: { jobs: [{
+        jobId: 'job-before-launch', title: 'Imported earlier', status: 'complete', result: { success: true, bookId }
+      }] } }));
+      await page.goto(`${environment.origin}/#/library`, { waitUntil: 'domcontentloaded' });
+      await page.locator('[data-import-job="job-before-launch"]').waitFor();
+      await page.locator('#library-list .book-item:not(.skeleton)').first().waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(libraryRequests, loads, `${bookId}: library requests at launch`);
+    } finally { await context.close(); }
+  }
+}
+
 async function verifyOpenFailureAndRetry(browser, environment) {
   const context = await browser.newContext({ serviceWorkers: 'block', reducedMotion: 'reduce' });
   const page = await context.newPage();
@@ -495,6 +518,7 @@ async function main() {
     await verifyCompletedImportActions(browser, environment, { width: 390, height: 844 });
     await verifyCompletedImportActions(browser, environment, { width: 1280, height: 800 });
     await verifyCompletedImportExpiry(browser, environment);
+    await verifyLaunchLibraryLoads(browser, environment);
     await verifyOpenFailureAndRetry(browser, environment);
     await verifyDownloadLifecycle(browser, environment);
     await verifyReloadedActivity(browser, environment, { name: 'mobile', width: 390, height: 844, mobile: true });

@@ -104,6 +104,9 @@ const ids = books => books.map(book => book.id);
     body = () => catalogFile([...ROWS, '9,Text,2026-01-01,New Arrival,en,,,,']);
     await state.catalog.search('persuasion');
     await new Promise(resolve => setTimeout(resolve, 50));
+    // The new file carries the real time; a clock still days ahead would start
+    // another download that writes while this directory is being removed.
+    clock = Date.now();
     assert.deepStrictEqual(ids(await state.catalog.search('new arrival')), [9]);
   });
 

@@ -116,6 +116,15 @@ function render(job) {
   return card;
 }
 
+// A job that finished before this page saw it is usually in the library that
+// launch has just loaded; loading it again would double every launch request.
+async function showImportedBook(job, watched) {
+  try {
+    if (!watched && await options.libraryHasBook?.(job.result?.bookId)) return;
+    await options.loadLibrary?.();
+  } catch {}
+}
+
 function merge(job) {
   const previous = jobs.get(job.jobId);
   // Replayed snapshots must not undo a terminal state or overwrite a newer step.
@@ -125,7 +134,7 @@ function merge(job) {
   jobs.set(job.jobId, next);
   render(next);
   document.dispatchEvent(new Event('xandrio:importchange'));
-  if (next.status === 'complete' && previous?.status !== 'complete') options.loadLibrary?.().catch(() => {});
+  if (next.status === 'complete' && previous?.status !== 'complete') void showImportedBook(next, Boolean(previous));
 }
 
 async function refresh() {
