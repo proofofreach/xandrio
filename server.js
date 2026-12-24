@@ -329,7 +329,7 @@ app.use(serverTrail.middleware);
 registerDeploymentRoute(app, {
   canonicalOrigin,
   appVersion: require('./package.json').version,
-  appBuild: require('node:fs').readFileSync(require('node:path').join(__dirname, 'public/js/features/offline.js'), 'utf8')
+  appBuild: require('node:fs').readFileSync(require('node:path').join(__dirname, 'public/js/features/offline-worker.mjs'), 'utf8')
     .match(/export const EXPECTED_OFFLINE_SW_VERSION = '([^']+)'/)[1]
 });
 // After /api/deployment, so a stale client can always learn the current build.
@@ -925,7 +925,7 @@ function getInstantVoiceFor(voiceId) {
   const entry = registeredVoiceEntries().find(v => v.id === voiceId);
   if (!isPreparedVoice(entry)) return null;
   const language = v => v.languageCode || ({ English: 'en', Chinese: 'zh', Japanese: 'ja' }[v.language]) || v.language;
-  const candidates = catalog.filter(v => !isPreparedVoice(v) && language(v) === language(entry));
+  const candidates = catalog.filter(v => !isPreparedVoice(v) && language(v) === language(entry) && speaksFor(v.id, narratorCheckSnapshot));
   const paired = entry.pairedInstantVoice || (isChatterboxVoice(voiceId) ? DEFAULT_INSTANT_VOICE : null);
   return candidates.find(v => v.id === paired)?.id ||
     candidates.find(v => v.gender === entry.gender && isKokoroVoice(v.id))?.id ||
@@ -1109,8 +1109,9 @@ function getActiveVoice(bookId) {
   if (available.some(v => v.id === selected)) return selected;
   // Keep the saved preference for re-enable; expose the temporary fallback
   // through /api/voices so the UI never silently presents it as Nano.
-  return available.find(v => v.id === DEFAULT_VOICE)?.id || available.find(v => !isPreparedVoice(v))?.id ||
-    available[0]?.id || selected;
+  const speaking = available.filter(v => speaksFor(v.id, narratorCheckSnapshot));
+  return speaking.find(v => v.id === DEFAULT_VOICE)?.id || speaking.find(v => !isPreparedVoice(v))?.id ||
+    speaking[0]?.id || available[0]?.id || selected;
 }
 
 function getTTSConcurrency() {
@@ -1880,7 +1881,7 @@ function voiceForTier(tier, bookId) {
 // worker is disabled. Checking against the full registry let `?voiceId=`
 // generate audio with a disabled provider.
 function pinnableVoiceIds(bookVoiceId) {
-  const ids = new Set(availableVoiceEntries().map(voice => voice.id));
+  const ids = new Set(availableVoiceEntries().map(voice => voice.id).filter(id => speaksFor(id, narratorCheckSnapshot)));
   if (bookVoiceId) {
     ids.add(bookVoiceId);
     const instant = getInstantVoiceFor(bookVoiceId);
@@ -5864,6 +5865,7 @@ module.exports.__test = {
   refreshSettingsSnapshots,
   getAvailableVoices,
   getOfferedVoices,
+  getInstantVoiceFor,
   consumeChapterPreparation,
   resolveStitchedOfflineSource,
   verifiedOfflineChunkSources,

@@ -15,7 +15,7 @@ const root = join(scriptsDir, '..');
 const { computeAppShellFingerprint, writeRecordedFingerprint } = createRequire(import.meta.url)('./lib/app-shell-fingerprint.js');
 const indexPath = join(root, 'public', 'index.html');
 const swPath = join(root, 'public', 'sw.js');
-const offlinePath = join(root, 'public', 'js', 'features', 'offline.js');
+const offlinePath = join(root, 'public', 'js', 'features', 'offline-worker.mjs');
 const apiPath = join(root, 'public', 'js', 'api.js');
 const escapeRE = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

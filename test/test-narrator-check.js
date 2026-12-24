@@ -22,6 +22,8 @@ process.env.DATA_DIR = data;
 process.env.CACHE_DIR = path.join(root, 'cache');
 process.env.XANDRIO_TOKEN = 'narrator-check-token';
 process.env.KOKORO_AUTO_START = 'false';
+process.env.MOSS_NANO_ENABLED = 'true';
+process.env.MOSS_NANO_AUTO_START = 'false';
 process.env.CHATTERBOX_AUTO_START = 'false';
 fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({
   voice: 'kokoro:am_onyx',
@@ -30,6 +32,9 @@ fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({
 const stateFile = path.join(data, 'narrator-check.json');
 
 const spoken = [];
+const wave = Buffer.alloc(20_000, 1);
+wave.write('RIFF', 0);
+wave.write('WAVE', 8);
 let answer = () => 200;
 const engine = http.createServer((req, res) => {
   let body = '';
@@ -40,7 +45,7 @@ const engine = http.createServer((req, res) => {
     const status = answer(line);
     if (!status) return req.socket.destroy();
     res.writeHead(status, { 'content-type': status === 200 ? 'audio/wav' : 'application/json' });
-    res.end(status === 200 ? Buffer.alloc(20_000, 1) : JSON.stringify({ detail: "No module named 'ordered_set'" }));
+    res.end(status === 200 ? wave : JSON.stringify({ detail: "No module named 'ordered_set'" }));
   });
 });
 
@@ -59,8 +64,8 @@ function check(url) {
 (async () => {
   await new Promise(resolve => engine.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${engine.address().port}`;
-  const { getOfferedVoices, getAvailableVoices, getActiveVoice, refreshSettingsSnapshots } = require('../server').__test;
-  const mandarin = voices => voices.filter(voice => voice.languageCode === 'zh').length;
+  const { getOfferedVoices, getAvailableVoices, getActiveVoice, getInstantVoiceFor, resolveNarrationContext, refreshSettingsSnapshots } = require('../server').__test;
+  const mandarin = voices => voices.filter(voice => voice.id.startsWith('kokoro:z')).length;
   // The snapshot is keyed by time and size, so give each check its own second.
   let seconds = 0;
   const offered = async () => {
@@ -95,11 +100,24 @@ function check(url) {
   assert.equal(getActiveVoice('mandarin-book'), 'kokoro:zf_xiaoxiao');
   console.log('  ✓ a language that fails is not offered, and books that already use it keep their narrator');
 
-  answer = () => 0;
-  assert.equal((await check(url)).last, 'unknown');
+  const requested = async (bookId, voiceId) => {
+    try { return (await resolveNarrationContext(bookId, 0, { voiceId })).actualVoiceId; } catch (error) { return error.statusCode; }
+  };
+  assert.equal(await requested('english-book', 'kokoro:zf_xiaoxiao'), 400);
+  assert.equal(await requested('mandarin-book', 'kokoro:zf_xiaoxiao'), 'kokoro:zf_xiaoxiao');
+  assert.equal(getInstantVoiceFor('chatterbox:brick-scott'), 'kokoro:am_onyx');
+  const nano = (await getAvailableVoices()).filter(voice => voice.id.startsWith('moss-nano:') && voice.languageCode === 'zh');
+  assert(nano.length > 0);
+  assert.deepEqual(nano.filter(voice => String(voice.pairedInstantVoice).startsWith('kokoro:z')), []);
+  console.log('  ✓ it cannot be reached by a playback request or as a stand-in either');
+
+  for (const status of [0, 503, 429]) {
+    answer = () => status;
+    assert.equal((await check(url)).last, 'unknown', `status ${status}`);
+  }
   assert.equal(mandarin(await offered()), 0);
   assert.equal((await offered()).length, everything - 4);
-  console.log('  ✓ an engine that cannot be reached changes nothing');
+  console.log('  ✓ an engine that is unreachable or overloaded changes nothing');
 
   let hiccup = true;
   answer = line => {
@@ -111,7 +129,7 @@ function check(url) {
   assert.equal((await offered()).length, everything);
   console.log('  ✓ one failed attempt is repeated, and a language that speaks again is offered again');
 
-  console.log('narrator check: 5 passed, 0 failed');
+  console.log('narrator check: 6 passed, 0 failed');
   engine.close();
   fs.rmSync(root, { recursive: true, force: true });
   process.exit(0);

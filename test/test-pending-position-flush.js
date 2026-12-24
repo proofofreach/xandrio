@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'features', 'offline.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'features', 'pending-positions.mjs'), 'utf8');
 const start = source.indexOf('function pendingPositionsKey(');
 assert(start >= 0, 'Missing pendingPositionsKey');
 const code = [

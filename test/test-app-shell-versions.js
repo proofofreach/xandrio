@@ -159,14 +159,14 @@ assert(/^xandrio-v\d+$/.test(cacheVersion), 'CACHE_VERSION is a recognisable ver
 // routing accepts the compatible contract during a rolling handoff, while the
 // exact script identity still decides whether an update registration is due.
 const offlineSource = fs.readFileSync(
-  path.join(publicDir, 'js', 'features', 'offline.js'),
+  path.join(publicDir, 'js', 'features', 'offline-worker.mjs'),
   'utf8'
 );
 const expectedSwVersion = offlineSource
   .match(/export const EXPECTED_OFFLINE_SW_VERSION = '([^']+)'/)?.[1] || '';
 assert(
   expectedSwVersion === cacheVersion,
-  `offline.js EXPECTED_OFFLINE_SW_VERSION (${expectedSwVersion || 'missing'}) matches sw.js CACHE_VERSION (${cacheVersion})`
+  `offline-worker.mjs EXPECTED_OFFLINE_SW_VERSION (${expectedSwVersion || 'missing'}) matches sw.js CACHE_VERSION (${cacheVersion})`
 );
 assert(
   swSource.includes('OFFLINE_SW_VERSION_MARKER') && swSource.includes('CACHE_VERSION);'),
@@ -267,14 +267,16 @@ for (const [, referencedPath] of indexSource.matchAll(/(?:href|src)="\/?([^"?]+)
 function moduleGraphFrom(entryFile) {
   const reached = new Set();
   const patterns = [
-    /(?:import|export)[^'"\n]*from\s*['"]([^'"]+)['"]/g,
+    // The names may span several lines.
+    /\b(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]/g,
     /\bimport\s*['"]([^'"]+)['"]/g,
     /import\(\s*['"]([^'"]+)['"]/g
   ];
   (function walk(file) {
     if (reached.has(file) || !fs.existsSync(file)) return;
     reached.add(file);
-    const source = fs.readFileSync(file, 'utf8');
+    const source = fs.readFileSync(file, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[\s,{])\/\/.*$/gm, '$1');
     for (const pattern of patterns) {
       for (const [, specifier] of source.matchAll(pattern)) {
         if (specifier.startsWith('.')) walk(path.resolve(path.dirname(file), specifier));
@@ -287,7 +289,12 @@ function moduleGraphFrom(entryFile) {
 const versionedShellPaths = new Set(
   [...appShellPaths].concat([...assetVersions.keys()])
 );
-for (const modulePath of moduleGraphFrom(path.join(publicDir, 'app.js'))) {
+const shellModules = moduleGraphFrom(path.join(publicDir, 'app.js'));
+// The walk itself must see multi-line imports, re-exports and lazy imports.
+for (const name of ['offline-worker.mjs', 'offline-device.mjs', 'offline-transfer.mjs', 'offline-upkeep.mjs']) {
+  assert(shellModules.includes(`/js/features/${name}`), `the module walk reaches ${name}`);
+}
+for (const modulePath of shellModules) {
   assert(
     versionedShellPaths.has(modulePath),
     `app.js module graph entry ${modulePath} is precached in APP_SHELL`

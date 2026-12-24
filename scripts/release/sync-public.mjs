@@ -22,17 +22,24 @@
  * Usage:
  *   node scripts/release/sync-public.mjs [--source <branch>] [--remote public]
  *     [--target main] [--open | --finish | --abandon] [--dry-run] [--allow-source]
+ *
+ * A dry run fetches, but changes neither repository.
+ * --no-merge is the older name of --open. An unknown argument stops the run.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { stagePublicSnapshot } from './public-snapshot.mjs';
-import { isTransientGitHubFailure, openPullRequestUrl, withGitHubRetry } from './github-retry.mjs';
-import { releaseDecision } from './release-decision.mjs';
+import { openPullRequestUrl, withGitHubRetry } from './github-retry.mjs';
+import {
+  assertRevisionChecked, driftedPaths, mergeCheckedRelease, publishedRevision, PUBLIC_EXCLUDED_PATHS
+} from './merge-release.mjs';
 
 const args = process.argv.slice(2);
 const has = flag => args.includes(flag);
+const FLAGS = ['--open', '--no-merge', '--finish', '--abandon', '--dry-run', '--allow-source'];
+const OPTIONS = ['--source', '--remote', '--target', '--private-remote'];
 const opt = (name, fallback) => {
   const index = args.indexOf(name);
   return index === -1 ? fallback : args[index + 1];
@@ -43,8 +50,7 @@ const REMOTE = opt('--remote', 'public');
 const TARGET = opt('--target', 'main');
 const PRIVATE_REMOTE = opt('--private-remote', 'origin');
 const DRY_RUN = has('--dry-run');
-const STEPS = ['--open', '--finish', '--abandon'].filter(has);
-const PUBLIC_EXCLUDED_PATHS = new Set(['AGENTS.md']);
+const STEPS = ['--open', '--finish', '--abandon'].filter(step => has(step) || (step === '--open' && has('--no-merge')));
 
 const PUBLIC_REPO = 'ProofOfReach/xandrio';
 const GH_ATTEMPTS = Number(process.env.XANDRIO_GH_ATTEMPTS || 6);
@@ -68,14 +74,6 @@ export function canAutoResolvePublicExclusions(paths) {
   return paths.length > 0 && paths.every(filePath => PUBLIC_EXCLUDED_PATHS.has(filePath));
 }
 
-// Paths where the published tree legitimately differs from the checkpoint are
-// only the ones the public repository deliberately omits; anything else means
-// work the checkpoint claims is published never actually shipped.
-export function driftedPaths(diffOutput) {
-  return String(diffOutput).split('\n').map(line => line.trim())
-    .filter(filePath => filePath && !PUBLIC_EXCLUDED_PATHS.has(filePath));
-}
-
 // The candidate this checkout opened, kept beside the repository so a later
 // step, or a retry after a lost connection, continues with the same one.
 const RELEASE_FILE = resolve(REPO_ROOT, git('rev-parse', '--git-common-dir'), 'xandrio-release.json');
@@ -88,7 +86,7 @@ function readRelease() {
   }
 }
 
-const VIEW_FIELDS = 'state,headRefOid,mergeStateStatus,mergeCommit,statusCheckRollup';
+const VIEW_FIELDS = 'state,headRefOid,mergeStateStatus,mergeCommit,autoMergeRequest,statusCheckRollup';
 const viewPullRequest = prUrl => JSON.parse(gh('pr', 'view', prUrl, '--repo', PUBLIC_REPO, '--json', VIEW_FIELDS));
 
 function countUnresolvedThreads(prUrl) {
@@ -108,36 +106,6 @@ function abandonRelease(reason) {
     console.log(`Closed ${release.prUrl}: ${reason}`);
   }
   rmSync(RELEASE_FILE, { force: true });
-}
-
-function waitForMergedPullRequest(release, timeoutMs = 30 * 60 * 1000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    let decision;
-    try {
-      const view = viewPullRequest(release.prUrl);
-      decision = releaseDecision(view, { head: release.head });
-      if (decision.settled) {
-        decision = releaseDecision(view, { head: release.head, unresolvedThreads: countUnresolvedThreads(release.prUrl) });
-      }
-    } catch (error) {
-      // GitHub finishes the checks and the merge without this machine, so a
-      // lost connection only delays seeing the result.
-      if (!isTransientGitHubFailure(error)) throw error;
-      continue;
-    }
-    if (decision.action === 'merged') return decision.detail;
-    if (decision.action === 'failed') {
-      abandonRelease(`Public checks failed (${decision.detail}).`);
-      throw new Error(`public checks failed: ${decision.detail}. See ${release.prUrl}/checks`);
-    }
-    if (decision.action === 'review') {
-      throw new Error(`${release.prUrl} has ${decision.detail}. Resolve them and run the release again; its checks are kept.`);
-    }
-    if (decision.action !== 'wait') throw new Error(`${release.prUrl} cannot be released: ${decision.detail}`);
-    sleep(5000);
-  }
-  throw new Error(`timed out waiting for the public release to merge: ${release.prUrl}`);
 }
 
 // The published tree is the tested one, apart from the deliberate exclusions.
@@ -228,9 +196,14 @@ function persistCheckpoint(sha) {
   gitRemote('push', '--force', PRIVATE_REMOTE, 'refs/tags/public-sync-base');
 }
 
+for (let index = 0; index < args.length; index += 1) {
+  if (OPTIONS.includes(args[index]) && args[index + 1] && !args[index + 1].startsWith('--')) index += 1;
+  else if (!FLAGS.includes(args[index])) fail(`unknown or incomplete argument '${args[index]}'`);
+}
 if (STEPS.length > 1) fail(`choose one of ${STEPS.join(', ')}`);
 if (STEPS[0] === '--abandon') {
-  abandonRelease('Withdrawn: a release check failed before publication.');
+  if (DRY_RUN) console.log(`Would close ${readRelease()?.prUrl || 'nothing: no release is open'}.`);
+  else abandonRelease('Withdrawn: a release check failed before publication.');
   process.exit(0);
 }
 
@@ -278,7 +251,7 @@ for (const sha of afterCheckpoint) {
   if (published.has(sha.toLowerCase())) recoveredCheckpoint = sha;
 }
 if (recoveredCheckpoint !== baseLimit) {
-  persistCheckpoint(recoveredCheckpoint);
+  if (!DRY_RUN) persistCheckpoint(recoveredCheckpoint);
   baseLimit = recoveredCheckpoint;
   console.log(`Recovered public-sync-base at ${git('rev-parse', '--short', baseLimit)}.`);
 }
@@ -303,6 +276,21 @@ if (drifted.length) {
 const pending = git('rev-list', '--reverse', `${baseLimit}..${source}`)
   .split('\n').filter(Boolean);
 if (!pending.length) {
+  // It may have merged while nothing was watching. That makes it published,
+  // which the checkpoint records so that a fix can follow it, but it is only
+  // finished if its checks passed.
+  if (!DRY_RUN && STEPS[0] === '--finish') {
+    try {
+      const revision = publishedRevision({ git, source: baseLimit, ref: `${REMOTE}/${TARGET}` });
+      assertRevisionChecked({
+        revision,
+        pullRequests: JSON.parse(gh('api', `repos/${PUBLIC_REPO}/commits/${revision}/pulls`)),
+        view: viewPullRequest
+      });
+    } catch (error) {
+      fail(error.message);
+    }
+  }
   if (!DRY_RUN) rmSync(RELEASE_FILE, { force: true });
   console.log(`Nothing to sync: ${source} matches the durable public checkpoint.`);
   process.exit(0);
@@ -415,13 +403,18 @@ function openRelease() {
 function finishRelease() {
   const release = readRelease();
   if (release?.source !== sourceSha) fail(`no open release for ${sourceSha.slice(0, 7)}; run --open first`);
-  if (viewPullRequest(release.prUrl).state === 'OPEN') {
-    gh('pr', 'merge', '--repo', PUBLIC_REPO, '--auto', '--merge', '--match-head-commit', release.head, release.prUrl);
-  }
   console.log(`Waiting for the public checks and the protected merge: ${release.prUrl}`);
-  const merged = waitForMergedPullRequest(release);
+  const merged = mergeCheckedRelease({
+    release,
+    view: () => viewPullRequest(release.prUrl),
+    unresolvedThreads: () => countUnresolvedThreads(release.prUrl),
+    requestMerge: () => ghOnce('pr', 'merge', '--repo', PUBLIC_REPO, '--auto', '--merge',
+      '--match-head-commit', release.head, release.prUrl),
+    abandon: abandonRelease,
+    sleep
+  });
   gitRemote('fetch', REMOTE, TARGET);
-  assertSameTree(`${REMOTE}/${TARGET}`, release.source);
+  assertSameTree(merged, release.source);
   persistCheckpoint(release.source);
   rmSync(RELEASE_FILE, { force: true });
   console.log(`Public release merged at ${merged}; public-sync-base advanced to ${release.source.slice(0, 7)}.`);

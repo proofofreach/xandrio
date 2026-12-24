@@ -87,13 +87,15 @@ async function check(name, callback) {
     assert.equal(decide({ statusCheckRollup: [] }), 'wait');
     assert.equal(decide({ statusCheckRollup: green.slice(1) }), 'wait');
     assert.equal(decide({ statusCheckRollup: [job('verify', '', 'IN_PROGRESS'), ...green.slice(1)] }), 'wait');
-    assert.equal(decide({}), 'wait');
+    assert.equal(decide({}), 'ready');
+    assert.equal(decide({ state: 'MERGED', mergeCommit: { oid: 'c' }, statusCheckRollup: green.slice(1) }), 'wait');
   });
 
   await check('any failed, cancelled or skipped required check stops the release at once', () => {
     for (const conclusion of ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']) {
       assert.equal(decide({ statusCheckRollup: [job('tests (2)', conclusion), ...green] }), 'failed', conclusion);
     }
+    assert.equal(decide({ state: 'MERGED', mergeCommit: { oid: 'c' }, statusCheckRollup: [green[0], job('dependency-review', 'SKIPPED')] }), 'failed');
     assert.equal(decide({ statusCheckRollup: [job('verify', 'SKIPPED'), ...green.slice(1)] }), 'failed');
     assert.equal(decide({ statusCheckRollup: [{ __typename: 'StatusContext', context: 'scan', state: 'ERROR' }, ...green] }), 'failed');
   });
@@ -108,6 +110,53 @@ async function check(name, callback) {
   await check('an unanswered review comment is reported, not waited out', () => {
     assert.equal(decide({}, 2), 'review');
     assert.equal(decide({ statusCheckRollup: green.slice(1) }, 2), 'wait');
+  });
+
+  const { mergeCheckedRelease } = await import(pathToFileURL(resolve(__dirname, '../scripts/release/merge-release.mjs')));
+  const lost = () => Object.assign(new Error('gh'), { stderr: 'read: connection reset by peer' });
+  const merge = (views, { requestMerge = () => {}, threads = 0 } = {}) => {
+    const events = [];
+    const run = { events };
+    try {
+      run.result = mergeCheckedRelease({
+        release: { head: HEAD, prUrl: 'pr' },
+        view: () => { events.push('view'); return views.length > 1 ? views.shift() : views[0]; },
+        unresolvedThreads: () => threads,
+        requestMerge: () => { events.push('merge'); requestMerge(views); },
+        abandon: () => events.push('abandon'),
+        sleep: () => {}
+      });
+    } catch (error) { run.error = error.message; }
+    return run;
+  };
+  const mergedView = over => view({ state: 'MERGED', mergeCommit: { oid: 'c' }, ...over });
+
+  await check('the merge is requested once, and only after every check has passed', () => {
+    const running = view({ statusCheckRollup: [...green, job('tests (2)', '', 'IN_PROGRESS')] });
+    const run = merge([running, running, view(), view(), mergedView()]);
+    assert.equal(run.result, 'c');
+    assert.deepEqual(run.events, ['view', 'view', 'view', 'merge', 'view', 'view']);
+    assert.deepEqual(merge([view({ statusCheckRollup: [job('extra', 'FAILURE'), ...green] })]).events, ['view', 'abandon']);
+    assert(!merge([view()], { threads: 1 }).events.includes('merge'));
+  });
+
+  await check('a merge whose answer was lost is recognised, and one that never arrived is asked again', () => {
+    const arrived = merge([view()], { requestMerge(views) { views[0] = mergedView(); throw lost(); } });
+    assert.equal(arrived.result, 'c');
+    assert.equal(arrived.events.filter(event => event === 'merge').length, 1);
+    const armed = merge([view(), view({ autoMergeRequest: {} }), mergedView()], { requestMerge() { throw lost(); } });
+    assert.equal(armed.events.filter(event => event === 'merge').length, 1, 'an accepted request is not repeated');
+    let attempts = 0;
+    const repeated = merge([view()], { requestMerge(views) { if (++attempts === 1) throw lost(); views[0] = mergedView(); } });
+    assert.equal(repeated.result, 'c');
+    assert.equal(attempts, 2);
+    assert.match(merge([view()], { requestMerge() { throw new Error('not permitted'); } }).error, /not permitted/);
+  });
+
+  await check('a pull request merged without its checks is not accepted', () => {
+    const run = merge([mergedView({ statusCheckRollup: [green[0], job('dependency-review', 'SKIPPED')] })]);
+    assert.match(run.error, /already merged; it is not deployed/);
+    assert.deepEqual(run.events, ['view']);
   });
 
   await check('the public workflow only reports verify when every job it stands for passed', () => {
