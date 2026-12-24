@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { normalizeChapterTitleForDisplay } = require('../lib/chapters/classification');
 const { chromium } = require('playwright');
 const { startScenarioEnvironment } = require('./fixtures/scenarios/lib/environment');
 
@@ -119,6 +120,26 @@ async function box(locator) {
             `all transport targets remain visible and usable with enlarged text: ${JSON.stringify(transport)}`);
           await page.evaluate(() => { document.documentElement.style.zoom = ''; });
         }
+        const subtitle = 'A New World Is Revealed to Me';
+        const title = normalizeChapterTitleForDisplay(`Chapter 2. ${subtitle}`);
+        const labels = await page.evaluate(async title => {
+          const { displayChapterTitle, chapterRowLabels } = await import('/js/views/player-ui.js');
+          const chapters = ['Chapter 1', title, 'Chapter 3'].map(title => ({ title, type: 'chapter' }));
+          return { list: displayChapterTitle(chapters[1], 1), row: chapterRowLabels(chapters, 1) };
+        }, title);
+        const authored = 'Chapter Twenty One: It was a long night. What happened next?';
+        const saved = await page.evaluate(async title => {
+          const { chapterRowLabels, displayChapterTitle } = await import('/js/views/player-ui.js');
+          const { offlineTitleData } = await import('/js/features/offline-titles.mjs');
+          const chapters = [{ title, fromToc: true, type: 'chapter' }];
+          const offline = offlineTitleData({ id: 'excerpt' }, chapters).chapters;
+          return { list: displayChapterTitle(offline[0]), row: chapterRowLabels(offline, 0) };
+        }, normalizeChapterTitleForDisplay(authored, { fromToc: true }));
+        assert.equal(saved.list, authored);
+        assert.deepEqual(saved.row, { ordinal: 'Chapter 21 of 21', name: 'It was a long night. What happened next?' });
+        assert.equal(labels.list, `Chapter 2 ${subtitle}`);
+        assert.deepEqual(labels.row, { ordinal: 'Chapter 2 of 3', name: subtitle });
+        passed++;
         await page.locator('#chapter-sheet-btn').click();
         assert(await page.locator('#chapter-sheet').isVisible());
         await page.keyboard.press('Escape');

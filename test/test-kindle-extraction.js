@@ -133,6 +133,42 @@ section('Kindle Extraction');
 
 (async () => {
   {
+    const parse = config => __test.buildKindleChaptersFromParser(makeParser(config), 'fixture', 'mobi').chapters;
+    const config = goodKindleConfig();
+    config.toc[0].label = 'First Page';
+    for (const [id, html] of Object.entries({
+      promo: '<p>' + 'Join our mailing list. '.repeat(60) + '</p>',
+      thanks: chapterHtml('Acknowledgements', 4), glossary: chapterHtml('Glossary', 5)
+    })) {
+      config.spine.push({ id });
+      config.chapters[id] = html;
+    }
+    const tail = parse(config);
+    assert(tail[0].title === 'Chapter 1', 'First Page still repairs a generic navigation label');
+    assert(tail.slice(3).every(ch => ch.type === 'backmatter'), 'unmapped promotional leaves stay outside narration');
+    const front = parse(goodKindleConfig({ toc: [], chapters: {
+      c1: '<h1>My Book</h1><p>Copyright 2000. All rights reserved. ISBN 123.</p>',
+      c2: '<h1>Contents</h1><p>' + 'Many entries. '.repeat(550) + '</p>',
+      c3: '<h1>My Book</h1><p>By Author Name</p><p>Example Press</p>'
+    } }));
+    assert(front.map(c => c.type).join('|') === 'copyright|toc|cover', 'Kindle heading tags do not hide structural pages');
+  }
+  {
+    const config = goodKindleConfig({
+      toc: [{ label: 'Chapter 18', href: 'text/c1.html' }, { label: 'Chapter 19', href: 'text/c2.html' }],
+      chapters: { c1: chapterHtml('Chapter 18', 1), c2: chapterHtml('Chapter 19', 2),
+        c3: chapterHtml('Chapter 20: It was a very long day. What happened next?', 3) }
+    });
+    const chapters = await extractKindleChapters('/tmp/excerpt.mobi', {
+      format: 'mobi', warn: false, container: { available: true, extension: 'mobi', likelyMobi7: true },
+      parserFactories: parserFactories({ mobi: config, kf8: new Error('not KF8') })
+    });
+    assert(chapters.map(c => c.title).join('|') === 'Chapter 18|Chapter 19|Chapter 20: It was a very long day. What happened next?',
+      'Kindle excerpts keep authored numbers and full headings');
+    assert(chapters[2].type === 'chapter', 'a partial TOC does not turn later chapters into back matter');
+  }
+
+  {
     const chapters = await extractKindleChapters('/tmp/book.mobi', {
       format: 'mobi',
       warn: false,
