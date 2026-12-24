@@ -73,7 +73,8 @@ const code = [
     continueEntries: () => [], syncSpeedNote: noop, sortLibrary: noop, setupSwipeDelete: noop,
     loadResumeChapterStructures: noop, syncBookActionsHeader: noop,
     libraryLoadGeneration: 0, libraryContentState: '', librarySnapshot: {}, booksById: new Map(),
-    currentShelf: new Set(), currentTab: '', bookActionsBookId: null
+    currentShelf: new Set(), currentTab: '', bookActionsBookId: null,
+    offlineView: false, libraryNeedsServer: false, storedLibraryTab: () => 'shelf'
   };
   vm.createContext(context);
   vm.runInContext(code + '\nthis.load = loadLibrary; this.refresh = refreshOfflineIndicators; this.chapterSnapshot = offlineChapterSnapshot; this.audioUpdate = onAudioActivity;', context);
