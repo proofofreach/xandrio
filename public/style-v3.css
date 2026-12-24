@@ -3937,6 +3937,14 @@ body.has-mini-player #settings-view {
   padding: 8px 0;
   border-top: 1px solid var(--border);
 }
+.offline-books-all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-footnote);
+}
 .offline-book-copy {
   display: flex;
   flex-direction: column;
@@ -4937,6 +4945,7 @@ body.login-gate-open { overflow: hidden; }
   font-size: var(--text-subhead);
   line-height: 1.45;
 }
+.shelf-empty-actions[hidden] { display: none !important; }
 .shelf-empty-actions {
   display: flex;
   align-items: center;

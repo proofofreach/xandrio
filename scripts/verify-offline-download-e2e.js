@@ -120,10 +120,16 @@ const bodyOf = (id, index) => Buffer.alloc(60_000, `${id}:${index};`);
   app.use('/api', (_req, res) => res.json({ revision: 0, deletions: [] }));
   app.use(express.static(path.join(root, 'public')));
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-  const browser = await playwright[browserName].launch();
+  let browser = await playwright[browserName].launch();
   let failures = 0;
+  let checks = 0;
 
   async function check(name, run) {
+    // Playwright's WebKit stops loading pages after some 60 contexts.
+    if (++checks % 20 === 0) {
+      await browser.close();
+      browser = await playwright[browserName].launch();
+    }
     const context = await browser.newContext();
     const page = await context.newPage();
     try {
@@ -1051,6 +1057,46 @@ const bodyOf = (id, index) => Buffer.alloc(60_000, `${id}:${index};`);
     assert.deepEqual([status.savedToEnd, Math.round(status.offlineSeconds)], [false, 15]);
     status = await page.evaluate(value => { window.place[value] = { chapterIndex: null, speed: 2 }; return window.offline.offlineStatusForBook(value); }, id);
     assert.equal(Math.round(status.offlineSeconds), 15);
+  });
+
+  await check('one tap deletes every download, also while one is being saved', async page => {
+    const done = [book('all-one'), book('all-two')];
+    for (const id of done) await page.evaluate(value => window.start(value, 3), id);
+    let open;
+    const gate = new Promise(resolve => { open = resolve; });
+    const saving = book('all-saving', { audio: async ({ index }) => { if (index === 1) await gate; return false; } });
+    await page.evaluate(value => { window.running = window.start(value, 3).catch(() => {}); }, saving);
+    await until(() => log.audio.includes(`${saving}/1`), 'the third book to be saving');
+    const ids = () => page.evaluate(() => Object.keys(window.offline.getOfflineManifest()).sort());
+    const all = page.locator('[data-offline-delete-all]');
+    await page.evaluate(() => window.offline.renderOfflineState({ audit: false }));
+    assert.equal(await page.locator('.offline-book-row').count(), 3);
+
+    await all.click();
+    await page.locator('[data-confirm-cancel]').click();
+    assert.equal((await ids()).length, 3, 'saying no keeps everything');
+
+    await page.clock.runFor(1000);
+    await all.click();
+    await page.locator('[data-confirm-ok]').click();
+    open();
+    await page.evaluate(() => window.running);
+    await page.waitForFunction(() => document.getElementById('success-toast').textContent.includes('All downloads deleted'));
+    await page.clock.runFor(120_000);
+    assert.deepEqual(await ids(), []);
+    assert.equal(await page.locator('.offline-book-row, [data-offline-delete-all]').count(), 0);
+    const left = await page.evaluate(async () => {
+      const found = [];
+      for (const name of await caches.keys()) {
+        if (!name.startsWith('xandrio-offline')) continue;
+        for (const request of await (await caches.open(name)).keys()) found.push(request.url);
+      }
+      return found;
+    });
+    assert.deepEqual(left, [], 'no audio stays behind');
+    // And a book can be had again straight away.
+    await page.evaluate(value => window.start(value, 3), done[0]);
+    assert.deepEqual((await page.evaluate(value => window.entry(value), done[0])).saved, [true, true, true]);
   });
 
   await browser.close();

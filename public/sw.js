@@ -1,7 +1,7 @@
 importScripts('/js/offline-range.js');
 importScripts('/js/offline-store.js');
 
-const CACHE_VERSION = 'xandrio-v298';
+const CACHE_VERSION = 'xandrio-v301';
 const OFFLINE_ROUTE_CONTRACT_VERSION = 2;
 const OFFLINE_AUDIO_CACHE = 'xandrio-offline-audio';
 const OFFLINE_TITLE_CACHE = 'xandrio-offline-titles';
@@ -13,17 +13,17 @@ const OFFLINE_BLOCK_STORE = self.XandrioOfflineStore?.createStore?.() || null;
 // invalidate via CACHE_VERSION. The script records the shell's content
 // fingerprint, and test/test-app-shell-versions.js fails until it is rerun.
 const ASSET_VERSIONS = {
-  '/style-v3.css': 172,
-  '/composition.css': 53,
-  '/library-composition.css': 52,
-  '/shell.css': 48,
-  '/sheets.css': 46,
-  '/settings.css': 46,
-  '/player.css': 46,
-  '/find.css': 47,
-  '/js/ios-focus-zoom.js': 45,
-  '/js/lifecycle.js': 45,
-  '/app.js': 243
+  '/style-v3.css': 176,
+  '/composition.css': 57,
+  '/library-composition.css': 56,
+  '/shell.css': 52,
+  '/sheets.css': 50,
+  '/settings.css': 50,
+  '/player.css': 50,
+  '/find.css': 51,
+  '/js/ios-focus-zoom.js': 49,
+  '/js/lifecycle.js': 49,
+  '/app.js': 246
 };
 const versionedAsset = (path) => `${path}?v=${ASSET_VERSIONS[path]}`;
 const APP_SHELL = [

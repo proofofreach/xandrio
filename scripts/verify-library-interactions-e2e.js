@@ -196,6 +196,80 @@ const book = id => ({ id, title: id === 'a' ? 'A Long Walk Through the Library a
       }
       return geometry;
     });
+    // Two books on the server, one of them partly saved here.
+    const savePartOf = (page, id) => page.evaluate(async bookId => {
+      const store = await import('/js/features/offline-store.mjs');
+      const request = store.offlineAudioRequest(bookId, 0);
+      await (await caches.open(store.offlineCacheName(store.OFFLINE_AUDIO_CACHE))).put(request, new Response('audio'));
+      store.saveOfflineManifest({ [bookId]: {
+        bookId, title: 'Saved', mode: 'full', state: 'incomplete', autoResume: false, chapters: 2,
+        titleData: { book: { id: bookId, title: 'Saved', author: 'Fixture' }, chapters: [{ index: 0, title: 'One' }, { index: 1, title: 'Two' }] },
+        chapterEntries: [{ size: 5, contentHash: 'x', variantKey: 'v' }, null]
+      } });
+      document.dispatchEvent(new CustomEvent('xandrio:offlinechange'));
+    }, id);
+    const shown = page => page.locator('#library-list .book-item:not(.hidden):not(.skeleton)').evaluateAll(items => items.map(item => item.dataset.bookId).sort());
+    const scope = page => page.locator('[data-library-tab][aria-selected="true"]').getAttribute('data-library-tab');
+    const online = async (page, value) => {
+      await context.setOffline(!value);
+      await page.waitForFunction(wanted => navigator.onLine === wanted, value);
+    };
+    const offlineCheck = (name, fn) => check(name, async page => {
+      try { return await fn(page); } finally {
+        await context.setOffline(false);
+        await page.evaluate(async () => { localStorage.clear(); for (const name of await caches.keys()) await caches.delete(name); });
+      }
+    });
+    await offlineCheck('losing the connection leaves only books that play, and getting it back restores the scope', async page => {
+      await savePartOf(page, 'b');
+      await page.locator('[data-library-tab="all"]').click();
+      assert.deepEqual(await shown(page), ['a', 'b']);
+      await online(page, false);
+      await page.waitForFunction(() => document.querySelector('[data-library-tab="downloaded"]').getAttribute('aria-selected') === 'true');
+      const without = await shown(page);
+      assert.deepEqual(without, ['b']);
+      // Looking around without a connection is not a new choice of scope.
+      await page.locator('[data-library-tab="shelf"]').click();
+      await online(page, true);
+      await page.waitForFunction(() => document.querySelector('[data-library-tab="all"]').getAttribute('aria-selected') === 'true');
+      assert.deepEqual(await shown(page), ['a', 'b']);
+      return { without };
+    });
+    await offlineCheck('a short dropout does not move the list', async page => {
+      await page.locator('[data-library-tab="all"]').click();
+      await online(page, false); await page.waitForTimeout(300); await online(page, true);
+      await page.waitForTimeout(2300);
+      assert.equal(await scope(page), 'all');
+    });
+    await offlineCheck('a library opened without a connection comes back complete with it', async page => {
+      await savePartOf(page, 'b');
+      await page.locator('[data-library-tab="all"]').click();
+      await online(page, false);
+      await page.evaluate(() => window.loadLibrary());
+      assert.equal(await scope(page), 'downloaded');
+      assert.deepEqual(await shown(page), ['b']);
+      // The network is back before the server is.
+      const down = gate({ error: 'Fixture outage' }, 503); down.release.resolve();
+      await online(page, true); await down.hit.promise;
+      await page.waitForTimeout(300);
+      assert.deepEqual(await shown(page), ['b'], 'what is on screen stays until the server answers');
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForFunction(() => document.querySelector('[data-library-tab="all"]').getAttribute('aria-selected') === 'true');
+      assert.deepEqual(await shown(page), ['a', 'b']);
+    });
+    await offlineCheck('with nothing saved, no connection is not reported as a fault', async page => {
+      await online(page, false);
+      await page.evaluate(() => window.loadLibrary());
+      const hint = page.locator('#downloaded-empty-hint');
+      assert(await hint.isVisible());
+      assert.match(await hint.innerText(), /No downloaded books/);
+      assert.equal(await hint.locator('button:visible').count(), 0);
+      assert.equal(await page.locator('[data-retry-library]').count(), 0);
+      await page.screenshot({ path: path.join(output, 'offline-empty.png') });
+      await online(page, true);
+      await page.waitForFunction(() => document.querySelectorAll('#library-list .book-item:not(.skeleton)').length === 2);
+      assert.equal(await scope(page), 'shelf');
+    });
     report.passed = report.checks.every(check => check.passed);
     if (!report.passed) process.exitCode = 1;
   } finally {
