@@ -26,6 +26,12 @@ function check(name, ok, detail) {
 }
 
 const cases = [
+  ['MY name is Sam and this is my story.', 'My name is Sam and this is my story.'],
+  ['“MY OWN WAY,” HE SAID. IT’S NOT A NEW IDEA.', '“My Own Way,” He Said. It’s Not A New Idea.'],
+  ["I'M SURE WE'RE READY. DON'T GO.", "I'm Sure We're Ready. Don't Go."],
+  ['The FBI, CIA, US, UK, AI, BBC, DNA, TV, XYZ and MY42.', 'The FBI, CIA, US, UK, AI, BBC, DNA, TV, XYZ and MY42.'],
+  ['IT support can help US. They work in the US.', 'IT support can help Us. They work in the US.'],
+  ['MY THE AND. Une autre histoire.', 'MY THE AND. Une autre histoire.', 'fr'],
   ['The book I read had a good chapter mix.', 'The book I read had a good chapter mix.'],
   ['The part I played was quite short.', 'The part I played was quite short.'],
   // These travel through the worker, chunk planner and engine recipe. A
@@ -41,8 +47,8 @@ const cases = [
     'I did my part. I will do it again.',
     'Read the part I’ve marked and look at the art I liked.'
   ].map(input => [input, compact(input)]),
-  ['EVERY PART IS IMPORTANT.', 'Every Part IS Important.'],
-  ['EVERY PART IS A WHOLE. THAT PART IS.', 'Every Part IS A Whole. That Part IS.'],
+  ['EVERY PART IS IMPORTANT.', 'Every Part Is Important.'],
+  ['EVERY PART IS A WHOLE. THAT PART IS.', 'Every Part Is A Whole. That Part Is.'],
   ['See Part IV, Pt. IIA and Article IX.', 'See Part four, Part two A and Article nine.'],
   ['See Parts IA–IB and parts iv–vi.', 'See Parts one A through one B and Parts four through six.'],
   ['See parts I–V for details. See PART IA.', 'See Parts one through five for details. See Part one A.'],
@@ -61,9 +67,9 @@ const cases = [
   ['I—I froze in the doorway.', 'I—I froze in the doorway.'],
   [
     'MIX: THE FINAL CUT\n\nThe night was still.',
-    'MIX: THE Final CUT The night was still.',
+    'MIX: The Final Cut The night was still.',
     'en',
-    'MIX: THE Final CUT: The night was still.'
+    'MIX: The Final Cut: The night was still.'
   ],
   ['Chapter Ⅳ. The traveller returned at midnight.', 'Chapter four. The traveller returned at midnight.'],
   [
@@ -176,6 +182,16 @@ async function run(dir) {
       { planned, rendered, expected }
     );
   }
+  for (const voice of ['en-US-AriaNeural', 'kokoro:af_heart', 'chatterbox:brick-scott', 'moss-nano:Junhao']) {
+    const adapter = registry.resolve(voice);
+    const input = 'MY story began at 9 AM. WHO DID IT? THE CIVIL WAR changed MY life.';
+    const chunks = await tts.planChunksWithMeta(input, 4000, 'legacy-v1', { language: 'en' });
+    const spoken = chunks.map(chunk => narrationRenderRecipe({
+      adapter, voice, text: chunk.text, narration: { ...chunk, prepared: true }, outputPath: 'probe.mp3'
+    }).recipe.synthesis.text).join(' ');
+    check('short English words reach ' + adapter.id, compact(spoken) ===
+      'My story began at 9 AM. Who Did It? The Civil War changed My life.', spoken);
+  }
   const engineLimits = { minChars: 20, maxChars: 160 };
   tts.getActiveEngineLimits = () => engineLimits;
   for (const policy of ['legacy-v1', 'ramp-v1', 'hybrid-v1', 'paragraph-v1']) {
@@ -286,6 +302,15 @@ async function run(dir) {
   check(
     'local initialism is pronounced from its expansion',
     learned.includes('N C R I') && !bookReading([vocabulary[1]], 0, 'en').includes('N C R I')
+  );
+  const shortForms = [
+    { text: 'Information Technology (IT) and National Art Trust (NAT).' },
+    { text: 'IT and NAT worked together.' }
+  ];
+  check(
+    'written short initialisms stay local to the book',
+    bookReading(shortForms, 1, 'en') === 'I T and N A T worked together.' &&
+      bookReading([shortForms[1]], 0, 'en') === shortForms[1].text
   );
   const library = [
     {

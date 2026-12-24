@@ -17,7 +17,8 @@ The corrected reading and the spoken text exist during narration planning.
    reading. The planner resolves overlaps and renders the spans once.
    Engines can still add pause cues. Language is part of the chunk cache
    key. Generation, playback seeks, pronunciation repair and audio reuse
-   use the same preparation. Version 13 separates older audio variants.
+   use the same preparation. Version 14 separates older audio variants. Previously downloaded
+   audio retains its original pronunciation until regenerated.
 
 ## Evidence and limits
 
@@ -30,6 +31,7 @@ The corrected reading and the spoken text exist during narration planning.
 | `¥` | Explicit currency codes take precedence. English narration uses nearby Chinese or Japanese cues. Conflicting cues leave the symbol intact. Without cues, the existing default is yen. |
 | `2024-02-29`, `1/2 cup`, `12.5%`, `2.5 km` | A valid calendar date, a fraction with a quantity cue, a percent sign or a recognized unit supports expansion. Ambiguous slash dates, malformed grouping and unsupported precision stay literal. |
 | Split words and portmanteaus | Require a printed line break, the same letters and matching adjacent words. Use independent occurrences on other pages. If both spellings occur, abstain. With no independent occurrence, a unique entry in the CMU Pronouncing Dictionary can resolve a wrap. Intact coined words are never segmented by dictionary lookup. |
+| English capitals | Common two-letter words such as `MY` and short dictionary words such as `THE` use ordinary casing for speech. Three-letter entries with three or more syllables usually represent spelled initials. Known abbreviations, alphanumeric identifiers and canonical Roman numerals keep their casing. Context helps distinguish `9 AM` from `I AM`. |
 | Names and abbreviations | Repeated mixed-case spelling can restore capitalization. An explicit expansion whose initials match a parenthesized abbreviation can support spelling it out. Known acronyms keep their pronunciation. |
 
 An abstention keeps the existing reading. The earlier PDF extractor can

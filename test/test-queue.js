@@ -1076,9 +1076,9 @@ async function runTests() {
       ]
     };
     const expected = {
-      kokoro: { heading: 'Chapter ONE.', pause: 375 },
-      chatterbox: { heading: 'Chapter ONE…', pause: 425 },
-      edge: { heading: 'Chapter ONE:', pause: 325 }
+      kokoro: { heading: 'Chapter One.', pause: 375 },
+      chatterbox: { heading: 'Chapter One…', pause: 425 },
+      edge: { heading: 'Chapter One:', pause: 325 }
     };
     for (const engineId of Object.keys(expected)) {
       let context = null;

@@ -1826,7 +1826,7 @@ section('18. TTS text safety');
     'DICKENS & JOYCE: THE TWO-CIRCUIT DIALECTIC\nJUNG met LEARY at NASA and asked about HTML and NATO.'
   );
   assert(casing.includes('Dickens & Joyce'), 'Narration casing prevents lexical names from being spelled letter by letter');
-  assert(casing.includes('TWO-Circuit Dialectic'), 'Narration casing repairs all-caps compound headings');
+  assert(casing.includes('Two-Circuit Dialectic'), 'Narration casing repairs all-caps compound headings');
   assert(casing.includes('Jung met Leary'), 'Narration casing repairs all-caps names in body prose');
   assert(casing.includes('Nasa') && casing.includes('Nato'), 'Narration casing makes word-spoken acronyms pronounceable');
   assert(casing.includes('HTML'), 'Narration casing preserves letter-spelled initialisms');
