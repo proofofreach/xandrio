@@ -925,7 +925,7 @@ function getInstantVoiceFor(voiceId) {
   const entry = registeredVoiceEntries().find(v => v.id === voiceId);
   if (!isPreparedVoice(entry)) return null;
   const language = v => v.languageCode || ({ English: 'en', Chinese: 'zh', Japanese: 'ja' }[v.language]) || v.language;
-  const candidates = catalog.filter(v => !isPreparedVoice(v) && language(v) === language(entry));
+  const candidates = catalog.filter(v => !isPreparedVoice(v) && language(v) === language(entry) && speaksFor(v.id, narratorCheckSnapshot));
   const paired = entry.pairedInstantVoice || (isChatterboxVoice(voiceId) ? DEFAULT_INSTANT_VOICE : null);
   return candidates.find(v => v.id === paired)?.id ||
     candidates.find(v => v.gender === entry.gender && isKokoroVoice(v.id))?.id ||
@@ -1880,7 +1880,7 @@ function voiceForTier(tier, bookId) {
 // worker is disabled. Checking against the full registry let `?voiceId=`
 // generate audio with a disabled provider.
 function pinnableVoiceIds(bookVoiceId) {
-  const ids = new Set(availableVoiceEntries().map(voice => voice.id));
+  const ids = new Set(availableVoiceEntries().map(voice => voice.id).filter(id => speaksFor(id, narratorCheckSnapshot)));
   if (bookVoiceId) {
     ids.add(bookVoiceId);
     const instant = getInstantVoiceFor(bookVoiceId);
@@ -5864,6 +5864,7 @@ module.exports.__test = {
   refreshSettingsSnapshots,
   getAvailableVoices,
   getOfferedVoices,
+  getInstantVoiceFor,
   consumeChapterPreparation,
   resolveStitchedOfflineSource,
   verifiedOfflineChunkSources,

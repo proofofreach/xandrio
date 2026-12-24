@@ -318,11 +318,11 @@ echo "$ENGINE_RESULT $(cat restarts 2>/dev/null | wc -l | tr -d ' ')"
     ), 'utf8');
     assert.match(source, /`cat \$\{remoteDir\}\/current\/\.xandrio-revision`/);
     assert.match(source, /`cat \$\{remoteDir\}\/deployments\/latest\.json`/);
-    assert.match(source, /public\/main:scripts\/deploy-prod\.sh/);
+    assert.match(source, /\$\{publicRevision\}:scripts\/deploy-prod\.sh/);
   });
 
   // The remote side is a real shell in a folder that stands in for the VPS.
-  async function remoteRun(script, { drop = () => false, args = ['one', 'two'], ...options } = {}) {
+  async function remoteRun(script, { drop = () => false, tamper = null, args = ['one', 'two'], ...options } = {}) {
     const directory = mkdtempSync(resolve(tmpdir(), 'xandrio-remote-deploy-'));
     let calls = 0;
     const output = [];
@@ -334,8 +334,10 @@ echo "$ENGINE_RESULT $(cat restarts 2>/dev/null | wc -l | tr -d ' ')"
       });
       if (when === 'before') throw lost();
       const sent = when === 'truncated' ? input.slice(0, 10) : input;
-      const result = spawnSync('bash', ['-c', command], { input: sent, encoding: 'utf8' });
-      if (when) throw lost();
+      const altered = tamper ? tamper(command) : command;
+      if (altered !== command) tamper = null;
+      const result = spawnSync('bash', ['-c', altered], { input: sent, encoding: 'utf8' });
+      if (when || result.signal) throw lost();
       if (result.status !== 0) {
         throw Object.assign(new Error(`remote exited ${result.status}`), { stderr: result.stderr, status: result.status });
       }
@@ -375,6 +377,63 @@ echo "$ENGINE_RESULT $(cat restarts 2>/dev/null | wc -l | tr -d ' ')"
         assert.equal(run.effects, 'ran\n', `call ${at} lost ${when}: the script ran exactly once`);
         assert.equal(run.output, 'start one two\nfinished\n', `call ${at} lost ${when}`);
       }
+    }
+  });
+
+  await check('a start request that died before starting anything is repeated', async () => {
+    const run = await remoteRun(DEPLOY, { tamper: command => (command.includes('nohup')
+      ? command.replace(/\[ -d started \][\s\S]*$/, () => 'kill -9 $$') : command) });
+    assert.equal(run.error, null, run.error?.message);
+    assert.equal(run.effects, 'ran\n');
+  });
+
+  await check('a deployment killed on the server is reported, not waited out', async () => {
+    const run = await remoteRun('kill -9 $PPID\n');
+    assert.match(run.error.message, /stopped on the server without finishing/);
+  });
+
+  await check('only the merge that published the tested source can be deployed, with its checks passed', async () => {
+    const { assertRevisionChecked, publishedRevision } = await import(pathToFileURL(resolve(__dirname, '../scripts/release/merge-release.mjs')));
+    const repository = mkdtempSync(resolve(tmpdir(), 'xandrio-published-'));
+    const git = (...args) => {
+      const result = spawnSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+        { cwd: repository, encoding: 'utf8' });
+      if (result.status !== 0) throw new Error(result.stderr);
+      return result.stdout.trim();
+    };
+    const commit = (file, text, message) => {
+      writeFileSync(resolve(repository, file), text);
+      git('add', '.');
+      git('commit', '-qm', message);
+      return git('rev-parse', 'HEAD');
+    };
+    try {
+      git('init', '-qb', 'main');
+      commit('app.js', 'one', 'base');
+      git('branch', 'public');
+      const source = commit('app.js', 'two', 'private work');
+      git('checkout', '-qb', 'sync', 'public');
+      commit('app.js', 'two', `work\n\nXandrio-Source-Commit: ${source}`);
+      git('checkout', '-q', 'public');
+      assert.throws(() => publishedRevision({ git, source, ref: 'public' }), /does not record/);
+      git('merge', '-q', '--no-ff', '-m', 'Merge', 'sync');
+      const merge = git('rev-parse', 'HEAD');
+      assert.equal(publishedRevision({ git, source, ref: 'public' }), merge);
+      commit('app.js', 'untested', 'someone else');
+      assert.equal(publishedRevision({ git, source, ref: 'public' }), merge, 'a later public commit is not deployed');
+
+      const pullRequests = [{ merge_commit_sha: merge, merged_at: 'now', html_url: 'pr' }];
+      const passed = ['verify', 'dependency-review'].map(name => ({ name, status: 'COMPLETED', conclusion: 'SUCCESS' }));
+      const checked = statusCheckRollup => assertRevisionChecked({
+        revision: merge, pullRequests,
+        view: () => ({ state: 'MERGED', headRefOid: 'h', mergeCommit: { oid: merge }, statusCheckRollup })
+      });
+      checked(passed);
+      assert.throws(() => checked([passed[0], { ...passed[1], conclusion: 'SKIPPED' }]), /dependency-review: SKIPPED/);
+      assert.throws(() => checked([passed[0]]), /have not finished/);
+      assert.throws(() => assertRevisionChecked({ revision: 'x', pullRequests, view() {} }), /no merged pull request/);
+    } finally {
+      rmSync(repository, { recursive: true, force: true });
     }
   });
 

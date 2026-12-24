@@ -72,6 +72,19 @@ check('refuses to publish from a branch other than main', () => {
   assert.match(result.stderr, GUARD);
 });
 
+check('an unknown argument stops the run, and a dry run closes nothing', () => {
+  for (const extra of [['--no-mrege'], ['--source'], ['--source', '--open']]) {
+    const result = invoke(...extra);
+    assert.equal(result.status, 1, extra.join(' '));
+    assert.match(result.stderr, /unknown or incomplete argument/);
+  }
+  const clash = invoke('--no-merge', '--finish');
+  assert.match(clash.stderr, /choose one of --open, --finish/, '--no-merge still means: do not merge');
+  const abandon = invoke('--abandon');
+  assert.equal(abandon.status, 0, abandon.stderr);
+  assert.match(abandon.stdout, /Would close/);
+});
+
 check('--allow-source bypasses the trunk-only guard', () => {
   const result = invoke('--source', 'feat/anything', '--allow-source');
   // The run may still stop later (dirty tree, missing remote in CI); the
@@ -96,17 +109,17 @@ check('default publication waits for merge before advancing its checkpoint', () 
   const source = readFileSync(syncScript, 'utf8');
   const finish = source.slice(source.indexOf('function finishRelease'));
   const armIndex = finish.indexOf("'--match-head-commit', release.head");
-  const waitIndex = finish.indexOf('waitForMergedPullRequest(release)');
-  const treeIndex = finish.indexOf('assertSameTree(`${REMOTE}/${TARGET}`');
+  const waitIndex = finish.indexOf('mergeCheckedRelease({');
+  const treeIndex = finish.indexOf('assertSameTree(merged');
   const tagIndex = finish.indexOf('persistCheckpoint(release.source)');
   // The merge is pinned to the checked commit, and the merged tree is compared
   // with the tested one before anything records it as published.
-  assert(armIndex !== -1 && waitIndex > armIndex && treeIndex > waitIndex && tagIndex > treeIndex);
+  assert(waitIndex !== -1 && armIndex > waitIndex && treeIndex > armIndex && tagIndex > treeIndex);
 });
 
 check('known private-only files preserve their public exclusion automatically', () => {
   const source = readFileSync(syncScript, 'utf8');
-  assert.match(source, /PUBLIC_EXCLUDED_PATHS = new Set\(\['AGENTS\.md'\]\)/);
+  assert.match(readFileSync(resolve(syncScript, '../merge-release.mjs'), 'utf8'), /PUBLIC_EXCLUDED_PATHS = new Set\(\['AGENTS\.md'\]\)/);
   assert.match(source, /canAutoResolvePublicExclusions\(conflicts\)/);
   assert.match(source, /git\('rm', '--ignore-unmatch', '--', filePath\)/);
 });
@@ -152,11 +165,11 @@ check('publication verifies the checkpoint against the published tree', () => {
 });
 
 check('drift verification ignores only the deliberate public exclusions', () => {
-  const source = readFileSync(syncScript, 'utf8');
+  const source = readFileSync(resolve(syncScript, '../merge-release.mjs'), 'utf8');
   const body = source.slice(source.indexOf('export function driftedPaths'));
   assert.match(body, /!PUBLIC_EXCLUDED_PATHS\.has\(filePath\)/);
   // Anything else differing is unpublished work, so the guard must fail closed.
-  assert.match(source, /if \(drifted\.length\) \{\s*fail\(/);
+  assert.match(readFileSync(syncScript, 'utf8'), /if \(drifted\.length\) \{\s*fail\(/);
 });
 
 check('a pushed branch without a pull request is cleaned up', () => {
