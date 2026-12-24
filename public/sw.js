@@ -1,7 +1,7 @@
 importScripts('/js/offline-range.js');
 importScripts('/js/offline-store.js');
 
-const CACHE_VERSION = 'xandrio-v279';
+const CACHE_VERSION = 'xandrio-v284';
 const OFFLINE_ROUTE_CONTRACT_VERSION = 2;
 const OFFLINE_AUDIO_CACHE = 'xandrio-offline-audio';
 const OFFLINE_TITLE_CACHE = 'xandrio-offline-titles';
@@ -13,17 +13,17 @@ const OFFLINE_BLOCK_STORE = self.XandrioOfflineStore?.createStore?.() || null;
 // invalidate via CACHE_VERSION. The script records the shell's content
 // fingerprint, and test/test-app-shell-versions.js fails until it is rerun.
 const ASSET_VERSIONS = {
-  '/style-v3.css': 155,
-  '/composition.css': 36,
-  '/library-composition.css': 35,
-  '/shell.css': 31,
-  '/sheets.css': 29,
-  '/settings.css': 29,
-  '/player.css': 29,
-  '/find.css': 30,
-  '/js/ios-focus-zoom.js': 28,
-  '/js/lifecycle.js': 28,
-  '/app.js': 224
+  '/style-v3.css': 160,
+  '/composition.css': 41,
+  '/library-composition.css': 40,
+  '/shell.css': 36,
+  '/sheets.css': 34,
+  '/settings.css': 34,
+  '/player.css': 34,
+  '/find.css': 35,
+  '/js/ios-focus-zoom.js': 33,
+  '/js/lifecycle.js': 33,
+  '/app.js': 229
 };
 const versionedAsset = (path) => `${path}?v=${ASSET_VERSIONS[path]}`;
 const APP_SHELL = [
@@ -93,6 +93,8 @@ const APP_SHELL = [
   '/js/features/bookmarks.js',
   '/js/features/places.js',
   '/js/features/offline.js',
+  '/js/features/offline-deadline.mjs',
+  '/js/features/offline-media.mjs',
   '/js/features/offline-session.mjs',
   '/js/features/offline-store.mjs',
   '/js/features/offline-chapter-audio.mjs',
@@ -208,7 +210,7 @@ self.addEventListener('push', event => {
   const bookId = String(payload.bookId || '').slice(0, 128);
   event.waitUntil(Promise.all([
     self.registration.showNotification(`${title} is ready`, {
-      body: 'Audio preparation is complete. Open Xandrio to download it to this device.',
+      body: 'The audio is ready. Open Xandrio to save it on this device.',
       icon: '/icon-xandrio-ankh.png',
       badge: '/icon-xandrio-ankh.png',
       tag: `offline-audio-ready:${bookId}`,

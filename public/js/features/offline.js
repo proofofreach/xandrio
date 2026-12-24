@@ -4,14 +4,16 @@
  */
 
 import { showToast } from '../ui/toast.js';
+import { retireStalledTransfers } from './offline-deadline.mjs';
+import { isLocalOfflineMedia } from './offline-media.mjs';
 import { suspectChapters } from './offline-playback.mjs';
 import {
-  cancelOfflineDownload, cancelOfflinePreparation, refreshOfflinePreparations,
-  resumeInterruptedOfflineDownloads
+  cancelOfflinePreparation, refreshOfflinePreparations,
+  resumeInterruptedOfflineDownloads, schedulePreparationPoll
 } from './offline-preparation.mjs';
 import { session } from './offline-session.mjs';
 import {
-  legacyCacheMigrations, migrateLegacyOfflineCaches, OFFLINE_SCOPE_PARAM, readLegacyOfflineManifest
+  legacyCacheMigrations, migrateLegacyOfflineCaches, readLegacyOfflineManifest
 } from './offline-store.mjs';
 import {
   handleOfflineManagerClick, manifestAuditRunning, reconcileDeletedOfflineBooks, renderOfflineState,
@@ -86,7 +88,12 @@ export function initOffline(options = {}) {
   window.addEventListener('online', reconcileDeletedOfflineBooks);
   window.addEventListener('online', refreshOfflinePreparations);
   window.addEventListener('online', resumeInterruptedOfflineDownloads);
-  document.addEventListener('visibilitychange', resumeInterruptedOfflineDownloads);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) retireStalledTransfers();
+    void resumeInterruptedOfflineDownloads();
+  });
+  // Playing keeps a page behind the lock screen alive, so saving may go on.
+  document.addEventListener('playing', () => schedulePreparationPoll(), true);
   window.addEventListener('online', updateOfflineBanner);
   window.addEventListener('offline', updateOfflineBanner);
   window.addEventListener('resize', updateOfflineBanner);
@@ -113,15 +120,6 @@ export function initOffline(options = {}) {
     // must stop setCurrentUser from exposing the incoming account.
     event?.detail?.waitUntil?.(Promise.all([transition, Promise.allSettled(legacyWaits)]));
   });
-  const isLocalOfflineMedia = media => {
-    try {
-      const source = new URL(media?.currentSrc || media?.src || '', globalThis.location?.href);
-      return source.pathname.startsWith('/__xandrio_offline__/audio/') ||
-        source.searchParams.has(OFFLINE_SCOPE_PARAM);
-    } catch {
-      return false;
-    }
-  };
   document.addEventListener('play', event => {
     if (globalThis.HTMLMediaElement && event.target instanceof HTMLMediaElement) {
       session.device?.setPlaybackActive(!isLocalOfflineMedia(event.target));
@@ -170,7 +168,6 @@ export function initOffline(options = {}) {
 async function handleOfflineDownloadCancel(event) {
   const bookId = String(event?.detail?.bookId || '');
   if (!bookId) return;
-  if (cancelOfflineDownload(bookId)) return;
   try {
     await cancelOfflinePreparation(bookId);
   } catch {

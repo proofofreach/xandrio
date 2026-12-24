@@ -226,8 +226,8 @@ assert(
   'only a fully verified download counts as available on this device'
 );
 assert(
-  indexSource.includes('Audio preparation continues on the server when Xandrio is closed') &&
-    indexSource.includes('During the later device download, keep Xandrio visible'),
+  indexSource.includes('Audio is narrated on the server, even while Xandrio is closed') &&
+    indexSource.includes('Saving it to this device needs Xandrio open'),
   'the Downloaded view distinguishes background preparation from foreground transfer'
 );
 assert(

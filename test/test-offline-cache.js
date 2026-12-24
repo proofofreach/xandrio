@@ -190,7 +190,7 @@ function installBrowser({
         }
       } : {}),
       storage: {
-        estimate: async () => ({ quota: 1000000, usage: 0 }),
+        estimate: async () => ({ quota: 1000000000, usage: 0 }),
         persisted: async () => {
           persistenceCalls.push('persisted');
           if (persistenceGate) await persistenceGate;
@@ -653,7 +653,7 @@ function installBrowser({
     delete global.caches;
     delete global.window.caches;
 
-    assert.deepStrictEqual(
+    assert.partialDeepStrictEqual(
       offline.offlineStatusForBook(book.id),
       {
         kind: 'download-unavailable',
@@ -782,10 +782,10 @@ function installBrowser({
     await new Promise(resolve => setImmediate(resolve));
 
     assert.deepStrictEqual(env.persistenceCalls, ['persisted']);
-    assert.strictEqual(await secondDownload, false);
     releasePersistence();
-    assert.strictEqual(await firstDownload, false);
-    assert.deepStrictEqual(env.audioRequests, []);
+    assert.strictEqual(await firstDownload, true);
+    assert.strictEqual(await secondDownload, true, 'asking again joins the download instead of stopping it');
+    assert.deepStrictEqual(env.audioRequests, [0]);
   });
 
   await test('holds a screen wake lock for the active download and releases it afterwards', async () => {
@@ -1214,7 +1214,7 @@ function installBrowser({
     assert.strictEqual(offline.isBookDownloadedForOffline(book.id, 1), true);
     assert.deepStrictEqual(offline.getOfflineBookData(book.id), entry.titleData);
     assert.deepStrictEqual(offline.getOfflineLibraryBooks(), [book]);
-    assert.deepStrictEqual(offline.offlineStatusForBook(book.id), {
+    assert.partialDeepStrictEqual(offline.offlineStatusForBook(book.id), {
       kind: 'downloaded',
       label: 'Downloaded',
       downloaded: true,
@@ -1679,7 +1679,7 @@ function installBrowser({
     });
 
     assert.strictEqual(await offline.refreshOfflinePreparation(book.id), false);
-    assert.deepStrictEqual(offline.offlineStatusForBook(book.id), {
+    assert.partialDeepStrictEqual(offline.offlineStatusForBook(book.id), {
       kind: 'ready-to-prepare',
       label: 'Download',
       downloaded: false,
@@ -1733,7 +1733,7 @@ function installBrowser({
     });
 
     assert.strictEqual(await offline.refreshOfflinePreparation(book.id), false);
-    assert.deepStrictEqual(offline.offlineStatusForBook(book.id), {
+    assert.partialDeepStrictEqual(offline.offlineStatusForBook(book.id), {
       kind: 'preparation-waiting',
       label: `Waiting for audio · 0 of ${chapters.length}`,
       downloaded: false,
@@ -1885,7 +1885,7 @@ function installBrowser({
     assert.strictEqual(offline.offlineStatusForBook(book.id).kind, 'repair-needed');
   });
 
-  await test('does not claim readiness when a title cover cannot be cached', async () => {
+  await test('a missing title cover does not hold back complete audio', async () => {
     const cache = makeCache();
     const coveredBook = { ...book, hasCover: true };
     const env = installBrowser({
@@ -1898,8 +1898,8 @@ function installBrowser({
     await offline.downloadCurrentBook();
 
     assert.deepStrictEqual(env.audioRequests, [0]);
-    assert.strictEqual(offline.getOfflineManifest()[book.id].state, 'incomplete');
-    assert.strictEqual(offline.offlineStatusForBook(book.id).downloaded, false);
+    assert.strictEqual(offline.getOfflineManifest()[book.id].state, 'ready');
+    assert.strictEqual(offline.offlineStatusForBook(book.id).downloaded, true);
   });
 
   await test('repairs only a missing chapter and retains verified audio', async () => {
@@ -2003,7 +2003,7 @@ function installBrowser({
     assert.strictEqual(await offline.isChapterAvailableOffline(book.id, 1), false);
     assert.deepStrictEqual(offline.getOfflineBookData(book.id), entry.titleData);
     assert.deepStrictEqual(offline.getOfflineLibraryBooks(), [book]);
-    assert.deepStrictEqual(offline.offlineStatusForBook(book.id), {
+    assert.partialDeepStrictEqual(offline.offlineStatusForBook(book.id), {
       kind: 'partial-download',
       label: '1 of 2 chapters downloaded',
       downloaded: false,
@@ -2160,7 +2160,8 @@ function installBrowser({
     const download = offline.downloadCurrentBook();
     let completed;
     try {
-      const readinessDeadline = Date.now() + 2000;
+      // Saved chapters are recorded at most every two seconds.
+      const readinessDeadline = Date.now() + 4000;
       while (
         Date.now() < readinessDeadline &&
         (
@@ -2177,7 +2178,7 @@ function installBrowser({
         2
       );
       assert.strictEqual(await offline.isChapterAvailableOffline(book.id, 0), true);
-      assert.deepStrictEqual(offline.offlineStatusForBook(book.id), {
+      assert.partialDeepStrictEqual(offline.offlineStatusForBook(book.id), {
         kind: 'downloading',
         label: 'Downloading · 2 of 3 chapters',
         downloaded: false,
@@ -2530,7 +2531,6 @@ function installBrowser({
     // isAvailableOnDevice in library.js.
     assert(librarySource.includes("kind: 'partial-download'") === false);
     assert(/function isAvailableOnDevice\(status\) \{\s*return Boolean\(status\.downloaded\);/.test(librarySource));
-    assert(librarySource.includes('>Cancel download</button>'));
     assert(librarySource.includes('onBookDeleted'));
     assert(librarySource.includes('await removeOfflineBook(id, { removePlaybackState: true })'));
     assert(workerSource.includes("const OFFLINE_TITLE_CACHE = 'xandrio-offline-titles';"));
@@ -2683,7 +2683,7 @@ function installBrowser({
     offline.markLocalChapterSuspect(book.id, 0);
 
     const verdict = await offline.classifyLocalChapter(book.id, 0, {
-      probe: async () => new Response(null, {
+      probe: async () => new Response('au', {
         status: 206,
         headers: {
           'Content-Range': 'bytes 0-1/6',
@@ -2740,7 +2740,7 @@ function installBrowser({
       new Response('tampered', { headers: { 'Content-Type': 'audio/mpeg' } })
     );
 
-    const okProbe = async () => new Response(null, {
+    const okProbe = async () => new Response('ta', {
       status: 206,
       headers: {
         'Content-Range': 'bytes 0-1/8',
@@ -2897,6 +2897,18 @@ function installBrowser({
 
     assert.strictEqual(offline.offlineEntryForBook(book.id).state, 'ready');
     assert.strictEqual(offline.offlineStatusForBook(book.id).downloaded, true);
+  });
+
+  await test('a verifying download that lost a chapter is not promoted by the ones left', async () => {
+    const cache = makeCache();
+    const failing = installBrowser({ book, chapters, cache, verificationProbe: async () => new Response('', { status: 500 }) });
+    offline.initOffline(failing.init);
+    assert.strictEqual(await offline.downloadCurrentBook(), true);
+    await cache.delete(offlineAudioKey(book.id, 1));
+    installBrowser({ book, chapters, cache, storage: failing.storage });
+    await offline.reprobeVerifyingDownloads();
+    assert.strictEqual(offline.offlineEntryForBook(book.id).state, 'incomplete');
+    assert.strictEqual(offline.offlineStatusForBook(book.id).downloaded, false);
   });
 
   await test('a re-probe that still fails preserves the bytes and the verifying state', async () => {

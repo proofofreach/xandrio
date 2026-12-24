@@ -728,7 +728,7 @@ strong.pl-card-title,
 .pl-more-row::-webkit-details-marker { display: none; }
 @media (hover: hover) { .pl-more-row:hover:not(:disabled) { background: var(--surface-2); } }
 .pl-more-row:disabled { color: var(--text-secondary); cursor: default; }
-.pl-more-row svg { width: 24px; height: 24px; color: var(--text-secondary); }
+.pl-more-row svg { flex: none; width: 24px; height: 24px; color: var(--text-secondary); }
 .pl-more-rebuild::before {
   content: "";
   flex: none;

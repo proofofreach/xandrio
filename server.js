@@ -4314,9 +4314,9 @@ function throwIfOfflinePreparationAborted(signal) {
   throw error;
 }
 
-async function offlineSourceRecipe(bookId, chapterIndex, identity, signal = null) {
+async function offlineSourceRecipe(bookId, chapterIndex, identity, signal = null, snapshot = null) {
   throwIfOfflinePreparationAborted(signal);
-  const { book, chapters } = await getOfflineBookChapters(bookId);
+  const { book, chapters } = snapshot || await getOfflineBookChapters(bookId);
   throwIfOfflinePreparationAborted(signal);
   const chapter = chapters[chapterIndex];
   if (!chapter || chapter.empty) return null;
@@ -4485,7 +4485,7 @@ async function resolveStitchedOfflineSource(sourcePath, recipe, signal = null) {
   return sourceIdentity;
 }
 
-async function inspectOfflineChapterAudio(bookId, chapterIndex, request = {}) {
+async function inspectOfflineChapterAudio(bookId, chapterIndex, request = {}, snapshot = null) {
   const activeIdentity = pinnedOfflinePreparationIdentity(request);
   const identity = request.packageVariantKey && !request.sourceVoice
     ? activeIdentity.packageVariantKey === request.packageVariantKey
@@ -4497,7 +4497,7 @@ async function inspectOfflineChapterAudio(bookId, chapterIndex, request = {}) {
         }
     : activeIdentity;
   const recipe = identity.sourceVoice && !identity.retained
-    ? await offlineSourceRecipe(bookId, chapterIndex, identity)
+    ? await offlineSourceRecipe(bookId, chapterIndex, identity, null, snapshot)
     : null;
   const packaged = await offlineAudioPackage.inspectChapter({
     bookId,
@@ -4682,6 +4682,7 @@ async function stitchOfflinePlaybackChapter(recipe, signal = null) {
 // One single-threaded stitch at a time, beside the one package encode, keeps
 // most host CPU for narration.
 const offlinePlaybackStitcher = createOfflinePlaybackStitcher({
+  shouldDefer: () => ttsQueue.hasForegroundWork(),
   stitch: async ({ bookId, chapterIndex, identity, signal }) => {
     const recipe = await offlineSourceRecipe(bookId, chapterIndex, identity, signal);
     if (recipe) await stitchOfflinePlaybackChapter(recipe, signal);
@@ -4728,6 +4729,7 @@ const offlinePreparationCoordinator = createOfflinePreparationCoordinator({
       console.warn(`Offline request release failed for ${requestId}: ${error.message}`));
   },
   discardRequest: requestId => generationJournal.removeChaptersForRequest(requestId),
+  retryDelaysMs: [60 * 1000, 5 * 60 * 1000],
   beforeReadyCommit: rememberReadyOfflinePackage,
   onReady: async event => {
     await offlineReadinessNotifications.notifyOwners(event.record.owners, {
@@ -4737,7 +4739,8 @@ const offlinePreparationCoordinator = createOfflinePreparationCoordinator({
     });
   },
   onError: (error, request) => {
-    console.warn(`Offline preparation failed for ${request.bookId}: ${error.message}`);
+    const chapter = Number.isInteger(request.chapterIndex) ? ` chapter ${request.chapterIndex + 1}` : '';
+    console.warn(`Offline preparation failed for ${request.bookId}${chapter}: ${error.message}`);
   }
 });
 
@@ -5797,6 +5800,10 @@ app.post('/api/validate/:bookId', async (req, res) => {
 
 module.exports.app = app;
 module.exports.__test = {
+  offlinePreparationCoordinator,
+  offlinePlaybackStitcher,
+  getOfflineTransferManifest,
+  ttsQueue,
   chapterAudioPrepareJobs,
   retireChapterLookahead,
   markUnspeakableChapters,

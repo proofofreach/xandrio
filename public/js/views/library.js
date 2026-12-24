@@ -3,7 +3,8 @@ import { apiGet, apiSend, canClaimLegacyOfflineStorage, getCurrentUser, getOffli
 import { readPlaybackCheckpoint } from '../playback-checkpoints.mjs';
 import { escapeHTML, safeAttr, relativeTime, coverImageHTML, cssEscape, formatTime } from '../util/format.js';
 import { bookTimeLeft, chapterDurationsFor, effectiveSpeed, formatDuration, formatSpeed, sameSpeed } from '../util/time-left.mjs';
-import { deviceState, narrationState, primaryState, statusLineVariants, gridTimeVariants } from '../util/library-status.mjs';
+import { positionMatchesChapterStructure } from '../chapter-navigation.mjs';
+import { deviceState, downloadAction, narrationState, primaryState, statusLineVariants, gridTimeVariants } from '../util/library-status.mjs';
 import { chapterNumbering, chapterPositionLabel } from '../util/chapter-labels.mjs';
 import { effectiveSpeedForBook, getReferencePlaybackSpeed } from './playback-speed.js';
 import { readJSON, writeJSON, readText, writeText } from '../util/storage.js';
@@ -13,7 +14,6 @@ import { registerSheet } from '../ui/sheets.js';
 import { showToast, showUndoToast } from '../ui/toast.js';
 import { shareBook } from '../features/sharing.js';
 import {
-  cancelOfflineDownload,
   cancelOfflinePreparation,
   downloadBookForOffline,
   enableOfflineReadyNotifications,
@@ -217,6 +217,20 @@ function positionFor(bookId) {
   };
 }
 
+/** Where the listener is in a book, so its download starts there. */
+export function listeningPlaceFor(bookId) {
+  const id = String(bookId);
+  const position = positionFor(id);
+  const speed = effectiveSpeedForBook(id);
+  // A place in another chapter layout names some other chapter here.
+  const known = Number.isInteger(position?.chapterIndex) &&
+    (Boolean(livePositionFor(id)) || positionMatchesChapterStructure(position, booksById.get(id)));
+  if (!known) return { chapterIndex: null, timestamp: 0, speed };
+  return position.finished
+    ? { chapterIndex: 0, timestamp: 0, speed }
+    : { chapterIndex: position.chapterIndex, timestamp: Number(position.timestamp) || 0, speed };
+}
+
 function inProgressEntries() {
   return librarySnapshot.books
     .map(book => ({ book, position: positionFor(book.id) }))
@@ -294,6 +308,7 @@ function bookModel(book, offlineManifest) {
     chapterLabel: progress && !progress.finished ? resumeChapterLabel(id, progress.chapterIndex, { withTotal: true }) : '',
     timeLeft, fallbackTime, current,
     downloaded: isAvailableOnDevice(status),
+    partlySaved: !status.downloaded && Number(status.savedChapters) > 0,
     primary: primaryState({ device, narration, context })
   };
 }
@@ -434,6 +449,7 @@ function renderBookCard(book, onShelf = false, offlineManifest) {
          data-book-id="${safeAttr(id)}"
          data-on-shelf="${onShelf ? '1' : '0'}"
          data-downloaded="${model.downloaded ? '1' : '0'}"
+         data-partly-saved="${model.partlySaved ? '1' : '0'}"
          data-added="${safeAttr(book.addedAt || '')}"
          data-last-read="${safeAttr(model.position?.updatedAt || book.addedAt || '')}"
          data-finished="${progress?.finished ? '1' : '0'}">
@@ -476,6 +492,7 @@ function refreshRow(card, offlineManifest) {
   if (!book) return;
   const model = bookModel(book, offlineManifest);
   card.dataset.downloaded = model.downloaded ? '1' : '0';
+  card.dataset.partlySaved = model.partlySaved ? '1' : '0';
   card.classList.toggle('is-current', model.current);
   const info = card.querySelector('.book-item-info');
   if (info) {
@@ -780,9 +797,10 @@ function refreshOfflineIndicators() {
   const offlineManifest = getOfflineManifest();
   document.querySelectorAll('#library-list .book-item:not(.skeleton)').forEach(card => refreshRow(card, offlineManifest));
   document.querySelectorAll('[data-offline-menu-action]').forEach(element => {
-    const hadFocus = element.contains(document.activeElement);
+    const focused = element.contains(document.activeElement) ? document.activeElement : null;
+    const action = focused && Object.values(DOWNLOAD_ACTION_ATTRS).find(name => focused.hasAttribute(name));
     element.innerHTML = offlineMenuActionContents(element.dataset.offlineMenuAction);
-    if (hadFocus) element.querySelector('[role="menuitem"]:not(:disabled)')?.focus();
+    if (focused) (element.querySelector(`[${action || 'data-none'}]`) || element.querySelector('[role="menuitem"]:not(:disabled)'))?.focus();
   });
   if (bookActionsBookId) syncBookActionsHeader(bookActionsBookId);
   filterLibrary();
@@ -880,7 +898,9 @@ function filterLibrary() {
     const author = item.querySelector('.book-author')?.textContent.toLowerCase() || '';
     const matchesQuery = !query || title.includes(query) || author.includes(query);
     const matchesTab = currentTab === 'all' ||
-      (currentTab === 'downloaded' ? item.dataset.downloaded === '1' : item.dataset.onShelf === '1');
+      // A partly saved book plays offline as far as it goes. It is listed
+      // here in its own words and not counted as Downloaded.
+      (currentTab === 'downloaded' ? item.dataset.downloaded === '1' || item.dataset.partlySaved === '1' : item.dataset.onShelf === '1');
     const visible = matchesQuery && matchesTab;
     item.classList.toggle('hidden', !visible);
     if (visible) visibleCount++;
@@ -1150,7 +1170,6 @@ async function openBookFromLibrary(bookId) {
 async function downloadBookFromLibrary(bookId) {
   const id = String(bookId);
   if (!offlineDownloadsSupported() || !navigator.onLine) return;
-  if (cancelOfflineDownload(id)) return;
   const initialStatus = offlineStatusForBook(id);
   const notificationSetup = (
     initialStatus.kind === 'ready-to-prepare' ||
@@ -1173,6 +1192,7 @@ async function downloadBookFromLibrary(bookId) {
     if (
       status.kind === 'prepared' ||
       status.kind === 'partial-download' ||
+      status.kind === 'storage-full' ||
       status.kind === 'repair-needed'
     ) {
       await downloadBookForOffline(data.book, data.chapters, { showOverlay: false, confirmForeground: false });
@@ -1208,39 +1228,33 @@ function menuItem(attrs, glyph, label, sub = '') {
   return `<button type="button" role="menuitem" ${attrs}><span class="menu-glyph">${glyph}</span><span class="menu-label">${label}</span>${sub ? `<span class="menu-sub" aria-hidden="true">${escapeHTML(sub)}</span>` : ''}</button>`;
 }
 
+/** What the download can do now for one book, and the words for it. */
+export function bookDownloadAction(bookId) {
+  const id = String(bookId);
+  return downloadAction(offlineStatusForBook(id), { pending: pendingBookDownloads.has(id) });
+}
+
+export async function runBookDownloadAction(bookId, action) {
+  if (action === 'start') return downloadBookFromLibrary(bookId);
+  if (action === 'remove') return removeDownloadedBookFromLibrary(bookId);
+  if (action !== 'cancel') return;
+  try {
+    await cancelOfflinePreparation(bookId);
+  } catch (error) {
+    console.error('Could not cancel download:', error);
+    showToast('Could not cancel download. Try again.', 'error');
+  }
+}
+
+const DOWNLOAD_ACTION_ATTRS = { start: 'data-download-book', cancel: 'data-remove-offline-preparation', remove: 'data-remove-offline-book' };
+
 function offlineMenuActionContents(bookId) {
-  const status = offlineStatusForBook(bookId);
-  if (pendingBookDownloads.has(String(bookId))) {
-    return `<button type="button" role="menuitem" disabled aria-busy="true"><span class="menu-glyph">${GLYPH.download}</span>Checking offline audio…</button>`;
-  }
-  if (status.downloaded) {
-    return `<button type="button" role="menuitem" data-remove-offline-book="${safeAttr(bookId)}"><span class="menu-glyph">${GLYPH.remove}</span><span class="menu-label">Remove download</span><span class="menu-sub" aria-hidden="true">Keeps server audio</span></button>`;
-  }
-  if (status.kind === 'downloading') {
-    return `<span class="book-menu-status" role="status">${escapeHTML(status.label)} · Keep Xandrio open</span>
-      <button type="button" role="menuitem" data-download-book="${safeAttr(bookId)}"><span class="menu-glyph">${GLYPH.cancel}</span>Cancel download</button>`;
-  }
-  if (status.kind === 'preparing' || (status.kind === 'prepared' && status.autoResume)) {
-    return `<span class="book-menu-status" role="status">${escapeHTML(status.label)}</span>
-      <button type="button" role="menuitem" data-remove-offline-preparation="${safeAttr(bookId)}"><span class="menu-glyph">${GLYPH.cancel}</span>Cancel download</button>`;
-  }
-  if (status.kind === 'preparation-waiting') {
-    return `<span class="book-menu-status" role="status">${escapeHTML(status.label)}</span>
-      <button type="button" role="menuitem" data-remove-offline-preparation="${safeAttr(bookId)}"><span class="menu-glyph">${GLYPH.cancel}</span>Cancel download</button>`;
-  }
-  if (status.kind === 'prepared') {
-    return `<button type="button" role="menuitem" data-download-book="${safeAttr(bookId)}"><span class="menu-glyph">${GLYPH.download}</span>Download</button>`;
-  }
-  if (status.kind === 'download-unavailable' || status.kind === 'download-offline') {
-    return `<button type="button" role="menuitem" disabled><span class="menu-glyph">${GLYPH.download}</span>${escapeHTML(status.label)}</button>`;
-  }
-  const label = status.kind === 'preparation-error'
-    ? 'Retry download'
-    : status.kind === 'preparation-capacity'
-      ? 'Retry download'
-      : 'Download';
-  const glyph = label === 'Download' ? GLYPH.download : GLYPH.retry;
-  return `<button type="button" role="menuitem" data-download-book="${safeAttr(bookId)}"><span class="menu-glyph">${glyph}</span>${label}</button>`;
+  const { action, label, busy, removable, lines } = bookDownloadAction(bookId);
+  const attrs = kind => DOWNLOAD_ACTION_ATTRS[kind] ? `${DOWNLOAD_ACTION_ATTRS[kind]}="${safeAttr(bookId)}"` : `disabled${busy ? ' aria-busy="true"' : ''}`;
+  const glyph = { cancel: GLYPH.cancel, remove: GLYPH.remove }[action] || (label.startsWith('Retry') ? GLYPH.retry : GLYPH.download);
+  return `${lines.length ? `<span class="book-menu-status" role="status">${lines.map(line => `<span>${escapeHTML(line)}</span>`).join('')}</span>` : ''}
+    ${menuItem(attrs(action), glyph, escapeHTML(label), action === 'remove' ? 'Keeps server audio' : '')}
+    ${removable ? menuItem(attrs('remove'), GLYPH.remove, 'Remove download', 'Keeps server audio') : ''}`;
 }
 
 function inContinueStrip(bookId) {
@@ -1474,10 +1488,7 @@ function handleBookAction(e) {
     e.stopPropagation();
     closeBookMenus();
     const id = removePreparationBtn.dataset.removeOfflinePreparation;
-    void cancelOfflinePreparation(id).catch(error => {
-      console.error('Could not cancel download:', error);
-      showToast('Could not cancel download. Try again.', 'error');
-    });
+    void runBookDownloadAction(id, 'cancel');
     return true;
   }
   const downloadBtn = e.target.closest('[data-download-book]');

@@ -4,10 +4,11 @@
  */
 
 import { readJSON, writeJSON } from '../util/storage.js';
+import { deviceState } from '../util/library-status.mjs';
 import { session } from './offline-session.mjs';
 import {
   getOfflineManifest, hasCachedChapter, offlineDownloadsSupported, offlineEntryForBook, offlineScopeId,
-  offlineState, offlineTitleRequest, validTitleData
+  offlineState, offlineTitleRequest, storageStopKey, validTitleData
 } from './offline-store.mjs';
 
 // The chapter layout the server last reported for each book, per account.
@@ -17,6 +18,51 @@ export function shouldUseOfflineBookFallback(error, online = navigator.onLine) {
   if (!online) return true;
   const status = Number(error?.status);
   return !Number.isFinite(status) || status >= 500;
+}
+
+/** Where the listener is: { chapterIndex (null when unknown), timestamp, speed }. */
+function listeningPlace(bookId, chapterCount = Infinity) {
+  const place = session.app?.getListeningPlace?.(bookId);
+  const speed = Number(place?.speed) > 0 ? Number(place.speed) : 1;
+  const index = place?.chapterIndex;
+  return Number.isInteger(index) && index >= 0 && index < chapterCount
+    ? { chapterIndex: index, timestamp: Math.max(0, Number(place.timestamp) || 0), speed }
+    : { chapterIndex: null, timestamp: 0, speed };
+}
+
+/** The chapter to prepare and save first. */
+export function listeningChapter(bookId, entry = null) {
+  return listeningPlace(bookId).chapterIndex ?? Math.max(0, Number(entry?.startChapter) || 0);
+}
+
+const OFFLINE_BITRATE_KBPS = 48;
+
+/**
+ * How far the listener can go without a connection, from their place to the
+ * first chapter that is not on this device, at their speed.
+ */
+function offlineCoverage(entry) {
+  const place = listeningPlace(entry.bookId, entry.chapterEntries.length);
+  const start = place.chapterIndex ?? 0;
+  const bytesPerSecond = (Number(entry.packageBitrateKbps) || OFFLINE_BITRATE_KBPS) * 125;
+  const chapters = entry.titleData?.chapters || [];
+  let seconds = 0;
+  let index = start;
+  let first = true;
+  for (; index < entry.chapterEntries.length; index += 1) {
+    if (chapters[index]?.empty) continue;
+    const saved = entry.chapterEntries[index];
+    if (!saved) break;
+    const length = Number(saved.size) / bytesPerSecond;
+    seconds += index === start ? Math.max(0, length - place.timestamp) : length;
+    first = false;
+  }
+  const savedToEnd = index >= entry.chapterEntries.length;
+  return {
+    offlineSeconds: seconds / place.speed,
+    currentSaved: !first || savedToEnd,
+    savedToEnd
+  };
 }
 
 function offlineChapterSnapshot(chapter, index) {
@@ -237,8 +283,16 @@ function availableDownloadStatus(cachedChapters = 0, totalChapters = 0) {
 }
 
 export function offlineStatusForBook(bookId, manifest = getOfflineManifest()) {
-  const entry = manifest[bookId] || null;
+  let entry = manifest[bookId] || null;
   if (!entry) return availableDownloadStatus();
+  const needed = session.storageStops.get(storageStopKey(bookId));
+  if (needed !== undefined) entry = { ...entry, state: 'incomplete', problem: 'storage', storageNeededBytes: needed };
+  const status = entryStatus(entry);
+  if (entry.mode === 'rolling' || !hasCachedChapter(entry)) return { ...status, savedChapters: 0 };
+  return { ...status, savedChapters: status.cachedChapters, online: navigator.onLine, ...offlineCoverage(entry) };
+}
+
+function entryStatus(entry) {
   const cachedChapters = Array.isArray(entry.chapterEntries)
     ? entry.chapterEntries.filter(Boolean).length
     : 0;
@@ -272,7 +326,8 @@ export function offlineStatusForBook(bookId, manifest = getOfflineManifest()) {
       downloaded: false,
       cachedChapters,
       totalChapters,
-      preparedChapters: Number(entry.preparedChapters) || 0
+      preparedChapters: Number(entry.preparedChapters) || 0,
+      narrationSecondsLeft: entry.narrationSecondsLeft ?? null
     };
   }
   if (state === 'preparation-waiting') {
@@ -296,6 +351,15 @@ export function offlineStatusForBook(bookId, manifest = getOfflineManifest()) {
     };
   }
   if (state === 'prepared') {
+    if (offlineDownloadsSupported() && !navigator.onLine && cachedChapters > 0) {
+      return {
+        kind: 'partial-download',
+        label: `${cachedChapters} of ${totalChapters} chapters downloaded`,
+        downloaded: false,
+        cachedChapters,
+        totalChapters
+      };
+    }
     if (!offlineDownloadsSupported() || !navigator.onLine) {
       return availableDownloadStatus(cachedChapters, totalChapters);
     }
@@ -312,6 +376,7 @@ export function offlineStatusForBook(bookId, manifest = getOfflineManifest()) {
   if (state === 'preparation-error') {
     return {
       kind: 'preparation-error',
+      failedChapters: entry.failedChapters || [],
       label: 'Retry audio preparation',
       downloaded: false,
       cachedChapters,
@@ -359,6 +424,16 @@ export function offlineStatusForBook(bookId, manifest = getOfflineManifest()) {
       totalChapters
     };
   }
+  if (state === 'incomplete' && entry.problem === 'storage') {
+    return {
+      kind: 'storage-full',
+      label: 'Not enough space on this device',
+      storageNeededBytes: Number(entry.storageNeededBytes) || 0,
+      downloaded: false,
+      cachedChapters,
+      totalChapters
+    };
+  }
   if (state === 'incomplete' && isHydratableOfflineEntry(entry) && cachedChapters > 0) {
     return {
       kind: 'partial-download',
@@ -397,33 +472,7 @@ export function offlineStateLabel(entry) {
     const count = entry.chapterEntries?.filter(Boolean).length || 0;
     return `Auto-cached · ${count} chapter${count === 1 ? '' : 's'}`;
   }
-  switch (offlineState(entry)) {
-    case 'preparing': {
-      const cached = entry.chapterEntries?.filter(Boolean).length || 0;
-      const total = Number(entry.chapters) || 0;
-      return cached > 0
-        ? `${cached}/${total} chapters on this device · Preparing the rest`
-        : `Preparing audio · ${Number(entry.preparedChapters) || 0}/${total}`;
-    }
-    case 'prepared': return 'Ready to download to this device';
-    case 'preparation-error': return 'Audio preparation needs attention';
-    case 'preparation-waiting': return 'Waiting for audio';
-    case 'preparation-capacity': return 'Offline queue is full';
-    case 'preparation-paused': return 'Offline setup paused · Resume';
-    case 'ready': return `Offline ready · ${entry.voiceLabel || 'Voice'}`;
-    case 'repairing': {
-      const cached = entry.chapterEntries?.filter(Boolean).length || 0;
-      const total = Number(entry.chapters) || 0;
-      return `Downloading · ${cached}/${total} chapters`;
-    }
-    case 'stale': return 'Offline audio · current voice changed';
-    case 'verifying': return 'Verifying download · reopen Xandrio to finish';
-    default: {
-      const cached = entry?.chapterEntries?.filter(Boolean).length || 0;
-      const total = Number(entry?.chapters) || 0;
-      return cached > 0
-        ? `Partial download · ${cached}/${total} chapters`
-        : 'Offline audio · repair needed';
-    }
-  }
+  if (offlineState(entry) === 'ready') return `Offline ready · ${entry.voiceLabel || 'Voice'}`;
+  if (offlineState(entry) === 'stale') return 'Offline audio · current voice changed';
+  return deviceState(offlineStatusForBook(entry.bookId, { [entry.bookId]: entry })).long;
 }

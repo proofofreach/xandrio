@@ -2,6 +2,7 @@ import { apiGet, apiSend } from '../api.js';
 import { escapeHTML, coverImageHTML } from '../util/format.js';
 import { registerSheet } from '../ui/sheets.js';
 import { showToast } from '../ui/toast.js';
+import { roughTime } from '../util/library-status.mjs';
 import { isPlayerFailureState, playerStatusShortLabel } from '../player-status.mjs';
 
 // A title's place in the audio-preparation order is something the reader can
@@ -157,7 +158,8 @@ function activityStateLabel(book) {
   }
   if (book.kind === 'playback') return book.playbackLabel || 'Playback failed';
   if (book.kind === 'preparation') {
-    return `Preparing audio · ${book.readyChapters}/${book.totalChapters}`;
+    return ['Preparing audio', `${book.readyChapters}/${book.totalChapters}`, roughTime(book.narrationSecondsLeft ?? null)]
+      .filter(Boolean).join(' · ');
   }
   if (book.preparationStatus) {
     const states = { userPaused: 'Paused', generating: 'Preparing', paused: 'Waiting for playback',
@@ -556,12 +558,8 @@ export function initQueueStatus(options = {}) {
   scope.add(() => scope.queueController?.abort());
   scope.listen(queueStatusEl, 'click', () => activitySheetController?.open());
   scope.listen(document, 'xandrio:downloadactivity', event => {
-    const hadActiveDownload = currentDownloads.length > 0;
     currentDownloads = normalizedDownloads(event?.detail?.downloads);
     renderQueueStatus(currentServerStatus);
-    if (!hadActiveDownload && currentDownloads.length > 0) {
-      activitySheetController?.open();
-    }
   });
   scope.listen(document, 'xandrio:preparationactivity', event => {
     currentPreparations = normalizedPreparations(event?.detail?.preparations);

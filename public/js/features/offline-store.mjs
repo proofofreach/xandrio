@@ -6,6 +6,7 @@
 
 import { API_BASE, canClaimLegacyOfflineStorage, getOfflineStorageScopeId } from '../api.js';
 import { readJSON, writeJSON } from '../util/storage.js';
+import { session } from './offline-session.mjs';
 
 export const OFFLINE_AUDIO_CACHE = 'xandrio-offline-audio';
 export const OFFLINE_TITLE_CACHE = 'xandrio-offline-titles';
@@ -82,7 +83,7 @@ export function saveOfflineManifest(manifest, scopeId = offlineScopeId()) {
     ([, entry]) => entry?.storageBackend !== 'idb'
   ));
   if (!writeJSON(offlineManifestKey(scopeId), legacyProjection)) {
-    throw new Error('Could not save offline download state');
+    throw Object.assign(new Error('Could not save offline download state'), { code: 'STORAGE_FULL' });
   }
   if (typeof document?.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') {
     document.dispatchEvent(new CustomEvent('xandrio:offlinechange'));
@@ -105,7 +106,8 @@ function offlinePreparationActivities(manifest = getOfflineManifest()) {
       hasCover: Boolean(entry.titleData?.book?.hasCover),
       percent: Math.max(0, Math.min(99, Math.round(Number(entry.progressPercent) || 0))),
       readyChapters: Math.max(0, Number(entry.preparedChapters) || 0),
-      totalChapters: Math.max(0, Number(entry.chapters) || 0)
+      totalChapters: Math.max(0, Number(entry.chapters) || 0),
+      narrationSecondsLeft: entry.narrationSecondsLeft ?? null
     }));
 }
 
@@ -215,6 +217,22 @@ export function migrateLegacyOfflineCaches() {
   })().finally(() => legacyCacheMigrations.delete(scope));
   legacyCacheMigrations.set(scope, migration);
   return migration;
+}
+
+/** Marks this account's current wish for one title; see session.intents. */
+export function downloadIntent(bookId) {
+  const key = `${offlineScopeId()}:${bookId}`;
+  return `${key}:${session.intents.get(key) || 0}`;
+}
+
+export function changeDownloadIntent(bookId) {
+  const key = `${offlineScopeId()}:${bookId}`;
+  session.intents.set(key, (session.intents.get(key) || 0) + 1);
+  session.storageStops.delete(key);
+}
+
+export function storageStopKey(bookId) {
+  return `${offlineScopeId()}:${bookId}`;
 }
 
 export function persistWorkingEntry(bookId, entry) {
