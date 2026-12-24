@@ -36,6 +36,10 @@ Kokoro engine (`xandrio-kokoro.service`):
   `kokoro*` or `engine_*` file changed, and only after the web release is ready. If the new
   engine is not healthy, the previous release's engine is restored; the
   receipt's `engine` field records the outcome.
+- Every deployment then has the engine speak one short line per language
+  (`scripts/check-narrators.js`). Narrators of a language that fails are not
+  offered; the receipt's `narrators` field names it. After repairing the engine,
+  run the script on the server with `DATA_DIR=/opt/xandrio/data`.
 - `g++` must be on the host for the fast kernel. `curl
   http://127.0.0.1:8766/health` must show `"acceleration":{"enabled":true`
   while `loaded` is true.

@@ -32,7 +32,7 @@ const OFFLINE_CONTRACT_MARKER = 'x-xandrio-offline-contract';
  * with OFFLINE_ROUTE_CONTRACT_VERSION instead of tying downloads to a build id.
  * This value MUST equal CACHE_VERSION in public/sw.js.
  */
-export const EXPECTED_OFFLINE_SW_VERSION = 'xandrio-v276';
+export const EXPECTED_OFFLINE_SW_VERSION = 'xandrio-v278';
 export const MINIMUM_OFFLINE_ROUTE_CONTRACT = 1;
 const BLOCK_OFFLINE_ROUTE_CONTRACT = 2;
 // A chapter is only ever invalidated after this many playback failures whose
@@ -101,6 +101,7 @@ const pendingPositionFlushes = new Map();
 const pendingPositionFlushControllers = new Map();
 let certifiedOfflineController = null;
 let certifiedOfflineContract = 0;
+let certifiedOfflineVersion = '';
 let offlineDevice = null;
 let offlineDeviceLoading = null;
 let offlineDeviceSnapshot = {};
@@ -175,6 +176,7 @@ export function offlineWorkerControllerState() {
     controlled: Boolean(controller),
     scriptURL: controller?.scriptURL || '',
     contractVersion: controller === certifiedOfflineController ? certifiedOfflineContract : 0,
+    workerVersion: controller === certifiedOfflineController ? certifiedOfflineVersion : '',
     compatible: hasCompatibleOfflineWorkerController()
   };
 }
@@ -220,6 +222,7 @@ export async function certifyOfflineWorkerController(options = {}) {
   if (contractVersion >= MINIMUM_OFFLINE_ROUTE_CONTRACT) {
     certifiedOfflineController = controller;
     certifiedOfflineContract = contractVersion;
+    certifiedOfflineVersion = String(result?.workerVersion || '');
     offlineDevice?.wake?.({ workerCertified: true });
   }
   return offlineWorkerControllerState();
