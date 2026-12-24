@@ -377,6 +377,8 @@ function entryStatus(entry) {
     return {
       kind: 'preparation-error',
       failedChapters: entry.failedChapters || [],
+      failedTitles: (entry.failedChapters || []).map(index =>
+        String(entry.titleData?.chapters?.[index]?.title || '').trim() || `Chapter ${index + 1}`),
       label: 'Retry audio preparation',
       downloaded: false,
       cachedChapters,

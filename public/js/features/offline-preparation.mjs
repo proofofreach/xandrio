@@ -10,7 +10,7 @@ import { isTransientDownloadError } from './offline-chapter-audio.mjs';
 import { downloadBookForOffline } from './offline-download.mjs';
 import { session } from './offline-session.mjs';
 import {
-  changeDownloadIntent, downloadIntent, getOfflineManifest, hasCachedChapter, OFFLINE_MANIFEST_VERSION,
+  changeDownloadIntent, downloadIntent, endEarlierWork, getOfflineManifest, hasCachedChapter, intentHolds, OFFLINE_MANIFEST_VERSION,
   offlineDownloadsSupported, storageStopKey,
   offlineEntryForBook, offlineState, persistWorkingEntry, saveOfflineManifest, validTitleData
 } from './offline-store.mjs';
@@ -30,7 +30,14 @@ const REQUEST_TIMEOUT_MS = 60_000;
 // poll honours this; user-driven triggers (launch, online, foreground) do not.
 const TRANSFER_RETRY_MIN_MS = 15000;
 const TRANSFER_RETRY_MAX_MS = 5 * 60 * 1000;
+// States this device decided by itself. An answer about the server's work does
+// not replace them.
+const LOCAL_STATES = new Set(['ready', 'verifying', 'repairing', 'incomplete', 'stale']);
 let preparationPollTimer = null;
+
+function decidedHere(entry) {
+  return Boolean(entry) && LOCAL_STATES.has(offlineState(entry));
+}
 
 export function preparationEntry(book, chapters, previous = null) {
   // A new request starts without the last one's trouble.
@@ -159,6 +166,7 @@ export function nextPreparationPollDelay({
 function pollablePreparationEntries(manifest = getOfflineManifest()) {
   return Object.values(manifest).filter(entry =>
     entry?.storageBackend !== 'idb' &&
+    !session.storageStops.has(storageStopKey(entry?.bookId)) &&
     (['preparing', 'preparation-waiting'].includes(offlineState(entry)) ||
       (entry.autoResume && offlineState(entry) === 'prepared') ||
       // A scheduled transfer retry keeps the poll alive to run it.
@@ -265,6 +273,31 @@ function watchPreparationVisibility() {
   });
 }
 
+// What the server says about a title depends on whether it had the request for
+// it yet. The record carries a mark that changes when the request is sent and
+// again when it is answered, for every window to see.
+const openRequests = new Set();
+// Answers that only hold while nobody has asked for the title.
+const UNASKED_STATES = ['not-requested', 'paused', 'error'];
+
+function requestMark(phase) {
+  return `${phase}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function requestIsOpen(entry) {
+  const mark = String(entry?.requestMark || '');
+  if (openRequests.has(mark)) return true;
+  // Another window's. It may have been closed, so only for a while.
+  const [phase, sentAt] = mark.split(':');
+  return phase === 'sent' && Math.abs(Date.now() - Number(sentAt)) < REQUEST_TIMEOUT_MS;
+}
+
+/** Was this answer, asked for when the record was `asked`, overtaken by a request? */
+export function overtakenByRequest(state, asked, now) {
+  return (now?.requestMark || '') !== (asked?.requestMark || '') ||
+    (UNASKED_STATES.includes(state) && requestIsOpen(now));
+}
+
 export async function prepareBookForOffline(book, chapters, options = {}) {
   if (!book?.id || !Array.isArray(chapters) || chapters.length === 0) return false;
   if (!navigator.onLine) {
@@ -275,12 +308,21 @@ export async function prepareBookForOffline(book, chapters, options = {}) {
   const existing = offlineEntryForBook(id);
   if (offlineState(existing) === 'ready') return true;
   const entry = preparationEntry(book, chapters, existing);
-  changeDownloadIntent(id);
-  const intent = downloadIntent(id);
+  // One tap is one wish, up to the last error it may have to report.
+  const intent = options.intent || changeDownloadIntent(id);
+  if (!intentHolds(id, intent)) return false;
+  const sent = requestMark('sent');
   if (options.autoResume) {
     entry.autoResume = true;
+    entry.requestMark = sent;
     persistWorkingEntry(id, entry);
+    openRequests.add(sent);
   }
+  const answered = () => {
+    entry.requestMark = requestMark('answered');
+    const latest = offlineEntryForBook(id);
+    if (latest) persistWorkingEntry(id, { ...latest, requestMark: entry.requestMark });
+  };
   try {
     const status = await apiSend(
       'POST',
@@ -288,7 +330,11 @@ export async function prepareBookForOffline(book, chapters, options = {}) {
       { startChapter: entry.startChapter },
       { timeoutMs: REQUEST_TIMEOUT_MS }
     );
-    if (intent !== downloadIntent(id)) return false;
+    if (!intentHolds(id, intent)) return false;
+    answered();
+    // A transfer pass got to it while the server was answering.
+    const latest = options.autoResume ? offlineEntryForBook(id) : null;
+    if (decidedHere(latest)) return offlineState(latest) === 'ready';
     const ready = applyPreparationStatus(id, status, entry, options);
     if (!ready) {
       showToast(
@@ -300,7 +346,9 @@ export async function prepareBookForOffline(book, chapters, options = {}) {
     }
     return ready;
   } catch (error) {
-    if (intent !== downloadIntent(id)) return false;
+    if (!intentHolds(id, intent)) return false;
+    if (options.autoResume && decidedHere(offlineEntryForBook(id))) return false;
+    entry.requestMark = requestMark('answered');
     persistWorkingEntry(id, {
       ...entry,
       state: error?.status === 429 ? 'preparation-capacity' : 'preparation-error'
@@ -310,6 +358,8 @@ export async function prepareBookForOffline(book, chapters, options = {}) {
       return false;
     }
     throw error;
+  } finally {
+    openRequests.delete(sent);
   }
 }
 
@@ -359,6 +409,8 @@ export async function refreshOfflinePreparation(bookId) {
   const id = String(bookId || '');
   if (!id || !navigator.onLine) return false;
   const intent = downloadIntent(id);
+  if (!intentHolds(id, intent)) return false;
+  const asked = offlineEntryForBook(id);
   const status = await apiSend(
     'GET',
     `/api/offline/preparation/${encodeURIComponent(id)}`,
@@ -366,8 +418,11 @@ export async function refreshOfflinePreparation(bookId) {
     { timeoutMs: STATUS_TIMEOUT_MS }
   );
   // Cancelled, removed or another account's by now.
-  if (intent !== downloadIntent(id)) return false;
+  if (!intentHolds(id, intent)) return false;
   const existing = offlineEntryForBook(id);
+  if (asked && !existing) return false;
+  if (overtakenByRequest(status?.state, asked, existing)) return false;
+  if (decidedHere(existing)) return offlineState(existing) === 'ready';
   const seed = existing || (status?.state === 'ready' ? {
     bookId: id,
     title: '',
@@ -388,6 +443,7 @@ export async function refreshOfflinePreparations(options = {}) {
   const resume = { respectBackoff: options?.respectBackoff === true };
   const preparingIds = Object.values(getOfflineManifest())
     .filter(entry => entry?.storageBackend !== 'idb' &&
+      !session.storageStops.has(storageStopKey(entry?.bookId)) &&
       ['preparing', 'preparation-waiting'].includes(offlineState(entry)))
     .map(entry => String(entry.bookId));
   if (preparingIds.length === 0) return resumeInterruptedOfflineDownloads(resume);
@@ -410,58 +466,62 @@ export function cancelOfflineDownload(bookId) {
   return false;
 }
 
+const CANCELLABLE_STATES = [
+  'prepared', 'preparing', 'preparation-waiting', 'preparation-error', 'preparation-capacity',
+  'preparation-paused', 'repairing', 'verifying', 'incomplete'
+];
+
 export async function cancelOfflinePreparation(bookId) {
   const id = String(bookId || '');
   if (!id) return false;
-  changeDownloadIntent(id);
-  const intent = downloadIntent(id);
-  if (offlineEntryForBook(id)?.storageBackend === 'idb') {
-    await session.device?.remove(id);
+  let intent = changeDownloadIntent(id);
+  const key = storageStopKey(id);
+  session.settling.set(key, intent);
+  // Stop first. Everything after this can fail or take long.
+  const running = session.downloadAbort && String(session.downloadBookId) === id ? session.downloadCompletion : null;
+  if (running) session.downloadAbort.abort();
+  try {
+    if (offlineEntryForBook(id)?.storageBackend === 'idb') await session.device?.remove(id);
+    // It may be saving a chapter right now: let that settle before deciding
+    // what remains.
+    await running;
+    // Asked for again, or another account's by now.
+    if (intent !== downloadIntent(id)) return false;
+    // This window has written what it saved. Another one stops here.
+    endEarlierWork(id);
+    intent = downloadIntent(id);
+    session.settling.set(key, intent);
+    keepOnlySavedChapters(id);
+    const told = !navigator.onLine || await apiSend(
+      'DELETE', `/api/offline/preparation/${encodeURIComponent(id)}`, null, { timeoutMs: REQUEST_TIMEOUT_MS }
+    ).then(() => true, () => false);
+    if (intent !== downloadIntent(id)) return false;
+    showToast(told ? 'Download cancelled' : 'Download cancelled here. The server did not answer and may go on narrating.');
+    return true;
+  } finally {
+    if (session.settling.get(key) === intent) session.settling.delete(key);
   }
-  const pending = getOfflineManifest();
-  if (pending[id]) {
-    pending[id] = { ...pending[id], autoResume: false };
-    saveOfflineManifest(pending);
-  }
-  // A progressive transfer may be saving a chapter of this title right now.
-  // Stop it and let its late writes settle before deciding what remains.
-  if (session.downloadAbort && String(session.downloadBookId) === id) {
-    const completion = session.downloadCompletion;
-    session.downloadAbort.abort();
-    await completion;
-  }
-  if (navigator.onLine) await apiSend('DELETE', `/api/offline/preparation/${encodeURIComponent(id)}`, null, { timeoutMs: REQUEST_TIMEOUT_MS });
-  // Asked for again, or another account's by now.
-  if (intent !== downloadIntent(id)) return false;
+}
+
+/**
+ * Verified chapters already on the device stay playable as a partial
+ * download; they are not counted as Downloaded.
+ */
+function keepOnlySavedChapters(id) {
   const manifest = getOfflineManifest();
   const entry = manifest[id];
-  if (entry && [
-    'prepared',
-    'preparing',
-    'preparation-waiting',
-    'preparation-error',
-    'preparation-capacity',
-    'preparation-paused',
-    'repairing',
-    'verifying',
-    'incomplete'
-  ].includes(offlineState(entry))) {
-    if (hasCachedChapter(entry)) {
-      // Verified chapters already on the device stay playable as a partial
-      // download; they are not counted as Downloaded.
-      manifest[id] = {
-        ...entry,
-        state: 'incomplete',
-        autoResume: false,
-        progressPhase: 'Cancelled'
-      };
-    } else {
-      delete manifest[id];
-    }
-    saveOfflineManifest(manifest);
+  if (!entry || !CANCELLABLE_STATES.includes(offlineState(entry))) return;
+  if (hasCachedChapter(entry)) {
+    manifest[id] = { ...entry, state: 'incomplete', autoResume: false, progressPhase: 'Cancelled' };
+  } else {
+    delete manifest[id];
   }
-  showToast('Download cancelled');
-  return true;
+  try {
+    saveOfflineManifest(manifest);
+  } catch {
+    // The device cannot write it down, so this page remembers not to go on.
+    session.storageStops.set(storageStopKey(id), 0);
+  }
 }
 
 let resumingDownload = false;

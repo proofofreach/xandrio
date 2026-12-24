@@ -166,7 +166,7 @@ async function verify() {
   } finally {
     server?.closeAllConnections();
     server?.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 verify().catch(error => { console.error(error); process.exitCode = 1; });

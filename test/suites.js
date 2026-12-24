@@ -36,6 +36,7 @@ const SUITES = [
   'test-offline-readiness-notifications.js',
   'test-offline-preparation-coordinator.js',
   'test-offline-preparation-order.js',
+  'test-offline-provider-failures.js',
   'test-offline-preparation-pipeline.js',
   'test-offline-playback-stitch.js',
   'test-offline-transfer-manifest.js',
