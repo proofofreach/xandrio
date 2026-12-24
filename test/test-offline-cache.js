@@ -2,6 +2,7 @@ const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { installOfflineModules, offlineSource } = require('./fixtures/offline-modules');
 
 let passed = 0;
 let failed = 0;
@@ -400,33 +401,9 @@ function installBrowser({
   // API_BASE is captured while the module evaluates.
   global.window = { location: { origin: 'https://reader.test' }, addEventListener() {} };
   global.crypto = require('crypto').webcrypto;
-  let source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'features', 'offline.js'), 'utf8');
-  source = source
-    .replace(
-      /^import \{[^\n]+\} from '\.\.\/api\.js';$/m,
-      "const API_BASE = window.location.origin; const apiSend = (...args) => globalThis.__offlineApiSend(...args); const canClaimLegacyOfflineStorage = () => globalThis.__canClaimLegacy !== false; const getOfflineStorageScopeId = () => globalThis.__offlineScope || 'default'; const serverNow = () => Date.now() - (globalThis.__serverClockOffsetMs || 0); const syncHeaders = () => ({});"
-    )
-    .replace("import { escapeHTML, formatDuration, relativeTime } from '../util/format.js';", "const escapeHTML = value => String(value); const relativeTime = () => ''; const formatDuration = () => '';")
-    .replace("import { readJSON, writeJSON } from '../util/storage.js';", "const readJSON = (key, fallback = null) => { try { const value = localStorage.getItem(key); return value == null ? fallback : JSON.parse(value); } catch { return fallback; } }; const writeJSON = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } };")
-    .replace(
-      "import { removePlaybackCheckpoint } from '../playback-checkpoints.mjs';",
-      `import { removePlaybackCheckpoint } from '${require('url').pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'playback-checkpoints.mjs')).href}';`
-    )
-    .replace("import { showToast, showUndoToast } from '../ui/toast.js';", "const showToast = (...args) => globalThis.__offlineToasts.push(args); const showUndoToast = () => {};")
-    .replace("import { confirmSheet } from '../ui/confirm.js';", "const confirmSheet = (...args) => globalThis.__offlineConfirmSheet(...args);")
-    .replace(
-      "import { planRollingOfflineWindow } from './rolling-offline.mjs';",
-      "const planRollingOfflineWindow = ({ currentChapter, chapterCount, cachedChapters = [] }) => { const first = Math.max(0, currentChapter - 1); const last = Math.min(chapterCount - 1, currentChapter + 2); const retain = Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => first + index); const cached = new Set(cachedChapters); const kept = new Set(retain); return { retain, prepare: retain.filter(index => !cached.has(index)), evict: [...cached].filter(index => !kept.has(index)).sort((a, b) => a - b) }; };"
-    )
-    .replace("import('./offline-device.mjs')", 'globalThis.__offlineDeviceModule()')
-    .replace('function publishDeviceSnapshot(', 'export function publishDeviceSnapshot(')
-    // Any other relative import is a real module: resolve it to its file, since
-    // a data: URL has no base to resolve against.
-    .replace(/^(import [^\n]+ from ')(\.\.?\/[^']+)(';)$/gm, (_, head, specifier, tail) => (
-      `${head}${require('url').pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'features', specifier)).href}${tail}`
-    ));
-  const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
-  const offline = await import(moduleUrl);
+  const modules = installOfflineModules();
+  const offline = await modules.load('features/offline.js');
+  const store = await modules.load('features/offline-store.mjs');
   const book = { id: 'book-1', title: 'A Book' };
   const chapters = [{}, {}];
 
@@ -464,7 +441,7 @@ function installBrowser({
     installBrowser({ book, chapters, cache, manifest: { [book.id]: pending } });
     assert.strictEqual(offline.getOfflineManifest()[book.id].state, 'preparing');
 
-    offline.publishDeviceSnapshot({
+    store.publishDeviceSnapshot({
       [book.id]: { ...pending, state: 'ready' }
     }, 'default');
     assert.strictEqual(offline.getOfflineManifest()[book.id].state, 'preparing');
@@ -1210,7 +1187,7 @@ function installBrowser({
   });
 
   await test('download stamps use the server clock', async () => {
-    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'features', 'offline.js'), 'utf8');
+    const source = offlineSource();
     const deviceSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'features', 'offline-device.mjs'), 'utf8');
     assert(!/(downloadedAt|downloadStartedAt)\s*[:=]\s*new Date\(\)/.test(source), 'no download stamp reads the device clock');
     assert(source.includes('stampNow: serverNow'));
@@ -3067,12 +3044,9 @@ function installBrowser({
     );
     assert.strictEqual((await offline.localChapterSource(book.id, 1)).available, false);
 
-    const offlineSource = fs.readFileSync(
-      path.join(__dirname, '..', 'public', 'js', 'features', 'offline.js'),
-      'utf8'
-    );
+    const source = offlineSource();
     assert(
-      /function isCompletedOfflineEntry\(entry\) \{[\s\S]*?offlineState\(entry\) === 'ready'/.test(offlineSource),
+      /function isCompletedOfflineEntry\(entry\) \{[\s\S]*?offlineState\(entry\) === 'ready'/.test(source),
       'the Downloaded predicate is defined strictly and separately from hydration'
     );
   });
@@ -3271,11 +3245,8 @@ function installBrowser({
   });
 
   await test('the re-probe also runs after audio cache migration', async () => {
-    const offlineSource = fs.readFileSync(
-      path.join(__dirname, '..', 'public', 'js', 'features', 'offline.js'),
-      'utf8'
-    );
-    const initBody = offlineSource.match(
+    const source = offlineSource();
+    const initBody = source.match(
       /export function initOffline\(options = \{\}\) \{([\s\S]*?)\n\}/
     )?.[1] || '';
     assert(initBody.length > 0, 'initOffline is present');
@@ -3306,9 +3277,7 @@ function installBrowser({
       writerCapable: () => false,
       snapshot: () => ({})
     };
-    global.__offlineDeviceModule = async () => ({
-      createOfflineDeviceCoordinator: () => device
-    });
+    global.__offlineDeviceCoordinator = () => device;
     global.indexedDB = {};
     class FakeMediaElement {
       constructor(src) {
@@ -3351,7 +3320,7 @@ function installBrowser({
     } finally {
       delete global.indexedDB;
       delete global.HTMLMediaElement;
-      delete global.__offlineDeviceModule;
+      delete global.__offlineDeviceCoordinator;
     }
   });
 
@@ -3364,11 +3333,11 @@ function installBrowser({
       manifest: { [book.id]: deletedTitleEntry({ book: { addedAt: '2026-07-01T00:00:00.000Z' } }) },
       deletionResponse: { revision: 5, deletions: [{ bookId: book.id, revision: 5, deletedAt: '2026-07-25T12:00:00.000Z' }] }
     });
-    offline.publishDeviceSnapshot({}, 'another-scope');
+    store.publishDeviceSnapshot({}, 'another-scope');
     assert.strictEqual(await offline.reconcileDeletedOfflineBooks(), false);
     assert(offline.offlineEntryForBook(book.id), 'nothing is decided without the snapshot');
     assert.strictEqual(storage.get('xandrio_offline_deletion_cursor:default'), undefined, 'the cursor stays put');
-    offline.publishDeviceSnapshot({}, 'default');
+    store.publishDeviceSnapshot({}, 'default');
     assert.strictEqual(await offline.reconcileDeletedOfflineBooks(), true);
     assert.strictEqual(offline.offlineEntryForBook(book.id), null);
     assert.strictEqual(storage.get('xandrio_offline_deletion_cursor:default'), '5');

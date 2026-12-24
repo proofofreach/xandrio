@@ -329,7 +329,7 @@ app.use(serverTrail.middleware);
 registerDeploymentRoute(app, {
   canonicalOrigin,
   appVersion: require('./package.json').version,
-  appBuild: require('node:fs').readFileSync(require('node:path').join(__dirname, 'public/js/features/offline.js'), 'utf8')
+  appBuild: require('node:fs').readFileSync(require('node:path').join(__dirname, 'public/js/features/offline-worker.mjs'), 'utf8')
     .match(/export const EXPECTED_OFFLINE_SW_VERSION = '([^']+)'/)[1]
 });
 // After /api/deployment, so a stale client can always learn the current build.
