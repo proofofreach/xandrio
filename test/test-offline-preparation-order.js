@@ -86,6 +86,50 @@ function setup(journal, { count = 5, packaged = new Set(), narrate = async () =>
     assert.notStrictEqual((await coordinator.status('book')).revision, status.revision);
   });
 
+  await test('a chapter that cannot be inspected does not stop the ones after it', async journal => {
+    const packaged = new Set();
+    const { coordinator, narrated } = setup(journal, {
+      packaged, retryDelaysMs: [],
+      chapterStatus: async ({ chapterIndex }) => {
+        if (chapterIndex === 2) throw new Error('unreadable sidecar');
+        return { ready: packaged.has(chapterIndex), size: 100, totalChunks: 1, readyChunks: 0 };
+      }
+    });
+    await coordinator.request('book');
+    await coordinator.waitForIdle('book');
+    assert.deepStrictEqual(narrated, [0, 1, 3, 4]);
+    assert.deepStrictEqual((await coordinator.status('book')).failedChapters, [2]);
+  });
+
+  await test('a narrator that is not valid stops the book at once', async journal => {
+    const { coordinator, narrated } = setup(journal, { count: 8, narrate: async () => { throw new Error('Invalid voice'); } });
+    await coordinator.request('book');
+    await coordinator.waitForIdle('book').catch(() => {});
+    assert.strictEqual((await coordinator.status('book')).state, 'error');
+    assert.ok(narrated.length <= 2, `${narrated.length} chapters tried`);
+  });
+
+  await test('an earlier request that loads slowly does not replace a later place', async journal => {
+    const slow = deferred();
+    const hold = deferred();
+    let loads = 0;
+    const { coordinator } = setup(journal, {
+      narrate: () => hold.promise,
+      getBookChapters: async bookId => {
+        loads += 1;
+        if (loads === 1) await slow.promise;
+        return { book: { id: bookId }, chapters: Array.from({ length: 5 }, () => ({ text: 'x' })) };
+      }
+    });
+    const earlier = coordinator.request('book', { startChapter: 1 });
+    await coordinator.request('book', { startChapter: 3 });
+    slow.resolve();
+    await earlier;
+    assert.strictEqual((await journal.getOfflinePreparation('book')).startChapter, 3);
+    hold.resolve();
+    await coordinator.waitForIdle('book');
+  });
+
   await test('a new place applies at the next chapter; a request without one keeps it', async journal => {
     const gate = deferred();
     const { coordinator, narrated } = setup(journal, { count: 6, narrate: ({ chapterIndex }) => chapterIndex === 1 ? gate.promise : null });

@@ -29,7 +29,7 @@ import {
 
 export {
   OFFLINE_AUDIO_CACHE, OFFLINE_TITLE_CACHE, offlineDownloadsSupported, getOfflineManifest,
-  offlineEntryForBook
+  offlineEntryForBook, changeDownloadIntent, intentHolds
 } from './offline-store.mjs';
 export {
   prepareNetworkChapterUrl
@@ -100,6 +100,8 @@ export function initOffline(options = {}) {
   window.addEventListener('xandrio:authscopechange', event => {
     const fromScope = String(event?.detail?.fromScope || 'default');
     const toScope = String(event?.detail?.toScope || 'default');
+    session.leavingScope = fromScope;
+    session.accountChanges += 1;
     const legacyWaits = [
       session.downloadCompletion,
       ...session.rollingCompletions.values(),
@@ -118,7 +120,11 @@ export function initOffline(options = {}) {
         ));
     // Cancelled legacy writers may reject, but a failed durable scope fence
     // must stop setCurrentUser from exposing the incoming account.
-    event?.detail?.waitUntil?.(Promise.all([transition, Promise.allSettled(legacyWaits)]));
+    event?.detail?.waitUntil?.(Promise.all([transition, Promise.allSettled(legacyWaits)]).catch(error => {
+      // The account stays after all, and may download again.
+      if (session.leavingScope === fromScope) session.leavingScope = null;
+      throw error;
+    }));
   });
   document.addEventListener('play', event => {
     if (globalThis.HTMLMediaElement && event.target instanceof HTMLMediaElement) {

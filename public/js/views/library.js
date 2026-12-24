@@ -15,6 +15,7 @@ import { showToast, showUndoToast } from '../ui/toast.js';
 import { shareBook } from '../features/sharing.js';
 import {
   cancelOfflinePreparation,
+  changeDownloadIntent,
   downloadBookForOffline,
   enableOfflineReadyNotifications,
   getVerifiedOfflineLibraryBooks,
@@ -22,6 +23,7 @@ import {
   noteServerBookLayouts,
   offlineDownloadsSupported,
   offlineStatusForBook,
+  intentHolds,
   prepareAndDownloadBookForOffline,
   removeOfflineBook
 } from '../features/offline.js';
@@ -79,7 +81,13 @@ let audioActivityKey = '';
 let fitFrame = 0;
 let bookActionsSheet = null;
 let bookActionsBookId = null;
-const pendingBookDownloads = new Set();
+// Taps whose book is still loading, with the wish each one stands for.
+const pendingBookDownloads = new Map();
+const BOOK_LOAD_TIMEOUT_MS = 20_000;
+
+function downloadIsStarting(id) {
+  return pendingBookDownloads.has(id) && intentHolds(id, pendingBookDownloads.get(id));
+}
 
 function libraryTabStorageKey() {
   const accountId = getCurrentUser()?.id;
@@ -283,7 +291,7 @@ function bookModel(book, offlineManifest) {
   const speed = effectiveSpeedForBook(id);
   const referenceSpeed = getReferencePlaybackSpeed();
   const status = offlineStatusForBook(id, offlineManifest);
-  const device = deviceState(status, { pending: pendingBookDownloads.has(id) });
+  const device = deviceState(status, { pending: downloadIsStarting(id) });
   const narration = narrationState(book, audioActivity.get(id) || null, speed);
   let timeLeft = progress?.timeLeft ?? null;
   if (timeLeft === null && !progress) {
@@ -1179,12 +1187,16 @@ async function downloadBookFromLibrary(bookId) {
   )
     ? enableOfflineReadyNotifications()
     : Promise.resolve(false);
-  pendingBookDownloads.add(id);
+  // The wish and the account of this tap. The book is still to be loaded.
+  const intent = changeDownloadIntent(id);
+  const started = () => { if (pendingBookDownloads.get(id) === intent) pendingBookDownloads.delete(id); };
+  pendingBookDownloads.set(id, intent);
   refreshOfflineIndicators();
   try {
-    const data = await apiGet(`/api/book/${encodeURIComponent(id)}`);
-    pendingBookDownloads.delete(id);
+    const data = await apiGet(`/api/book/${encodeURIComponent(id)}`, { timeoutMs: BOOK_LOAD_TIMEOUT_MS });
+    started();
     refreshOfflineIndicators();
+    if (!intentHolds(id, intent)) return;
     if (!data?.book || !Array.isArray(data.chapters) || data.chapters.length === 0) {
       throw new Error('Book has no downloadable chapters');
     }
@@ -1195,18 +1207,20 @@ async function downloadBookFromLibrary(bookId) {
       status.kind === 'storage-full' ||
       status.kind === 'repair-needed'
     ) {
-      await downloadBookForOffline(data.book, data.chapters, { showOverlay: false, confirmForeground: false });
+      await downloadBookForOffline(data.book, data.chapters, { showOverlay: false, confirmForeground: false, intent });
     } else {
       await prepareAndDownloadBookForOffline(data.book, data.chapters, {
         notificationSetup,
-        showOverlay: false
+        showOverlay: false,
+        intent
       });
     }
   } catch (error) {
+    if (!intentHolds(id, intent)) return;
     console.error('Could not start offline download:', error);
     showToast('Could not start download. Try again.', 'error');
   } finally {
-    pendingBookDownloads.delete(id);
+    started();
     refreshOfflineIndicators();
   }
 }
@@ -1231,7 +1245,7 @@ function menuItem(attrs, glyph, label, sub = '') {
 /** What the download can do now for one book, and the words for it. */
 export function bookDownloadAction(bookId) {
   const id = String(bookId);
-  return downloadAction(offlineStatusForBook(id), { pending: pendingBookDownloads.has(id) });
+  return downloadAction(offlineStatusForBook(id), { pending: downloadIsStarting(id) });
 }
 
 export async function runBookDownloadAction(bookId, action) {
@@ -1239,7 +1253,9 @@ export async function runBookDownloadAction(bookId, action) {
   if (action === 'remove') return removeDownloadedBookFromLibrary(bookId);
   if (action !== 'cancel') return;
   try {
-    await cancelOfflinePreparation(bookId);
+    const cancelling = cancelOfflinePreparation(bookId);
+    refreshOfflineIndicators();
+    await cancelling;
   } catch (error) {
     console.error('Could not cancel download:', error);
     showToast('Could not cancel download. Try again.', 'error');

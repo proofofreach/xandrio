@@ -125,13 +125,17 @@ export function deviceState(status = {}, { pending = false } = {}) {
   }
 }
 
+function listOf(items) {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+
 // The download as an action, for the book menu and the player's menu:
 //   action    — 'start' | 'cancel' | 'remove' | 'none' (cannot act now)
 //   removable — a saved part can also be removed
 //   lines     — what is saved, then what happens next
 export function downloadAction(status = {}, { pending = false } = {}) {
   const kind = status.kind || 'ready-to-prepare';
-  if (pending) return { action: 'none', label: 'Checking offline audio…', busy: true, removable: false, lines: [] };
+  if (pending) return { action: 'cancel', label: 'Cancel download', removable: false, lines: ['Starting the download.'] };
   if (status.downloaded) return { action: 'remove', label: 'Remove download', removable: false, lines: [] };
   const saved = Number(status.savedChapters) || 0;
   const lines = [];
@@ -162,8 +166,11 @@ export function downloadAction(status = {}, { pending = false } = {}) {
       return status.autoResume ? cancel('Audio is ready. Keep Xandrio open to save it.') : start('Download');
     case 'preparation-error': {
       const failed = status.failedChapters?.length || 0;
-      return start('Retry download', failed
-        ? `${failed} ${failed === 1 ? 'chapter' : 'chapters'} could not be narrated.` : 'The audio could not be narrated.');
+      const named = (status.failedTitles || []).slice(0, failed > 3 ? 2 : 3);
+      const rest = failed - named.length;
+      const names = named.length ? listOf([...named, ...(rest > 0 ? [`${rest} more`] : [])])
+        : `${failed} ${failed === 1 ? 'chapter' : 'chapters'}`;
+      return start('Retry download', failed ? `Could not be narrated: ${names}.` : 'The audio could not be narrated.');
     }
     case 'preparation-capacity':
       return start('Retry download', 'The download queue is full.');
