@@ -441,6 +441,43 @@ const fixtureProse = label => `${label} prose continues for narration. `.repeat(
     await fs.rm(archive.directory, { recursive: true, force: true });
   }
 
+  const authored = 'Chapter 21: Who was there? The story of a night nobody could explain, and why we still remember it';
+  const named = await writeEpubFixture('xandrio-titles-', {
+    spine: ['dedication.xhtml', 'blank.xhtml', 'story.xhtml', 'short.xhtml', 'end.xhtml'],
+    navPoints: [['Dedication', 'dedication.xhtml'], ['Chapter 20', 'blank.xhtml'], [authored, 'story.xhtml'], ['Winter', 'short.xhtml'], ['Chapter 22', 'end.xhtml']],
+    files: {
+      'OEBPS/dedication.xhtml': '<html><body><p>For Mary and the children</p></body></html>',
+      'OEBPS/short.xhtml': '<html><body><h2>Winter</h2><p>It snowed.</p></body></html>',
+      'OEBPS/blank.xhtml': '<html><body><img src="leaf.jpg"/></body></html>',
+      'OEBPS/story.xhtml': '<html><body><p>Jane Smith</p><p>She was born in May.</p><p>' + fixtureProse('Morning') + '</p></body></html>',
+      'OEBPS/end.xhtml': '<html><body><p>' + fixtureProse('Evening') + '</p></body></html>'
+    }
+  });
+  try {
+    const chapters = await createBookDocument({ log: { log() {}, error() {} } }).extractChapters(named.epubPath);
+    const story = chapters.find(ch => ch.text.includes('Morning prose'));
+    assert.equal(chapters.find(ch => ch.title === 'Dedication').type, 'frontmatter');
+    const short = chapters.find(ch => ch.title === 'Winter');
+    assert.ok(short && !short.empty && short.type === 'content', 'a short authored story remains playable');
+    assert.equal(story.title, authored, 'an empty leaf cannot take the next chapter or turn it into a biography');
+    assert.equal(story.type, 'chapter');
+    assert.equal(require('../lib/chapter-utils').normalizeChapterTitleForDisplay(story.title, story), authored);
+  } finally { await fs.rm(named.directory, { recursive: true, force: true }); }
+
+  const headed = await writeEpubFixture('xandrio-headings-', {
+    spine: ['part.xhtml', 'story.xhtml', 'end.xhtml'], navPoints: [],
+    files: {
+      'OEBPS/part.xhtml': '<html><body><h1>Part One</h1><p>Keep this introduction exactly once.</p></body></html>',
+      'OEBPS/story.xhtml': '<html><body><h5>' + authored + '</h5><p>' + fixtureProse('Morning') + '</p></body></html>',
+      'OEBPS/end.xhtml': '<html><body><h1>Chapter 22</h1><p>' + fixtureProse('Evening') + '</p></body></html>'
+    }
+  });
+  try {
+    const chapters = await extractChapters(headed.epubPath);
+    assert.equal(chapters.find(ch => ch.text.includes('Morning prose')).title, authored);
+    assert.equal(chapters.map(ch => ch.text).join(' ').split('Keep this introduction exactly once.').length, 2);
+  } finally { await fs.rm(headed.directory, { recursive: true, force: true }); }
+
   // Matching spine and TOC by file name made part1/ch01.xhtml and
   // part2/ch01.xhtml one file: the second part's entries resolved to the
   // first part's files, were dropped as duplicate targets, and the book fell

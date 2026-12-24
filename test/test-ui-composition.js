@@ -127,6 +127,16 @@ async function box(locator) {
           const chapters = ['Chapter 1', title, 'Chapter 3'].map(title => ({ title, type: 'chapter' }));
           return { list: displayChapterTitle(chapters[1], 1), row: chapterRowLabels(chapters, 1) };
         }, title);
+        const authored = 'Chapter Twenty One: It was a long night. What happened next?';
+        const saved = await page.evaluate(async title => {
+          const { chapterRowLabels, displayChapterTitle } = await import('/js/views/player-ui.js');
+          const { offlineTitleData } = await import('/js/features/offline-titles.mjs');
+          const chapters = [{ title, fromToc: true, type: 'chapter' }];
+          const offline = offlineTitleData({ id: 'excerpt' }, chapters).chapters;
+          return { list: displayChapterTitle(offline[0]), row: chapterRowLabels(offline, 0) };
+        }, normalizeChapterTitleForDisplay(authored, { fromToc: true }));
+        assert.equal(saved.list, authored);
+        assert.deepEqual(saved.row, { ordinal: 'Chapter 21 of 21', name: 'It was a long night. What happened next?' });
         assert.equal(labels.list, `Chapter 2 ${subtitle}`);
         assert.deepEqual(labels.row, { ordinal: 'Chapter 2 of 3', name: subtitle });
         passed++;
