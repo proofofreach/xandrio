@@ -57,7 +57,7 @@ const code = [
     canClaimLegacyOfflineStorage: () => false, offlineDeviceSnapshotScope: '', offlineDeviceSnapshot: {},
     offlineDownloadsSupported: () => true, offlineState: entry => entry.state,
     isCompletedOfflineEntry: entry => entry.state === 'ready', isHydratableOfflineEntry: () => false,
-    offlineEntryLayoutStale: () => false,
+    offlineEntryLayoutStale: () => false, hasCachedChapter: () => true, offlineCoverage: () => ({}), session: { storageStops: new Map() }, storageStopKey: String,
     noteServerBookLayouts(list) { notedLayouts.push(list.length); },
     positionFor: () => null, bookProgressInfo: () => null, effectiveSpeedForBook: () => 1,
     getReferencePlaybackSpeed: () => 1, deviceState: status => status, narrationState: () => ({}),

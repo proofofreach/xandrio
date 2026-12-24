@@ -786,6 +786,7 @@ body.has-shell #library-view #stats-btn { display: none; }
   font-size: var(--text-footnote);
   line-height: var(--leading-footnote);
 }
+.book-menu-status > span { display: block; }
 
 /* Phone: book actions bottom sheet (registerSheet, history-backed). */
 .book-actions-panel {
