@@ -2403,10 +2403,14 @@ async function resumeChapterErrors(tts, voice, bookId, chapterIndex) {
   const chapter = chapters[chapterIndex];
   if (!chapter) return;
   // Preserve the manifest's remaining owners; user-paused jobs own no claims.
-  const claims = tts.getChapterManifest(bookId, chapterIndex)?._generation?.claims || [];
+  // Downloads retry on their own schedule, at the time the provider asked for.
+  const claims = (tts.getChapterManifest(bookId, chapterIndex)?._generation?.claims || [])
+    .filter(claim => claim.origin !== GENERATION_ORIGIN.OFFLINE_DOWNLOAD);
   if (claims.length === 0) return;
-  await tts.generateChapter(bookId, chapterIndex, chapter.text, book.language || 'en', 'background', {
-    priorityForChunk: () => 'background', voice, claims
+  // On behalf of an owner: work in no one's name would outlive them all.
+  const owner = ChunkedTTS.mostUrgentClaim(claims);
+  await tts.generateChapter(bookId, chapterIndex, chapter.text, book.language || 'en', owner.priority || 'background', {
+    ...owner, priorityForChunk: () => 'background', voice, claims
   });
 }
 
@@ -4729,6 +4733,7 @@ const offlinePreparationCoordinator = createOfflinePreparationCoordinator({
       console.warn(`Offline request release failed for ${requestId}: ${error.message}`));
   },
   discardRequest: requestId => generationJournal.removeChaptersForRequest(requestId),
+  forgetFailures: ({ bookId, sourceVariantKey }) => generationJournal.clearBookQuarantine(bookId, sourceVariantKey),
   retryDelaysMs: [60 * 1000, 5 * 60 * 1000],
   beforeReadyCommit: rememberReadyOfflinePackage,
   onReady: async event => {
@@ -5601,8 +5606,11 @@ if (require.main === module) {
       }
       return chapterIndex < await recoveryChapterCounts.get(bookId);
     };
+    // Download retries wait for their own time; the coordinator starts them.
+    const heldRequests = await offlinePreparationCoordinator.heldRequests();
     const ordinaryRecovery = await Promise.all([
       chunkedTTS.resumePendingChapters({
+        heldRequests,
         recoverAllVariants: true,
         fixedWorkers: true,
         isChapterCurrent: isRecoveredChapterCurrent

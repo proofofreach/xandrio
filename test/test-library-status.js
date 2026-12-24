@@ -62,6 +62,9 @@ function test(name, fn) {
     assert.deepStrictEqual([full.long, full.glyph, full.tap, full.warn], ['Device is full', 'retry', 'download', true]);
     const failed = deviceState({ ...partly, kind: 'preparation-error', failedChapters: [4, 7] });
     assert.deepStrictEqual([failed.long, failed.glyph], ['3h 10m offline · 2 chapters failed', 'retry']);
+    const words = failedTitles => downloadAction({ kind: 'preparation-error', failedChapters: failedTitles, failedTitles }).lines[0];
+    assert.strictEqual(words(['The Storm', 'Home']), 'Could not be narrated: The Storm and Home.');
+    assert.strictEqual(words(['A', 'B', 'C', 'D', 'E']), 'Could not be narrated: A, B and 3 more.');
   });
   test('every download can be cancelled, resumed or removed from the same menu', () => {
     for (const kind of ['preparing', 'preparation-waiting', 'downloading']) {

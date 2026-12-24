@@ -59,7 +59,7 @@ export async function releaseDownloadWakeLock() {
     document.removeEventListener('visibilitychange', downloadWakeLockVisibilityHandler);
     downloadWakeLockVisibilityHandler = null;
   }
-  await downloadWakeLockRequest?.catch(() => {});
+  // A request still open lets go by itself once it is answered.
   const sentinel = downloadWakeLock;
   downloadWakeLock = null;
   if (!sentinel?.release) return;

@@ -61,6 +61,14 @@ async function main() {
     }
     assert.equal(complete.bytesTotal, 16);
   });
+  await test('one chapter that cannot be read leaves the others available; all of them is an error', async () => {
+    const f = fixture([{ text: 'First' }, { text: 'Second' }]);
+    f.states[0] = ready;
+    Object.defineProperty(f.states, 1, { configurable: true, get() { throw new Error('unreadable'); } });
+    assert.deepEqual((await f.manifest('book')).chapters.map(item => item.state), ['ready', 'error']);
+    Object.defineProperty(f.states, 0, { configurable: true, get() { throw new Error('unreadable'); } });
+    await assert.rejects(f.manifest('book'), /unreadable/);
+  });
   await test('text and voice changes invalidate the source revision independently', async () => {
     const f = fixture([{ text: 'Old text' }]);
     const old = await f.manifest('book');

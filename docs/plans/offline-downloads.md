@@ -32,7 +32,7 @@
    - Check free space first. A storage failure stops automatic retries and says how much is needed.
 2. Useful listening first
    - The client sends its chapter. The server prepares from there to the end, then the start. The latest request sets the place; no per-owner preferences.
-   - The device saves in the same order. Two transfers, one while streamed audio plays; none while it buffers.
+   - The device saves in the same order. Two transfers, one while streamed audio plays; none while it buffers, for up to a minute (after that the stream is waiting for the narrator or failing, and a saved chapter helps more).
    - Automatic passes may run while hidden only if audio is playing.
    - Durable `nextChapter`, `readyChapters` and `preparedBytes` keep describing the contiguous prefix, so the previous release can still read them. Chapters ready beyond it are found again from their published files. The start chapter is a separate field.
 3. One chapter cannot stop a book
