@@ -23,6 +23,52 @@ export function firstDisplaySentence(text, options = {}) {
   return '';
 }
 
+// The API and player both clean titles, including titles that have already
+// lost their separator. Use the same evidence on both passes.
+export function extractTitleLikeSubtitle(text = '') {
+  const cleaned = String(text || '').trim();
+  if (!cleaned) return '';
+
+  const sentenceEnd = findTitleSentenceEnd(cleaned);
+  const candidate = (sentenceEnd === -1 ? cleaned : cleaned.slice(0, sentenceEnd)).trim();
+  if (!candidate || candidate.length > 80) return '';
+
+  // In title case, pronouns and verbs are ordinary heading words. Require
+  // two capitalized words and allow lowercase connectors between them.
+  const words = candidate.split(/\s+/);
+  const capitals = words.filter(word => /^["'“‘(]*\p{Lu}/u.test(word));
+  const titleCase = capitals.length >= 2 && words.every(word =>
+    /^["'“‘(]*[\p{Lu}\d]/u.test(word) || /^(?:a|an|and|as|at|by|for|from|in|of|on|or|the|to|with)$/.test(word)
+  );
+  if (!titleCase) {
+    if (candidate.length > 60 || words.length > 8) return '';
+    if (/^(it|this|that|there|he|she|they|we|i|you)\b/i.test(candidate)) return '';
+    if (/\b(was|were|is|are|am|had|has|have|said|says|went|came|looked|thought)\b/i.test(candidate) && words.length > 3) return '';
+  }
+
+  if (/(?:\b[A-Z]\.){1,}$/.test(candidate)) return candidate;
+  return candidate.replace(/[:.\-–—]+$/, '').trim();
+}
+
+function findTitleSentenceEnd(text, maxLength = 80) {
+  const boundary = /[.!?](?=\s+[A-Z"']|$)/g;
+  let match;
+  while ((match = boundary.exec(text)) !== null) {
+    if (match.index > maxLength) return -1;
+    if (match[0] === '.') {
+      const prefix = text.slice(0, match.index + 1);
+      if (
+        /\b(?:Mr|Mrs|Ms|Dr|Prof|St|vs|v|etc|Jr|Sr|No|Nos|Vol|Dept|Inc|Ltd|Co)\.$/i.test(prefix) ||
+        /\b[A-Z]\.$/.test(prefix)
+      ) {
+        continue;
+      }
+    }
+    return match.index;
+  }
+  return -1;
+}
+
 const NON_NARRATIVE_TYPES = new Set([
   'cover',
   'copyright',
