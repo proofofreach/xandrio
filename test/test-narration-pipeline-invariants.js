@@ -172,13 +172,13 @@ async function main() {
   await test('an all-caps heading is classified before casing normalization', () => {
     const structure = buildNarrationPieces('THE RETURN\n\nShe came back to the house after many years away.', 4000);
     assert.strictEqual(structure.blocks[0].kind, 'heading');
-    assert.strictEqual(structure.blocks[0].text, 'THE Return', 'engines still get the de-shouted text');
+    assert.strictEqual(structure.blocks[0].text, 'The Return', 'engines still get the de-shouted text');
     const heading = structure.pieces[0];
     assert.strictEqual(heading.pauseIntent, 'heading');
     const adapted = adaptNarrationForEngine('edge', prepareTtsText('THE RETURN', { documentStart: false }), {
       segments: [heading], pauseIntent: 'heading'
     });
-    assert.strictEqual(adapted.text, 'THE Return:');
+    assert.strictEqual(adapted.text, 'The Return:');
   });
 
   // 3. Engine text bounds
