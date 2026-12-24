@@ -187,7 +187,7 @@ assert(
 );
 assert(
   appSource.includes(
-    'current.compatible && isExpectedOfflineWorker(navigator.serviceWorker.controller)'
+    'current.compatible && runsThisBuild'
   ),
   'a compatible older worker does not suppress registration of the shipped worker build'
 );
