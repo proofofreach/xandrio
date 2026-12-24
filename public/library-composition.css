@@ -963,7 +963,6 @@ body.has-shell #library-view #stats-btn { display: none; }
   }
   #library-view .library-tab:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
 
-
   /* The table is its own switcher (sorted by Last played). */
   #library-view .continue-rail { display: none; }
 
