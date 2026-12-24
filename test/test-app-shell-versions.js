@@ -159,14 +159,14 @@ assert(/^xandrio-v\d+$/.test(cacheVersion), 'CACHE_VERSION is a recognisable ver
 // routing accepts the compatible contract during a rolling handoff, while the
 // exact script identity still decides whether an update registration is due.
 const offlineSource = fs.readFileSync(
-  path.join(publicDir, 'js', 'features', 'offline.js'),
+  path.join(publicDir, 'js', 'features', 'offline-worker.mjs'),
   'utf8'
 );
 const expectedSwVersion = offlineSource
   .match(/export const EXPECTED_OFFLINE_SW_VERSION = '([^']+)'/)?.[1] || '';
 assert(
   expectedSwVersion === cacheVersion,
-  `offline.js EXPECTED_OFFLINE_SW_VERSION (${expectedSwVersion || 'missing'}) matches sw.js CACHE_VERSION (${cacheVersion})`
+  `offline-worker.mjs EXPECTED_OFFLINE_SW_VERSION (${expectedSwVersion || 'missing'}) matches sw.js CACHE_VERSION (${cacheVersion})`
 );
 assert(
   swSource.includes('OFFLINE_SW_VERSION_MARKER') && swSource.includes('CACHE_VERSION);'),
