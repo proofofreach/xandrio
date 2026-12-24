@@ -4,6 +4,7 @@ const path = require('path');
 
 const root = path.resolve(__dirname, '..');
 const locks = [
+  ['kokoro CUDA', 'requirements-kokoro-cuda.txt', 'requirements-kokoro-cuda.in', /Linux x86_64 \/ CPython 3\.12/, 'Dockerfile.kokoro-cuda'],
   ['kokoro', 'requirements-kokoro.txt', 'requirements-kokoro.in', /Linux x86_64 \/ CPython 3\.12/, 'Dockerfile.kokoro'],
   ['chatterbox', 'requirements-chatterbox.txt', 'requirements-chatterbox.in', /Linux x86_64 \/ CPython 3\.12/, 'Dockerfile.chatterbox'],
   ['kokoro macOS', 'requirements-kokoro-macos-arm64.txt', 'requirements-kokoro-macos-arm64.in', /macOS 14\+ \/ Apple Silicon \/ CPython 3\.12/],
@@ -34,7 +35,11 @@ for (const [engine, lockFile, sourceFile, platformPattern, dockerfile] of locks)
   test(`${engine} lock is complete and hash checked`, () => {
     assert.match(lock, platformPattern);
     assert.match(lock, /^--index-url https:\/\/pypi\.org\/simple$/m);
-    if (docker) assert.match(lock, /^--extra-index-url https:\/\/download\.pytorch\.org\/whl\/cpu$/m);
+    if (engine === 'kokoro CUDA') {
+      assert.match(lock, /^nvidia-cudnn-cu13==/m);
+      assert.match(lock, /^torch==2\.13\.0 /m);
+      assert.doesNotMatch(lock, /\+cpu/);
+    } else if (docker) assert.match(lock, /^--extra-index-url https:\/\/download\.pytorch\.org\/whl\/cpu$/m);
     assert.doesNotMatch(lock, /^\s*-c\s+/m);
 
     const records = [...lock.matchAll(/^([A-Za-z0-9_.-]+)==[^\s\\]+/gm)];
@@ -77,6 +82,7 @@ test('MLX lock includes Chatterbox runtime imports', () => {
 
 test('SBOM generation consumes every distributed lock directly', () => {
   const sbom = fs.readFileSync(path.join(root, 'scripts/release/generate-python-sboms.mjs'), 'utf8');
+  assert.match(sbom, /\['kokoro-cuda', 'python\/requirements-kokoro-cuda\.txt'\]/);
   assert.match(sbom, /\['kokoro', 'python\/requirements-kokoro\.txt'\]/);
   assert.match(sbom, /\['chatterbox', 'python\/requirements-chatterbox\.txt'\]/);
   assert.match(sbom, /\['kokoro-macos-arm64', 'python\/requirements-kokoro-macos-arm64\.txt'\]/);

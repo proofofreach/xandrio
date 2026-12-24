@@ -82,6 +82,37 @@ async function main() {
         await page.waitForFunction(() => !document.getElementById('book-seek-sheet').classList.contains('active'));
         passed++;
 
+        // The download goes on while the menu closes: Cancel never becomes the
+        // Remove that took its place, and a partly saved book offers both.
+        await page.route('**/api/offline/preparation/**', route => route.request().method() === 'GET' ? route.abort() : route.fulfill({ json: {} }));
+        const record = state => page.evaluate(async ({ state }) => {
+          const id = location.hash.split('/')[2];
+          const { getOfflineStorageScopeId } = await import('/js/api.js');
+          const chapters = [0, 1, 2].map(index => ({ index, title: `Chapter ${index + 1}` }));
+          localStorage.setItem(`xandrio_offline_books:${getOfflineStorageScopeId()}`, JSON.stringify({ [id]: {
+            bookId: id, mode: 'full', manifestVersion: 3, chapters: 3, state, autoResume: false, probedContractVersion: 99,
+            chapterEntries: chapters.map(({ index }) => state === 'ready' || index === 0 ? { size: 60000, contentHash: 'x', variantKey: 'v' } : null),
+            titleData: { book: { id, title: 'Book' }, chapters }
+          } }));
+          document.dispatchEvent(new CustomEvent('xandrio:offlinechange'));
+        }, { state });
+        const label = () => page.locator('#player-download-label').textContent();
+        await record('incomplete');
+        await page.locator('#player-more-btn').click();
+        await page.locator('#player-more-sheet.active').waitFor();
+        assert.equal(await label(), 'Download the rest');
+        assert.equal(await page.locator('#player-download-remove-btn').isVisible(), true);
+        await record('repairing');
+        assert.equal(await label(), 'Cancel download');
+        assert.equal(await page.locator('#player-download-remove-btn').isVisible(), false);
+        await page.evaluate(() => document.getElementById('player-download-btn').click());
+        await record('ready');
+        await page.waitForFunction(() => !document.getElementById('player-more-sheet').classList.contains('active'));
+        await page.waitForTimeout(600);
+        assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('xandrio_offline_books:'))
+          .some(key => localStorage.getItem(key).includes('"state":"ready"'))), true, 'a late Cancel removed the finished download');
+        passed++;
+
         await page.evaluate(async () => (await import('/js/views/player-ui.js')).setPlaybackBuffering(true));
         assert.equal(await page.locator('#playback-buffering').isVisible(), true);
         await page.evaluate(async () => (await import('/js/views/player-ui.js')).setPlaybackBuffering(false));
