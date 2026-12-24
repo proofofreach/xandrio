@@ -996,6 +996,15 @@ section('11. Extracted chapter validation');
 section('12. Preferred audio start chapter');
 
 (() => {
+  assert(!isChapterOneTitle('I Remember the River'), 'a first-person title is not a Roman chapter marker');
+  assert(!isChapterOneTitle('One Day in May'), 'a word at the start of a title is not a chapter number');
+  assertEqual(findPreferredAudioStartChapterIndex([
+    { title: 'Chapter 1', type: 'toc' }, { title: 'Chapter 1', type: 'chapter' }
+  ]), 1, 'a contents entry cannot be the preferred chapter');
+  for (const source of [{ fromToc: true }, { titleSource: 'heading' }, { titleSource: 'printed-page-heading' }]) {
+    const title = 'Chapter 5: It was the best of times. Was it really?';
+    assertEqual(normalizeChapterTitleForDisplay(title, source), title, 'authored punctuation and sentence case survive display');
+  }
   assert(isChapterOneTitle('Chapter 1'), 'Chapter 1 title detected');
   assert(isChapterOneTitle('Chapter One'), 'Chapter One title detected');
   assert(isChapterOneTitle('Chapter I'), 'Chapter I title detected');
@@ -1116,6 +1125,11 @@ section('12. Preferred audio start chapter');
   assertEqual(repairedSections[4].title, 'About Swami Kriyananda', 'Repairs a generic author-bio title');
   assert(repairedSections.slice(4).every(chapter => chapter.type === 'backmatter' || chapter.type === 'author'),
     'Trailing author and promotional sections are non-narrative back matter');
+
+  const { chapterStructureKey } = require('../lib/chapter-structure');
+  const stored = ['One', 'Two', 'Three'].map(title => ({ title, fromToc: true, type: 'content', text: title + '\n' + 'x'.repeat(1200) }));
+  assertEqual(chapterStructureKey(normalizeChapterSequence(stored)), chapterStructureKey(stored),
+    'reclassifying stored TOC labels preserves the chapter structure key');
 
   const trustedTocChapter = normalizeChapterSequence([{
     title: '1 - The Thinker & The Prover',

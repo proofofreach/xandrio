@@ -1,3 +1,12 @@
+import { isPlayableChapter } from './chapter-playability.mjs';
+
+// A boundary alone says nothing about how the label was obtained. A
+// generated label from the first line may still contain body prose.
+export function hasAuthoredTitle(chapter) {
+  return chapter?.fromToc === true || chapter?.tocTitleSource === 'href' ||
+    ['toc-href', 'heading', 'spine', 'printed-page-heading'].includes(chapter?.titleSource);
+}
+
 export function expandNumericChapterTitle(title) {
   const normalized = String(title || '').replace(/\s+/g, ' ').trim();
   return /^\d+$/.test(normalized) ? `Chapter ${normalized}` : normalized;
@@ -23,31 +32,33 @@ export function firstDisplaySentence(text, options = {}) {
   return '';
 }
 
-// The API and player both clean titles, including titles that have already
-// lost their separator. Use the same evidence on both passes.
-export function extractTitleLikeSubtitle(text = '') {
-  const cleaned = String(text || '').trim();
-  if (!cleaned) return '';
-
-  const sentenceEnd = findTitleSentenceEnd(cleaned);
-  const candidate = (sentenceEnd === -1 ? cleaned : cleaned.slice(0, sentenceEnd)).trim();
-  if (!candidate || candidate.length > 80) return '';
-
-  // In title case, pronouns and verbs are ordinary heading words. Require
-  // two capitalized words and allow lowercase connectors between them.
+// Only for inferred or legacy labels. A sentence boundary followed by
+// more text can signal a leaked opening paragraph. A verb by itself cannot.
+function inferredSubtitle(text) {
+  const end = findTitleSentenceEnd(text);
+  if (end < 0 || end === text.length - 1) return text.length <= 80 ? text : '';
+  const candidate = text.slice(0, end).trim();
   const words = candidate.split(/\s+/);
   const capitals = words.filter(word => /^["'“‘(]*\p{Lu}/u.test(word));
-  const titleCase = capitals.length >= 2 && words.every(word =>
-    /^["'“‘(]*[\p{Lu}\d]/u.test(word) || /^(?:a|an|and|as|at|by|for|from|in|of|on|or|the|to|with)$/.test(word)
-  );
-  if (!titleCase) {
-    if (candidate.length > 60 || words.length > 8) return '';
-    if (/^(it|this|that|there|he|she|they|we|i|you)\b/i.test(candidate)) return '';
-    if (/\b(was|were|is|are|am|had|has|have|said|says|went|came|looked|thought)\b/i.test(candidate) && words.length > 3) return '';
-  }
+  if (words.length > 3 && capitals.length < 2) return '';
+  return candidate;
+}
 
-  if (/(?:\b[A-Z]\.){1,}$/.test(candidate)) return candidate;
-  return candidate.replace(/[:.\-–—]+$/, '').trim();
+export function inferredChapterTitle(raw, normalizeCase = value => value) {
+  const marker = chapterMarker(raw);
+  if (marker) {
+    const tail = raw.slice(marker.label.length);
+    const punctuation = tail.match(/^\s*([:.)\-–—])/)?.[1] || '';
+    const suffix = tail.replace(/^\s*[:.)\-–—]?\s*/, '');
+    if (marker.explicit || /[.!?]\s+[A-Z"']/.test(suffix)) {
+      const prefix = normalizeCase(marker.label) + (marker.explicit ? '' : punctuation);
+      const subtitle = inferredSubtitle(suffix);
+      return subtitle ? `${prefix} ${normalizeCase(subtitle)}` : prefix;
+    }
+  }
+  const sentence = firstDisplaySentence(raw, { minLength: 12, maxLength: 80 });
+  if (sentence) return sentence;
+  return raw.length <= 80 ? raw : `${raw.slice(0, 77).trim()}...`;
 }
 
 function findTitleSentenceEnd(text, maxLength = 80) {
@@ -113,9 +124,9 @@ const CARDINAL_CHAPTER_NUMBERS = new Map(Object.entries({
   ninety: 90
 }));
 
-function romanChapterNumber(value) {
+export function romanChapterNumber(value) {
   const roman = String(value || '').toUpperCase();
-  if (!/^[IVXLCDM]+$/.test(roman)) return null;
+  if (!roman || !/^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/.test(roman)) return null;
   const values = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
   let total = 0;
   for (let index = 0; index < roman.length; index++) {
@@ -126,37 +137,65 @@ function romanChapterNumber(value) {
   return total > 0 ? total : null;
 }
 
-function cardinalChapterNumber(words) {
-  const tokens = String(words || '').toLowerCase().replace(/-/g, ' ').split(/\s+/).filter(Boolean);
-  if (!tokens.length || tokens.length > 2) return null;
-  const first = CARDINAL_CHAPTER_NUMBERS.get(tokens[0]);
-  if (!first) return null;
-  if (tokens.length === 1) return first;
-  const second = CARDINAL_CHAPTER_NUMBERS.get(tokens[1]);
-  return first >= 20 && first % 10 === 0 && second > 0 && second < 10 ? first + second : null;
+// Consume the longest valid English cardinal up to 999. Retain its exact
+// spelling so the subtitle starts after all number words and separators.
+function cardinalMarker(text, allowHundreds = true) {
+  const first = text.match(/^[a-z]+(?![\p{L}\p{N}])/iu)?.[0];
+  let number = CARDINAL_CHAPTER_NUMBERS.get(first?.toLowerCase());
+  if (!number) return null;
+  let label = first;
+  const tail = text.slice(first.length);
+  const hundred = tail.match(/^ hundred(?![\p{L}\p{N}])/iu)?.[0];
+  if (allowHundreds && number < 10 && hundred) {
+    label += hundred;
+    number *= 100;
+    const join = text.slice(label.length).match(/^ (?:and )?/i)?.[0];
+    if (join) {
+      const units = cardinalMarker(text.slice(label.length + join.length), false);
+      if (units) return { label: label + join + units.label, number: number + units.number };
+    }
+  } else if (number >= 20 && number % 10 === 0) {
+    const ones = tail.match(/^[ -]([a-z]+)(?![\p{L}\p{N}])/iu);
+    const digit = CARDINAL_CHAPTER_NUMBERS.get(ones?.[1].toLowerCase());
+    if (digit && digit < 10) {
+      label += ones[0];
+      number += digit;
+    }
+  }
+  return { label, number };
+}
+
+// Return the exact prefix so the player removes all of "Chapter Twenty
+// One" and never guesses where the title begins from a word count.
+export function chapterMarker(title) {
+  const normalized = String(title || '').replace(/\s+/g, ' ').trim();
+  const prefix = normalized.match(/^(?:chapter\s+|ch\.\s*|ch\s+|ch(?=\d))/i)?.[0] || '';
+  const rest = normalized.slice(prefix.length);
+  const token = rest.match(/^(\d+|[a-z]+)(?![\p{L}\p{N}])/iu)?.[1];
+  if (!token) return null;
+  let marker = token;
+  let number;
+  if (/^\d+$/.test(token)) {
+    number = Number(token);
+    if (!Number.isSafeInteger(number)) return null;
+  } else {
+    const roman = prefix || token === token.toUpperCase() || token === token.toLowerCase()
+      ? romanChapterNumber(token) : null;
+    const cardinal = cardinalMarker(rest);
+    const first = rest.match(/^the first(?![\p{L}\p{N}])/iu)?.[0];
+    marker = cardinal?.label || first || token;
+    number = cardinal?.number ?? (first ? 1 : roman);
+    if (!prefix) {
+      // A first-person title and an author's initials are not numerals.
+      if (/^[A-Z]\.\s*[A-Z]\./.test(rest)) return null;
+      if (!/^(?:[.:)\-–—]|$)/.test(rest.slice(marker.length)) && !(roman && token.length > 1 && /^[IVXLCDM]+\s/.test(rest))) return null;
+    }
+  }
+  return number == null ? null : { number, label: prefix + marker, explicit: Boolean(prefix) };
 }
 
 function chapterNumberFromTitle(title) {
-  const normalized = String(title || '').replace(/\s+/g, ' ').trim();
-  if (!normalized) return null;
-  if (/^\d+$/.test(normalized)) return Number(normalized);
-
-  const prefixed = normalized.match(/^(?:chapter|ch\.?)\s+(.+)$/i);
-  if (prefixed) {
-    const rest = prefixed[1];
-    const digit = rest.match(/^(\d+)\b/);
-    if (digit) return Number(digit[1]);
-    const tokens = rest.split(/\s+/);
-    const cardinal = cardinalChapterNumber(tokens.slice(0, 2).join(' ')) || cardinalChapterNumber(tokens[0]);
-    if (cardinal) return cardinal;
-    const roman = romanChapterNumber(tokens[0]?.replace(/[.:\-–—]$/, ''));
-    if (roman) return roman;
-  }
-
-  const leadingDigit = normalized.match(/^(\d+)(?:[.:\-–—]|\s|$)/);
-  if (leadingDigit) return Number(leadingDigit[1]);
-  const leadingRoman = normalized.match(/^([IVXLCDM]+)[.:\-–—](?:\s|$)/i);
-  return leadingRoman ? romanChapterNumber(leadingRoman[1]) : null;
+  return chapterMarker(title)?.number ?? null;
 }
 
 export function chapterListItemState(index, currentIndex) {
@@ -169,8 +208,8 @@ export function chapterListItemState(index, currentIndex) {
 // rows) uses chapterNumbering(), so a book never reads "Section 8 of 62" in
 // one place and "50 chapters" in another.
 //
-//   1. Authored numbers win when they are trustworthy: at least one narrative
-//      chapter carries a number in its title ("Chapter Two", "12", "XX ...")
+//   1. Authored numbers win when they are trustworthy: an explicit marker or
+//      multiple numbered titles ("Chapter Two", "12", "XX ...")
 //      and those numbers strictly increase through the book. The number is
 //      the authored one and the total is the highest authored number.
 //      Unnumbered narrative pieces (Prologue, Interlude) keep their own name.
@@ -196,7 +235,11 @@ export function chapterNumbering(chapters) {
   const authored = narrative
     .map(index => ({ index, number: chapterNumberFromTitle(list[index]?.title) }))
     .filter(entry => Number.isFinite(entry.number) && entry.number > 0);
-  const increasing = authored.length > 0 &&
+  // A single number in a title such as "24 Hours in Tulsa" cannot
+  // establish numbering for an otherwise unnumbered collection.
+  const isolated = authored.length === 1 && narrative.length > 1 &&
+    !chapterMarker(list[authored[0].index].title).explicit;
+  const increasing = !isolated && authored.length > 0 &&
     authored.every((entry, position) => position === 0 || entry.number > authored[position - 1].number);
 
   let result;
@@ -205,7 +248,7 @@ export function chapterNumbering(chapters) {
     result = { mode: 'authored', total: authored[authored.length - 1].number, numbers };
   } else {
     const typed = narrative.filter(index => list[index]?.type === 'chapter');
-    const counted = typed.length ? typed : narrative;
+    const counted = typed.length && !isolated ? typed : narrative;
     counted.forEach((index, position) => { numbers[index] = position + 1; });
     result = { mode: 'ordinal', total: counted.length, numbers };
   }
@@ -322,33 +365,30 @@ export function chapterResumeLabels(chapters, maxLength = 28) {
   });
 }
 
-function isChapterOneTitle(title = '') {
-  const normalized = String(title || '').replace(/\s+/g, ' ').trim();
-  return /^chapter\s+(?:1|one|i|the\s+first)\b/i.test(normalized) ||
-    /^ch\.?\s*(?:1|one|i)\b/i.test(normalized) ||
-    /^(?:1|one|i)(?:[\s.:\-–—]|$)/i.test(normalized);
-}
-
+// Preload, online playback and downloaded previews must open at the same
+// section. Prefer a substantial prologue before Chapter 1 and never skip an
+// earlier story just because a later title has a generated chapter number.
 export function findPreferredStartChapterIndex(chapters) {
   const list = Array.isArray(chapters) ? chapters : [];
-  let firstNamedChapter = -1;
-  let firstContent = -1;
-
-  for (let index = 0; index < list.length; index++) {
-    const chapter = list[index] || {};
-    if (isChapterOneTitle(chapter.title)) return index;
-    if (firstNamedChapter === -1 && chapter.type === 'chapter') firstNamedChapter = index;
-    const textLength = Number.isFinite(chapter.textLength)
-      ? chapter.textLength
-      : String(chapter.text || '').trim().length;
-    if (firstContent === -1 && isNarrativeChapter(chapter) && textLength > 200) {
-      firstContent = index;
-    }
+  let firstPlayable = -1;
+  let firstNarrative = -1;
+  let firstSubstantial = -1;
+  let prologue = -1;
+  for (const [index, chapter] of list.entries()) {
+    if (!isPlayableChapter(chapter)) continue;
+    if (firstPlayable === -1) firstPlayable = index;
+    if (!isNarrativeChapter(chapter)) continue;
+    if (firstNarrative === -1) firstNarrative = index;
+    const marker = chapterMarker(chapter.title);
+    if (marker?.number === 1 && (marker.explicit || chapterNumbering(list).mode === 'authored' ||
+        /^(?:1|i|one)\s*[:.)\p{Pd}]/iu.test(chapter.title))) return prologue === -1 ? index : prologue;
+    const length = Number.isFinite(chapter.textLength) ? chapter.textLength : String(chapter.text || '').trim().length;
+    if (prologue === -1 && /^prologue\b/i.test(chapter.title) && length > 500) prologue = index;
+    if (firstSubstantial === -1 && (chapter.type === 'chapter' || length > 500)) firstSubstantial = index;
   }
-
-  if (firstContent !== -1) return firstContent;
-  if (firstNamedChapter !== -1) return firstNamedChapter;
-  return 0;
+  if (firstSubstantial !== -1) return firstSubstantial;
+  if (firstNarrative !== -1) return firstNarrative;
+  return Math.max(0, firstPlayable);
 }
 
 const CHAPTER_TYPE_LABELS = {
