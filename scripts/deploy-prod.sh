@@ -252,8 +252,15 @@ point_engine_at() {
   $SUDO systemctl restart "$ENGINE_SERVICE"
 }
 
+engine_url() {
+  local url
+  url="$(grep -E '^KOKORO_TTS_URL=' "$REPO_ROOT/.env" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+  url="${url:-http://127.0.0.1:8766}"
+  echo "${url%/}"
+}
+
 deploy_engine() {
-  local fingerprint engine_url
+  local fingerprint url
   if ! $SUDO systemctl cat "$ENGINE_SERVICE" >/dev/null 2>&1 ||
      [ ! -x "$REPO_ROOT/kokoro-venv/bin/python" ]; then
     return 0
@@ -264,22 +271,36 @@ deploy_engine() {
     ENGINE_RESULT="unchanged"
     return 0
   fi
-  engine_url="$(grep -E '^KOKORO_TTS_URL=' "$REPO_ROOT/.env" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
-  engine_url="${engine_url:-http://127.0.0.1:8766}"
+  url="$(engine_url)"
   echo "Restarting $ENGINE_SERVICE from $REVISION..."
-  if point_engine_at "$CURRENT_LINK" && wait_for_url "${engine_url%/}/health" 90; then
+  if point_engine_at "$CURRENT_LINK" && wait_for_url "$url/health" 90; then
     printf '%s\n' "$fingerprint" > "$ENGINE_STATE"
     ENGINE_RESULT="updated"
     return 0
   fi
   rm -f "$ENGINE_STATE"
   echo "error: the new $ENGINE_SERVICE is not healthy; restoring the engine from $PREVIOUS_TARGET." >&2
-  if point_engine_at "$PREVIOUS_TARGET" && wait_for_url "${engine_url%/}/health" 90; then
+  if point_engine_at "$PREVIOUS_TARGET" && wait_for_url "$url/health" 90; then
     ENGINE_RESULT="restored"
   else
     ENGINE_RESULT="failed"
     echo "error: $ENGINE_SERVICE is down; inspect journalctl -u $ENGINE_SERVICE." >&2
   fi
+}
+
+# A healthy engine can still lack the packages of one language. Speak one line
+# per language; the server does not offer the narrators of a silent one. Runs
+# when the engine is unchanged too, because its Python packages are not part of
+# the release. Never decides the deployment.
+NARRATORS_RESULT="unchecked"
+
+check_narrators() {
+  if [ "$ENGINE_RESULT" = "absent" ] || [ "$ENGINE_RESULT" = "failed" ]; then
+    return 0
+  fi
+  NARRATORS_RESULT="$(repo env DATA_DIR="$REPO_ROOT/data" KOKORO_TTS_URL="$(engine_url)" \
+    timeout 180 node "$RELEASE_DIR/scripts/check-narrators.js" | tail -1 || true)"
+  NARRATORS_RESULT="${NARRATORS_RESULT:-unknown}"
 }
 
 write_receipt() {
@@ -289,9 +310,9 @@ write_receipt() {
   finished_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   duration="$(( $(date +%s) - STARTED_SECONDS ))"
   receipt="$(printf \
-    '{"status":"%s","revision":"%s","previousRevision":"%s","rolledBack":%s,"startedAt":"%s","finishedAt":"%s","durationSeconds":%s,"origin":"%s","engine":"%s"}' \
+    '{"status":"%s","revision":"%s","previousRevision":"%s","rolledBack":%s,"startedAt":"%s","finishedAt":"%s","durationSeconds":%s,"origin":"%s","engine":"%s","narrators":"%s"}' \
     "$status" "$REVISION" "$PREVIOUS_REVISION" "$rolled_back" \
-    "$STARTED_AT" "$finished_at" "$duration" "$ORIGIN" "$ENGINE_RESULT")"
+    "$STARTED_AT" "$finished_at" "$duration" "$ORIGIN" "$ENGINE_RESULT" "$NARRATORS_RESULT")"
   printf '%s\n' "$receipt" > "$DEPLOYMENTS_DIR/latest.json"
   printf '%s\n' "$receipt" >> "$DEPLOYMENTS_DIR/history.jsonl"
 }
@@ -338,8 +359,9 @@ if [ "$CURRENT_REVISION" = "$REVISION" ] &&
    wait_for_url "http://127.0.0.1:$PORT/ready" 1 &&
    wait_for_url "$ORIGIN/ready" 1; then
   deploy_engine
+  check_narrators
   write_receipt "deployed" false
-  echo "Already deployed and ready: $REVISION. Engine: $ENGINE_RESULT."
+  echo "Already deployed and ready: $REVISION. Engine: $ENGINE_RESULT. Narrators: $NARRATORS_RESULT."
   exit 0
 fi
 
@@ -362,8 +384,9 @@ if ! wait_for_url "$ORIGIN/ready" 15; then
 fi
 
 deploy_engine
+check_narrators
 write_receipt "deployed" false
-echo "Healthy. Deployed exact revision $REVISION. Engine: $ENGINE_RESULT."
+echo "Healthy. Deployed exact revision $REVISION. Engine: $ENGINE_RESULT. Narrators: $NARRATORS_RESULT."
 
 # Keep bounded rollback history. Never remove the active release or the
 # immediately previous target.

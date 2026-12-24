@@ -155,7 +155,7 @@
 .settings-status { font-size: var(--text-footnote); padding: 4px 10px; }
 
 /* Targets: 44px minimum */
-#settings-view :is(.btn-ghost, .btn-primary, .btn-secondary, .btn-danger) {
+#settings-view :is(.btn-ghost, .btn-primary, .btn-secondary) {
   min-height: 44px;
   min-width: 44px;
   padding: 0 16px;

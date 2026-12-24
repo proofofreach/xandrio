@@ -10,7 +10,7 @@ import { initCoverImages } from './js/ui/cover-images.js';
 import { initKeys, onActivate } from './js/ui/keys.js';
 import { registerSheet } from './js/ui/sheets.js';
 import { initBookmarks, renderBookmarksSection, addBookmarkAtCurrentPosition } from './js/features/bookmarks.js';
-import { initOffline, prepareOfflineStorage, renderOfflineState, queuePendingPosition, ensureRollingOfflineWindow, prepareNetworkChapterUrl, hasOfflineBookData, isBookDownloadedForOffline, getOfflineBookData, noteServerBookLayout, shouldUseOfflineBookFallback, offlinePlaybackUrl, localChapterSource, markLocalChapterSuspect, classifyLocalChapter, OFFLINE_WORKER_SCRIPT_URL, certifyOfflineWorkerController, offlineWorkerControllerState, offlineWorkInProgress } from './js/features/offline.js';
+import { initOffline, prepareOfflineStorage, renderOfflineState, queuePendingPosition, ensureRollingOfflineWindow, prepareNetworkChapterUrl, hasOfflineBookData, isBookDownloadedForOffline, getOfflineBookData, noteServerBookLayout, shouldUseOfflineBookFallback, offlinePlaybackUrl, localChapterSource, markLocalChapterSuspect, classifyLocalChapter, OFFLINE_WORKER_SCRIPT_URL, EXPECTED_OFFLINE_SW_VERSION, certifyOfflineWorkerController, offlineWorkerControllerState, offlineWorkInProgress } from './js/features/offline.js';
 import { initPronunciationRepair } from './js/features/pronunciations.js';
 import { initQueueStatus } from './js/features/queue-status.js';
 import { loadClientSettings, getSkipInterval, isSmartRewindEnabled, isRollingOfflineEnabled, isPauseKeepAwakeEnabled } from './js/client-settings.js';
@@ -1677,7 +1677,12 @@ async function prepareServiceWorkerForRouting() {
       timeoutMs: Math.min(1500, Math.max(50, deadlineAt - Date.now()))
     }).catch(() => offlineWorkerControllerState());
   let registration = null;
-  if (current.compatible && isExpectedOfflineWorker(navigator.serviceWorker.controller)) {
+  // An update replaces the worker's code but keeps the address it was first
+  // registered under, so the address alone would call the build that is already
+  // running out of date, install it a second time and restart again.
+  const runsThisBuild = isExpectedOfflineWorker(navigator.serviceWorker.controller)
+    || current.workerVersion === EXPECTED_OFFLINE_SW_VERSION;
+  if (current.compatible && runsThisBuild) {
     // A complete cached shell may be older than a worker already waiting on
     // this device. Inspect that local registration before accepting the warm
     // route; otherwise cache-first navigation could pin this build forever.
@@ -1686,7 +1691,8 @@ async function prepareServiceWorkerForRouting() {
       Math.min(deadlineAt, Date.now() + 500)
     );
     workerStep('warm-check', registration);
-    if (!registration?.waiting && !registration?.installing) {
+    // A build that is still downloading waits for a later launch.
+    if (!registration?.waiting) {
       window.sessionStorage?.removeItem?.(OFFLINE_WORKER_RELOAD_KEY);
       // A network update never extends an already certified warm launch.
       try { void Promise.resolve(registration?.update?.()).catch(() => {}); } catch {}

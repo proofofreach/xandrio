@@ -128,6 +128,7 @@ const { registerCalibreRoutes } = require('./lib/routes/calibre-routes');
 const shelves = require('./lib/shelves');
 const { writeFileAtomic } = require('./lib/write-file-atomic');
 const { parseVoiceProviders, filterVoicesByProvider } = require('./lib/voice-catalog');
+const { speaksFor } = require('./lib/narrator-check');
 const { registerAccountRoutes } = require('./lib/routes/accounts-routes');
 const { createResponseCompression } = require('./lib/response-compression');
 const { createRateLimitMiddleware, positiveInteger, proxyTrustWarning } = require('./lib/rate-limit');
@@ -465,6 +466,7 @@ const CLIENT_SETTINGS_FILE = path.join(DATA_DIR, 'client-settings.json');
 const LISTENING_QUEUE_FILE = path.join(DATA_DIR, 'listening-queues.json');
 const BOOK_DELETIONS_FILE = path.join(DATA_DIR, 'book-deletions.json');
 const CUSTOM_VOICES_FILE = path.join(DATA_DIR, 'custom-voices.json');
+const NARRATOR_CHECK_FILE = path.join(DATA_DIR, 'narrator-check.json');
 const PRONUNCIATIONS_FILE = path.join(DATA_DIR, 'pronunciations.json');
 const BOOK_GUIDE_JOBS_FILE = path.join(DATA_DIR, 'book-guide-jobs.json');
 const BOOK_GUIDE_CONFIG_FILE = path.join(DATA_DIR, 'book-guide-config.json');
@@ -811,9 +813,11 @@ let settingsSnapshot = readJsonSnapshotSync(SETTINGS_FILE, {});
 let customVoiceRegistrySnapshot = normalizeCustomVoiceRegistry(
   readJsonSnapshotSync(CUSTOM_VOICES_FILE, { voices: [] })
 );
+let narratorCheckSnapshot = readJsonSnapshotSync(NARRATOR_CHECK_FILE, {});
 const snapshotFileIdentities = new Map([
   [SETTINGS_FILE, snapshotFileIdentitySync(SETTINGS_FILE)],
-  [CUSTOM_VOICES_FILE, snapshotFileIdentitySync(CUSTOM_VOICES_FILE)]
+  [CUSTOM_VOICES_FILE, snapshotFileIdentitySync(CUSTOM_VOICES_FILE)],
+  [NARRATOR_CHECK_FILE, snapshotFileIdentitySync(NARRATOR_CHECK_FILE)]
 ]);
 const snapshotRefreshErrorFiles = new Set();
 const FILE_IDENTITY_CACHE_TTL_MS = 250;
@@ -837,7 +841,8 @@ async function refreshSettingsSnapshots({
     [settingsFile, {}, value => { settingsSnapshot = value || {}; }],
     [customVoicesFile, { voices: [] }, value => {
       customVoiceRegistrySnapshot = normalizeCustomVoiceRegistry(value);
-    }]
+    }],
+    [NARRATOR_CHECK_FILE, {}, value => { narratorCheckSnapshot = value; }]
   ];
 
   await Promise.all(snapshots.map(async ([filePath, defaultValue, updateSnapshot]) => {
@@ -958,6 +963,13 @@ async function getAvailableVoices() {
     ...(isPreparedVoice(voice) ? { pairedInstantVoice: getInstantVoiceFor(voice.id) } : {}),
     variantKey: getTTSVariantKeyForVoice(voice.id)
   }));
+}
+
+// What a reader may newly choose. A narrator whose language failed the last
+// check stays available to the books that already use it: their finished audio
+// plays, and the language may only need a repair.
+async function getOfferedVoices() {
+  return (await getAvailableVoices()).filter(voice => speaksFor(voice.id, narratorCheckSnapshot));
 }
 
 function getChatterboxRefVersionSync(voiceId) {
@@ -2443,7 +2455,7 @@ async function setBookNarration(bookId, patch) {
   return withNarrationLock(bookId, async () => {
     const before = getBookNarration(bookId);
     const voiceId = patch.voiceId ?? before.voiceId;
-    if (patch.voiceId !== undefined && voiceId !== before.voiceId && !availableVoiceEntries().some(voice => voice.id === voiceId)) {
+    if (patch.voiceId !== undefined && voiceId !== before.voiceId && !(await getOfferedVoices()).some(voice => voice.id === voiceId)) {
       throw Object.assign(new Error('This narrator is not available'), { statusCode: 400 });
     }
     if (patch.voiceId !== undefined && voiceId !== before.voiceId && mossNano.isMossNanoVoice(voiceId) && mossNanoKnownUninstalled()) {
@@ -5277,7 +5289,7 @@ const preferencesRoutes = registerPreferencesRoutes(app, {
   customVoiceDir: CHATTERBOX_VOICE_DIR,
   dataDir: DATA_DIR,
   defaultVoice: DEFAULT_VOICE,
-  getAvailableVoices,
+  getAvailableVoices: getOfferedVoices,
   getAnnasConfig,
   getCurrentVoice: getActiveVoice,
   getEngineProcessHints: () => ({
@@ -5850,6 +5862,8 @@ module.exports.__test = {
   updateCustomVoiceRegistry,
   loadCustomVoiceRegistry,
   refreshSettingsSnapshots,
+  getAvailableVoices,
+  getOfferedVoices,
   consumeChapterPreparation,
   resolveStitchedOfflineSource,
   verifiedOfflineChunkSources,
