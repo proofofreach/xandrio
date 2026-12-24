@@ -47,7 +47,7 @@ export function mergeCheckedRelease({
       if (!['ready', 'wait'].includes(decision.action)) {
         throw new Error(`${release.prUrl} cannot be released: ${decision.detail}`);
       }
-      if (decision.action === 'ready' && !requested) {
+      if (decision.action === 'ready' && !requested && !pullRequest.autoMergeRequest) {
         requestMerge();
         requested = true;
       }

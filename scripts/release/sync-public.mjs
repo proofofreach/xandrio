@@ -23,6 +23,7 @@
  *   node scripts/release/sync-public.mjs [--source <branch>] [--remote public]
  *     [--target main] [--open | --finish | --abandon] [--dry-run] [--allow-source]
  *
+ * A dry run fetches, but changes neither repository.
  * --no-merge is the older name of --open. An unknown argument stops the run.
  */
 import { execFileSync } from 'node:child_process';
@@ -31,7 +32,9 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { stagePublicSnapshot } from './public-snapshot.mjs';
 import { openPullRequestUrl, withGitHubRetry } from './github-retry.mjs';
-import { driftedPaths, mergeCheckedRelease, PUBLIC_EXCLUDED_PATHS } from './merge-release.mjs';
+import {
+  assertRevisionChecked, driftedPaths, mergeCheckedRelease, publishedRevision, PUBLIC_EXCLUDED_PATHS
+} from './merge-release.mjs';
 
 const args = process.argv.slice(2);
 const has = flag => args.includes(flag);
@@ -83,7 +86,7 @@ function readRelease() {
   }
 }
 
-const VIEW_FIELDS = 'state,headRefOid,mergeStateStatus,mergeCommit,statusCheckRollup';
+const VIEW_FIELDS = 'state,headRefOid,mergeStateStatus,mergeCommit,autoMergeRequest,statusCheckRollup';
 const viewPullRequest = prUrl => JSON.parse(gh('pr', 'view', prUrl, '--repo', PUBLIC_REPO, '--json', VIEW_FIELDS));
 
 function countUnresolvedThreads(prUrl) {
@@ -273,6 +276,21 @@ if (drifted.length) {
 const pending = git('rev-list', '--reverse', `${baseLimit}..${source}`)
   .split('\n').filter(Boolean);
 if (!pending.length) {
+  // It may have merged while nothing was watching. That makes it published,
+  // which the checkpoint records so that a fix can follow it, but it is only
+  // finished if its checks passed.
+  if (!DRY_RUN && STEPS[0] === '--finish') {
+    try {
+      const revision = publishedRevision({ git, source: baseLimit, ref: `${REMOTE}/${TARGET}` });
+      assertRevisionChecked({
+        revision,
+        pullRequests: JSON.parse(gh('api', `repos/${PUBLIC_REPO}/commits/${revision}/pulls`)),
+        view: viewPullRequest
+      });
+    } catch (error) {
+      fail(error.message);
+    }
+  }
   if (!DRY_RUN) rmSync(RELEASE_FILE, { force: true });
   console.log(`Nothing to sync: ${source} matches the durable public checkpoint.`);
   process.exit(0);

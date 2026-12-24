@@ -117,6 +117,13 @@ check('default publication waits for merge before advancing its checkpoint', () 
   assert(waitIndex !== -1 && armIndex > waitIndex && treeIndex > armIndex && tagIndex > treeIndex);
 });
 
+check('a release that merged unwatched is finished only if its checks passed', () => {
+  const source = readFileSync(syncScript, 'utf8');
+  const nothing = source.slice(source.indexOf('if (!pending.length) {'));
+  const proof = nothing.indexOf('assertRevisionChecked({');
+  assert(proof !== -1 && proof < nothing.indexOf('process.exit(0)') && proof < nothing.indexOf('rmSync(RELEASE_FILE'));
+});
+
 check('known private-only files preserve their public exclusion automatically', () => {
   const source = readFileSync(syncScript, 'utf8');
   assert.match(readFileSync(resolve(syncScript, '../merge-release.mjs'), 'utf8'), /PUBLIC_EXCLUDED_PATHS = new Set\(\['AGENTS\.md'\]\)/);

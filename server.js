@@ -1109,8 +1109,9 @@ function getActiveVoice(bookId) {
   if (available.some(v => v.id === selected)) return selected;
   // Keep the saved preference for re-enable; expose the temporary fallback
   // through /api/voices so the UI never silently presents it as Nano.
-  return available.find(v => v.id === DEFAULT_VOICE)?.id || available.find(v => !isPreparedVoice(v))?.id ||
-    available[0]?.id || selected;
+  const speaking = available.filter(v => speaksFor(v.id, narratorCheckSnapshot));
+  return speaking.find(v => v.id === DEFAULT_VOICE)?.id || speaking.find(v => !isPreparedVoice(v))?.id ||
+    speaking[0]?.id || available[0]?.id || selected;
 }
 
 function getTTSConcurrency() {
