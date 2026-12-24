@@ -95,11 +95,12 @@ async function verifyViewport(browser, environment, viewport) {
     assert.strictEqual(await readyCard.getAttribute('data-downloaded'), '1');
     assert.match(await readyCard.locator('[data-offline-status]').innerText(), /^Downloaded$/);
     assert.strictEqual(await partialCard.getAttribute('data-downloaded'), '0');
-    assert.match(await partialCard.locator('[data-offline-status]').innerText(), /Partial 1\/3.*Continue/);
+    assert.match(await partialCard.locator('[data-offline-status]').innerText(), /Download the rest/);
 
     await chooseScope(page, viewport, 'downloaded');
     assert.strictEqual(await readyCard.isVisible(), true, `${viewport.name}: ready download missing from Downloaded`);
-    assert.strictEqual(await partialCard.isVisible(), false, `${viewport.name}: incomplete download shown as Downloaded`);
+    assert.strictEqual(await partialCard.isVisible(), true, `${viewport.name}: a partly saved book is missing from Downloaded`);
+    assert.match(await partialCard.locator('.book-status').textContent(), /1\/3 saved|offline/, `${viewport.name}: a partly saved book does not say so`);
     await chooseScope(page, viewport, 'all');
     assert.strictEqual(await visibleBookCount(page), initialCount, `${viewport.name}: Shared Library did not restore all cards`);
     await page.waitForTimeout(400);
@@ -108,7 +109,7 @@ async function verifyViewport(browser, environment, viewport) {
       await page.locator('#view-toggle-btn').click();
       assert.strictEqual(await readyCard.locator('[data-offline-status]').isVisible(), true);
       assert.strictEqual(await partialCard.locator('[data-offline-status]').isVisible(), true);
-      assert.match(await partialCard.locator('[data-offline-status]').innerText(), /Partial 1\/3.*Continue/);
+      assert.match(await partialCard.locator('[data-offline-status]').innerText(), /Download the rest/);
       await page.waitForTimeout(400);
     }
 

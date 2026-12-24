@@ -2,27 +2,29 @@
  * Transfers: a full title, or the rolling window around the chapter in play.
  */
 
-import { API_BASE, apiSend, serverNow } from '../api.js';
+import { API_BASE, apiSend, serverNow, withRequestDeadline } from '../api.js';
 import { confirmSheet } from '../ui/confirm.js';
 import { showToast } from '../ui/toast.js';
 import {
   canReuseChapter, contentIdentityFromHeaders, downloadAbortError, downloadAndVerifyChapter,
-  dropChangedChapters, fetchDownloadResponse, fetchTransferManifest, getChapterAudioStatus,
+  dropChangedChapters, fetchDownloadResponse, fetchTransferManifest, getChapterAudioStatus, isStorageFullError,
   prepareChapter, preparedChapterCount, storedChapterMatches, storeVerifiedChapter,
   throwIfDownloadAborted, waitingStateForTransfer
 } from './offline-chapter-audio.mjs';
+import { mediaActivity } from './offline-media.mjs';
 import { probeOfflinePlaybackRoute } from './offline-playback.mjs';
 import {
-  carryTransferRetry, clearTransferRetry, preparationEntry, prepareBookForOffline,
+  carryTransferRetry, clearTransferRetry, hasNewPreparedWork, preparationEntry, prepareBookForOffline,
   schedulePreparationPoll, scheduleTransferRetry, transientTransferError
 } from './offline-preparation.mjs';
 import { session } from './offline-session.mjs';
 import {
-  getOfflineManifest, hasCachedChapter, OFFLINE_AUDIO_CACHE, OFFLINE_MANIFEST_VERSION,
+  changeDownloadIntent, getOfflineManifest, hasCachedChapter, OFFLINE_AUDIO_CACHE, OFFLINE_MANIFEST_VERSION,
   OFFLINE_TITLE_CACHE, offlineAudioRequest, offlineCacheName, offlineDownloadsSupported,
-  offlineEntryForBook, offlineState, offlineTitleRequest, persistWorkingEntry, saveOfflineManifest
+  offlineEntryForBook, offlineState, offlineTitleRequest, persistWorkingEntry, saveOfflineManifest,
+  storageStopKey
 } from './offline-store.mjs';
-import { offlineEntryLayoutStale, offlineTitleData, reusableChapterEntries } from './offline-titles.mjs';
+import { listeningChapter, offlineEntryLayoutStale, offlineTitleData, reusableChapterEntries } from './offline-titles.mjs';
 import { renderOfflineManager, renderOfflineState, verifyOfflineEntry } from './offline-upkeep.mjs';
 import { holdDownloadWakeLock, releaseDownloadWakeLock } from './offline-wake-lock.mjs';
 import { certifyOfflineWorkerController, loadOfflineDevice, offlineWorkerControllerState } from './offline-worker.mjs';
@@ -33,6 +35,16 @@ const FULL_DOWNLOAD_CONCURRENCY = 2;
 // Lock when its page dies, so a killed download never strands the next launch.
 const OFFLINE_DOWNLOAD_LOCK = 'xandrio-offline-cache-download';
 const DESCRIPTOR_REFRESH_LIMIT = 2;
+// The record of saved chapters is one localStorage value for every book. A
+// chapter saved but not yet recorded is found again and proven, not lost.
+const RECORD_INTERVAL_MS = 2000;
+const RECORD_CHAPTERS = 8;
+// Left free on the device beyond what the book itself needs.
+const STORAGE_RESERVE_BYTES = 20 * 1024 * 1024;
+const STORAGE_RESERVE_SHARE = 0.1;
+const COVER_TIMEOUT_MS = 20_000;
+const STREAM_PRIORITY_CHECK_MS = 1000;
+const STREAM_PRIORITY_MAX_MS = 60 * 1000;
 let activeDownloadActivity = null;
 
 function emitDownloadActivity(activity = activeDownloadActivity) {
@@ -165,9 +177,13 @@ export async function prepareAndDownloadBookForOffline(book, chapters, options =
   }
   const ready = await prepareBookForOffline(book, chapters, { showReadyToast: false, autoResume: true });
   // Chapters are saved as each one is prepared, so a running preparation is
-  // not a reason to wait. Errors, capacity, pauses and cancellation are.
+  // not a reason to wait. Capacity, pauses and cancellation are, and so is a
+  // server that gave up with nothing prepared.
   const entry = offlineEntryForBook(book.id);
-  if (!ready && !(entry?.autoResume && ['preparing', 'preparation-waiting'].includes(offlineState(entry)))) {
+  const state = offlineState(entry);
+  const worthATry = ['preparing', 'preparation-waiting'].includes(state) ||
+    (state === 'preparation-error' && entry?.preparedChapters > 0 && hasNewPreparedWork(entry));
+  if (!ready && !(entry?.autoResume && worthATry)) {
     await notificationReady;
     return false;
   }
@@ -191,12 +207,7 @@ async function startBlockOfflineDownload(book, chapters, options = {}) {
     autoResume: true,
     storageBackend: 'idb'
   };
-  // Persistence is advisory. Do not let a stuck browser prompt retain the
-  // user-owned transfer for more than three seconds.
-  void Promise.race([
-    requestPersistentOfflineStorage(),
-    new Promise(resolve => setTimeout(() => resolve(false), 3000))
-  ]).catch(() => false);
+  void requestPersistentOfflineStorage();
   void cacheOfflineCover(book).catch(error => {
     console.warn('Offline cover could not be cached:', error);
     showToast('The cover could not be saved offline. Audio download continues.', 'error');
@@ -213,7 +224,16 @@ async function startBlockOfflineDownload(book, chapters, options = {}) {
   };
 }
 
-async function requestPersistentOfflineStorage() {
+// Persistence is advisory: a browser prompt nobody answers must not hold up
+// the download for more than three seconds.
+function requestPersistentOfflineStorage() {
+  return Promise.race([
+    askForPersistentStorage(),
+    new Promise(resolve => setTimeout(() => resolve(false), 3000))
+  ]);
+}
+
+async function askForPersistentStorage() {
   const storage = navigator.storage;
   if (!storage?.persist) return false;
   try {
@@ -262,31 +282,70 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
   if (blockDownload.handled) return blockDownload.completion;
   if (session.downloadAbort) {
     if (options.requireIntent) return false;
+    // Already on its way, perhaps by itself: asking again does not stop it.
     if (String(session.downloadBookId) === String(book.id)) {
-      session.downloadAbort.abort();
-    } else {
-      showToast('Another book is already downloading', 'error');
+      await session.downloadCompletion;
+      return offlineState(offlineEntryForBook(book.id)) === 'ready';
     }
+    showToast('Another book is already downloading', 'error');
     return false;
   }
+  // Held from the first request on, so that cancelling, removing or changing
+  // accounts reaches a download that is still finding out what there is to do.
+  const controller = new AbortController();
+  let settle;
+  const completion = new Promise(resolve => { settle = resolve; });
+  Object.assign(session, { downloadAbort: controller, downloadBookId: book.id, downloadCompletion: completion });
+  if (!options.requireIntent) changeDownloadIntent(book.id);
+  const run = { transferring: false };
+  try {
+    return await transferBook(book, chapters, options, controller.signal, run);
+  } catch (error) {
+    if (controller.signal.aborted) return false;
+    throw error;
+  } finally {
+    settle();
+    Object.assign(session, { downloadAbort: null, downloadBookId: '', downloadCompletion: null });
+    if (run.transferring) {
+      if (session.deviceActivities.size === 0) await releaseDownloadWakeLock();
+      clearDownloadActivity();
+      if (options.showOverlay === true) session.app.hideAudioLoading?.();
+      renderOfflineState();
+    }
+    schedulePreparationPoll();
+  }
+}
+
+/** A cancel does not wait for an answer that is no longer wanted. */
+function unlessAborted(signal, work) {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(downloadAbortError());
+    if (signal.aborted) stop();
+    signal.addEventListener('abort', stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
+async function transferBook(book, chapters, options, signal, run) {
   // An automatic pass that cannot read the descriptor keeps its title
   // pollable and retries on the bounded backoff instead of every poll.
   const deferAutomaticPass = error => {
     const entry = offlineEntryForBook(book.id);
-    if (!options.requireIntent || !entry || !transientTransferError(error)) return;
+    if (signal.aborted || !options.requireIntent || !entry || !transientTransferError(error)) return;
     scheduleTransferRetry(entry);
     try { persistWorkingEntry(book.id, entry); } catch {}
   };
   let transfer;
   try {
-    transfer = await fetchTransferManifest(book.id);
+    transfer = await unlessAborted(signal, fetchTransferManifest(book.id));
   } catch (error) {
-    if (!options.requireIntent) showToast('Could not check this book’s audio. Try again.', 'error');
+    if (!options.requireIntent && !signal.aborted) showToast('Could not check this book’s audio. Try again.', 'error');
     deferAutomaticPass(error);
     return false;
   }
+  if (signal.aborted) return false;
   if (options.requireIntent && !offlineEntryForBook(book.id)?.autoResume) return false;
-  if (session.downloadAbort) return false;
+  chapters = withServerEmpties(chapters, transfer);
   if (transfer.chapters.length !== chapters.length) {
     const changed = offlineEntryForBook(book.id);
     if (changed && options.requireIntent) {
@@ -305,18 +364,20 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
     ['not-requested', 'paused'].includes(transfer.state);
   if (repairNeeded || restartStopped) {
     if (repairNeeded) {
-      await apiSend('POST', `/api/offline/preparation/${encodeURIComponent(book.id)}`).catch(() => null);
-    } else if (!await prepareBookForOffline(book, chapters, { showReadyToast: false, autoResume: true }).catch(() => false)) {
+      await apiSend('POST', `/api/offline/preparation/${encodeURIComponent(book.id)}`, null, { timeoutMs: 60_000 }).catch(() => null);
+    } else if (!await unlessAborted(signal, prepareBookForOffline(book, chapters, { showReadyToast: false, autoResume: true }).catch(() => false))) {
       const entry = offlineEntryForBook(book.id);
       if (!entry?.autoResume) return false;
     }
+    if (signal.aborted) return false;
     try {
-      transfer = await fetchTransferManifest(book.id);
+      transfer = await unlessAborted(signal, fetchTransferManifest(book.id));
     } catch (error) {
       deferAutomaticPass(error);
       return false;
     }
-    if (session.downloadAbort) return false;
+    if (signal.aborted) return false;
+    chapters = withServerEmpties(chapters, transfer);
   }
   const existing = offlineEntryForBook(book.id);
   const hasWork = transfer.chapters.some((descriptor, index) =>
@@ -336,6 +397,7 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
       packageVariantKey: transfer.packageVariantKey || existing?.packageVariantKey || '',
       preparedChapters: prepared,
       transferCheckedPrepared: prepared,
+      transferCheckedRevision: existing?.serverRevision || '',
       progressPercent: Math.min(99, Math.round((prepared / Math.max(1, chapters.length)) * 100)),
       progressPhase: 'Preparing audio',
       autoResume: options.requireIntent ? existing?.autoResume === true : true,
@@ -379,11 +441,7 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
       confirmLabel: 'Start download',
       danger: false
     });
-    if (!confirmed) return false;
-    if (session.downloadAbort) {
-      showToast('Another book is already downloading', 'error');
-      return false;
-    }
+    if (!confirmed || signal.aborted) return false;
   }
   // Downloads are background activity. Callers may explicitly request the
   // legacy blocking overlay, but the normal surface is the Activity pane.
@@ -401,14 +459,47 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
   working.preparedChapters = preparedChapterCount(transfer);
   carryTransferRetry(working, existing);
   const droppedAtStart = dropChangedChapters(working, transfer);
+  const shortfall = await unlessAborted(signal, storageShortfall(working, transfer));
+  if (signal.aborted) return false;
+  if (shortfall) {
+    markStorageFull(working, shortfall.needed);
+    try { persistWorkingEntry(book.id, working); } catch {}
+    await deleteDroppedChapters(book.id, droppedAtStart);
+    showToast(`Not enough space on this device. This book needs ${megabytes(shortfall.needed)} more; ${megabytes(shortfall.free)} is free.`, 'error');
+    return false;
+  }
+  run.transferring = true;
   const reportProgress = downloadProgressTracker(book, chapters, working, showOverlay);
-  session.downloadAbort = new AbortController();
-  session.downloadBookId = book.id;
-  let resolveDownloadCompletion;
-  session.downloadCompletion = new Promise(resolve => { resolveDownloadCompletion = resolve; });
-  const signal = session.downloadAbort.signal;
   let completed = false;
   let releaseLock = null;
+  let recordedAt = 0;
+  let unrecorded = 0;
+  let recordTimer = null;
+  const recordChapters = ({ force = false } = {}) => {
+    if (unrecorded === 0) return;
+    const wait = recordedAt + RECORD_INTERVAL_MS - Date.now();
+    if (!force && unrecorded < RECORD_CHAPTERS && wait > 0) {
+      recordTimer ||= setTimeout(recordQuietly, wait);
+      return;
+    }
+    clearTimeout(recordTimer);
+    recordTimer = null;
+    // Removed while a chapter was on its way: it stays removed.
+    if (!offlineEntryForBook(book.id)) throw downloadAbortError();
+    persistWorkingEntry(book.id, working);
+    unrecorded = 0;
+    recordedAt = Date.now();
+  };
+  // Removed or full: the transfer itself reports that at its next chapter.
+  const recordQuietly = () => {
+    recordTimer = null;
+    if (signal.aborted) return;
+    try { recordChapters({ force: true }); } catch {}
+  };
+  const recordBeforeLeaving = () => {
+    if (document.hidden) recordQuietly();
+  };
+  document.addEventListener?.('visibilitychange', recordBeforeLeaving);
   try {
     releaseLock = await acquireOfflineDownloadLock().catch(() => () => {});
     if (!releaseLock) {
@@ -470,7 +561,7 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
         evicted = true;
       }
       if (evicted) persistWorkingEntry(book.id, working);
-      const candidates = transfer.chapters
+      const candidates = fromListener(transfer.chapters, listeningChapter(book.id, working))
         .filter(descriptor =>
           descriptor.state === 'ready' &&
           !chapters[descriptor.index]?.empty &&
@@ -482,10 +573,14 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
       }
       let nextCandidate = 0;
       let firstError = null;
-      const worker = async () => {
+      const worker = async (_, slot) => {
+        // Every worker ends by returning, so none is still writing when the
+        // download gives up its place.
         while (!firstError && nextCandidate < candidates.length) {
-          const chapterIndex = candidates[nextCandidate++];
           try {
+            await yieldToStreaming(slot, signal, () => firstError || nextCandidate >= candidates.length);
+            if (firstError || nextCandidate >= candidates.length) return;
+            const chapterIndex = candidates[nextCandidate++];
             await processFullDownloadChapter({
               book,
               descriptor: transfer.chapters[chapterIndex],
@@ -494,13 +589,16 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
               signal,
               reportProgress
             });
+            unrecorded += 1;
+            recordChapters();
           } catch (error) {
             firstError ||= error;
           }
         }
       };
       const workerCount = Math.min(FULL_DOWNLOAD_CONCURRENCY, candidates.length);
-      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      await Promise.all(Array.from({ length: workerCount }, worker));
+      if (!signal.aborted && !isStorageFullError(firstError)) recordChapters({ force: true });
       if (firstError?.code === 'DESCRIPTOR_CHANGED' && descriptorRefreshes < DESCRIPTOR_REFRESH_LIMIT && !signal.aborted) {
         descriptorRefreshes += 1;
       } else if (firstError) {
@@ -512,8 +610,10 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
       }
       // Preparation continues on the server. Pick up chapters that became
       // ready (or changed) while this batch transferred.
-      transfer = await fetchTransferManifest(book.id);
+      transfer = await unlessAborted(signal, fetchTransferManifest(book.id));
       throwIfDownloadAborted(signal);
+      chapters = withServerEmpties(chapters, transfer);
+      working.titleData = offlineTitleData(book, chapters);
       if (transfer.chapters.length !== chapters.length) {
         throw Object.assign(
           new Error('This book changed on the server. Open it and download again.'),
@@ -538,6 +638,7 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
       Object.assign(working, {
         preparedChapters: prepared,
         transferCheckedPrepared: prepared,
+        transferCheckedRevision: existing?.serverRevision || '',
         progressPercent: Math.min(99, Math.round((prepared / Math.max(1, chapters.length)) * 100)),
         progressPhase: 'Preparing audio',
         state: waitingStateForTransfer(transfer),
@@ -555,7 +656,11 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
 
     clearTransferRetry(working);
     reportProgress(-1, 0, 'Verifying download');
-    await cacheOfflineCover(book, signal);
+    // A book without its cover still plays; a missing picture is not a
+    // failed download.
+    await cacheOfflineCover(book, signal).catch(error => {
+      if (!signal.aborted) console.warn('Offline cover could not be cached:', error);
+    });
     if (signal.aborted) throw new Error('Download cancelled');
     if (!await verifyOfflineEntry(cache, working)) {
       throw Object.assign(new Error('Offline audio verification failed'), { code: 'VERIFICATION_FAILED' });
@@ -574,6 +679,7 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
         probeChapter,
         working.chapterEntries[probeChapter]?.size
       );
+    throwIfDownloadAborted(signal);
     working.autoResume = false;
     working.progressPercent = 100;
     working.preparedChapters = chapters.length;
@@ -591,7 +697,9 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
   } catch (err) {
     const cancelled = err?.name === 'AbortError' || err?.message === 'Download cancelled';
     const transient = !cancelled && transientTransferError(err);
-    if (transient) {
+    if (isStorageFullError(err)) {
+      markStorageFull(working, missingBytes(working, transfer));
+    } else if (transient) {
       // A network blip or a 5xx is not a failed download. Keep the verified
       // chapters, stay pollable while preparation runs, and retry on the
       // bounded backoff.
@@ -607,21 +715,88 @@ export async function downloadBookForOffline(book, chapters, options = {}) {
     try {
       // A title removed while its chapter was in flight stays removed.
       if (offlineEntryForBook(book.id)) persistWorkingEntry(book.id, working);
-    } catch {}
-    if (!(transient && options.requireIntent)) showToast(err.message || 'Offline download failed', 'error');
+    } catch {
+      stopWithoutRoom(book.id, working);
+    }
+    if (isStorageFullError(err)) {
+      showToast(`This device is full. Free ${megabytes(working.storageNeededBytes)}, then try again.`, 'error');
+    } else if (!(transient && options.requireIntent)) showToast(err.message || 'Offline download failed', 'error');
   } finally {
+    document.removeEventListener?.('visibilitychange', recordBeforeLeaving);
+    clearTimeout(recordTimer);
     releaseLock?.();
-    resolveDownloadCompletion();
-    session.downloadAbort = null;
-    session.downloadBookId = '';
-    session.downloadCompletion = null;
-    if (session.deviceActivities.size === 0) await releaseDownloadWakeLock();
-    clearDownloadActivity();
-    if (showOverlay) session.app.hideAudioLoading?.();
-    renderOfflineState();
-    schedulePreparationPoll();
   }
   return completed;
+}
+
+// A chapter with nothing to narrate has no audio. Only the server can tell,
+// both ways: it knows what the narrator would say now.
+function withServerEmpties(chapters, transfer) {
+  const isEmpty = index => transfer.chapters[index]?.state === 'empty';
+  if (chapters.every((chapter, index) => Boolean(chapter?.empty) === isEmpty(index))) return chapters;
+  return chapters.map((chapter, index) => ({ ...chapter, empty: isEmpty(index) }));
+}
+
+/**
+ * Not even the record of saved chapters fits. Stop on the last one that did;
+ * what was saved since is found again and proven. If that cannot be written
+ * either, this page remembers to stop.
+ */
+function stopWithoutRoom(bookId, working) {
+  const needed = Number(working.storageNeededBytes) || 0;
+  session.storageStops.set(storageStopKey(bookId), needed);
+  try {
+    const { transferRetryAt, transferRetryAttempts, ...recorded } = offlineEntryForBook(bookId);
+    persistWorkingEntry(bookId, { ...recorded, state: 'incomplete', problem: 'storage', storageNeededBytes: needed, autoResume: false });
+  } catch {}
+}
+
+/** The listener's chapter, then on to the end, then the start. */
+function fromListener(descriptors, start) {
+  return [...descriptors.slice(start), ...descriptors.slice(0, start)];
+}
+
+function missingBytes(entry, transfer) {
+  return (transfer?.chapters || []).reduce((sum, descriptor) =>
+    descriptor.state === 'ready' && !storedChapterMatches(entry.chapterEntries[descriptor.index], descriptor)
+      ? sum + descriptor.size : sum, 0);
+}
+
+/** { needed, free } when the prepared chapters cannot fit, else null. */
+async function storageShortfall(entry, transfer) {
+  const estimate = await navigator.storage?.estimate?.().catch(() => null);
+  const quota = Number(estimate?.quota);
+  const usage = Number(estimate?.usage);
+  if (!(quota > 0) || !Number.isFinite(usage)) return null;
+  const free = Math.max(0, quota - usage);
+  const missing = missingBytes(entry, transfer);
+  const needed = missing + Math.min(STORAGE_RESERVE_BYTES, Math.round(missing * STORAGE_RESERVE_SHARE));
+  return missing > 0 && needed > free ? { needed, free } : null;
+}
+
+function markStorageFull(entry, needed) {
+  Object.assign(entry, {
+    state: 'incomplete', problem: 'storage', storageNeededBytes: Math.max(0, needed),
+    autoResume: false, progressPhase: 'Device is full'
+  });
+}
+
+function megabytes(bytes) {
+  return `${Math.max(1, Math.round((Number(bytes) || 0) / 1024 / 1024))} MB`;
+}
+
+/**
+ * Streamed audio comes first. The second slot waits while it plays, and the
+ * first while it is short of audio, for a minute at most.
+ */
+async function yieldToStreaming(slot, signal, finished) {
+  const since = Date.now();
+  while (!finished()) {
+    throwIfDownloadAborted(signal);
+    const { streaming, buffering } = mediaActivity();
+    if (slot > 0 ? !streaming : !buffering || Date.now() - since > STREAM_PRIORITY_MAX_MS) return;
+    await new Promise(resolve => setTimeout(resolve, STREAM_PRIORITY_CHECK_MS));
+  }
 }
 
 async function deleteDroppedChapters(bookId, indexes) {
@@ -661,7 +836,6 @@ async function processFullDownloadChapter({
   );
   reportProgress(chapterIndex, 1, 'Downloading');
   if (!offlineEntryForBook(book.id)) throw downloadAbortError();
-  persistWorkingEntry(book.id, working);
 }
 
 export async function ensureRollingOfflineWindow(book, chapters, chapterIndex, options = {}) {
@@ -813,6 +987,9 @@ function createWorkingEntry(book, chapters, existing, voiceLabel) {
     bytes: canReuseExisting ? (Number(existing?.bytes) || 0) : 0,
     downloadedAt: existing?.downloadedAt || null,
     downloadStartedAt: new Date(serverNow()).toISOString(),
+    startChapter: listeningChapter(book.id, existing),
+    serverRevision: existing?.serverRevision || '',
+    failedChapters: existing?.failedChapters || [],
     progressPercent: 0,
     progressPhase: 'Starting',
     autoResume: true,
@@ -825,12 +1002,15 @@ function createWorkingEntry(book, chapters, existing, voiceLabel) {
 async function cacheOfflineCover(book, signal) {
   if (!book?.hasCover) return true;
   const request = offlineTitleRequest(book.id);
-  const response = await fetchDownloadResponse(request, signal, 'Could not save this title’s cover for offline use');
-  if (!String(response.headers.get('Content-Type') || '').toLowerCase().startsWith('image/')) {
-    throw new Error('Could not save this title’s cover for offline use');
-  }
-  const cache = await caches.open(offlineCacheName(OFFLINE_TITLE_CACHE));
-  await cache.put(request, response);
-  if (!await cache.match(request)) throw new Error('Offline cover verification failed');
-  return true;
+  const cacheName = offlineCacheName(OFFLINE_TITLE_CACHE);
+  return withRequestDeadline({ timeoutMs: COVER_TIMEOUT_MS, signal }, async deadline => {
+    const response = await fetchDownloadResponse(request, deadline, 'Could not save this title’s cover for offline use');
+    if (!String(response.headers.get('Content-Type') || '').toLowerCase().startsWith('image/')) {
+      throw new Error('Could not save this title’s cover for offline use');
+    }
+    const cache = await caches.open(cacheName);
+    await cache.put(request, response);
+    if (!await cache.match(request)) throw new Error('Offline cover verification failed');
+    return true;
+  });
 }

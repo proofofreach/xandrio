@@ -20,6 +20,7 @@ without synthesis. See engine_idle.py.
 """
 
 import asyncio
+import copy
 import io
 import logging
 import os
@@ -27,6 +28,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from functools import lru_cache
 
 import engine_idle
 import kokoro_fast
@@ -155,6 +157,7 @@ class TTSRequest(BaseModel):
     voice: str = "af_heart"
     language: str = "en"
     format: str = "wav"
+    require_cuda_repo: str | None = None
 
 
 class WarmRequest(BaseModel):
@@ -185,6 +188,7 @@ def health():
         # audio, and lib/kokoro-tuning.js scopes the cache by it.
         "model": REPO_ID,
         "repoId": REPO_ID,
+        "acceleratedProtocol": 1,
         "loadedLanguages": sorted(pipelines.keys()),
         "preloadLanguages": PRELOAD_LANGS,
         "preloadVoices": PRELOAD_VOICES,
@@ -282,6 +286,55 @@ def _encode_audio(audio: np.ndarray, audio_format: str) -> tuple[bytes, str]:
     return buf.getvalue(), "audio/wav"
 
 
+@lru_cache(maxsize=1)
+def _device_voice(pipeline, voice: str):
+    # A full book normally uses one voice. Keep only that pack on the GPU.
+    return pipeline.load_voice(voice).to(pipeline.model.device)
+
+
+def _render_cuda(pipeline, text: str, voice: str) -> np.ndarray:
+    """Batch transfers, keeping Kokoro 0.9.4's per-segment duration and style.
+
+    KModel.forward copies audio and timestamp data to the host at every
+    sentence. We need only audio. The quiet pipeline runs exactly the same
+    G2P and splits, then we transfer all token IDs and all PCM once each.
+    """
+    import torch
+
+    model = pipeline.model
+    quiet = copy.copy(pipeline)
+    quiet.model = None
+    segments = []
+    tokens = []
+    with torch.inference_mode():
+        pack = _device_voice(pipeline, voice)
+        for result in quiet(text):
+            ps = result.phonemes
+            start = len(tokens)
+            tokens.append(0)
+            tokens.extend(t for t in map(model.vocab.get, ps) if t is not None)
+            tokens.append(0)
+            if len(tokens) - start > model.context_length:
+                raise ValueError("Kokoro context exceeded")
+            segments.append((start, len(tokens), len(ps) - 1))
+        if not segments:
+            return np.empty(0, dtype=np.float32)
+        ids = torch.tensor(tokens, device=model.device, dtype=torch.long)
+        audio = []
+        for start, end, style in segments:
+            pcm, _ = model.forward_with_tokens(ids[None, start:end], pack[style], 1)
+            audio.append(pcm.reshape(-1))
+        return torch.cat(audio).float().cpu().numpy()
+
+
+def _cuda_inference(text: str, voice: str, language: str):
+    with _inference_lock:
+        pipeline = _get_pipeline(_pipeline_language(language, voice))
+        if pipeline.model.device.type != "cuda":
+            raise RuntimeError("CUDA required for accelerated synthesis")
+        return _render_cuda(pipeline, text, voice)
+
+
 def _run_inference(text: str, voice: str, language: str, audio_format: str) -> tuple[bytes, str]:
     started = time.perf_counter()
     with _inference_lock:
@@ -311,16 +364,25 @@ async def synthesize(req: TTSRequest):
     if not req.text.strip():
         raise HTTPException(400, "Empty text")
 
+    accelerated = req.require_cuda_repo is not None
+    if accelerated and (req.require_cuda_repo != REPO_ID or
+                        shared_model is None or shared_model.device.type != "cuda"):
+        raise HTTPException(409, "Requested CUDA model unavailable")
     try:
         with idle_clock.busy():
-            audio_bytes, media_type = await asyncio.get_running_loop().run_in_executor(
-                _inference_executor,
-                _run_inference,
-                req.text,
-                req.voice,
-                req.language,
-                req.format,
-            )
+            loop = asyncio.get_running_loop()
+            if accelerated:
+                pcm = await loop.run_in_executor(
+                    _inference_executor, _cuda_inference, req.text, req.voice, req.language
+                )
+                if not pcm.size:
+                    raise ValueError("No audio generated")
+                # Encode on the host while the next request runs on the GPU.
+                audio_bytes, media_type = await asyncio.to_thread(_encode_audio, pcm, req.format)
+            else:
+                audio_bytes, media_type = await loop.run_in_executor(
+                    _inference_executor, _run_inference, req.text, req.voice, req.language, req.format
+                )
     except ValueError as err:
         raise HTTPException(400, str(err)) from err
     except Exception as err:
@@ -330,7 +392,8 @@ async def synthesize(req: TTSRequest):
     if not audio_bytes:
         raise HTTPException(500, "No audio generated")
 
-    return Response(content=audio_bytes, media_type=media_type)
+    headers = {"X-Xandrio-Device": "cuda"} if accelerated else {}
+    return Response(content=audio_bytes, media_type=media_type, headers=headers)
 
 
 if __name__ == "__main__":

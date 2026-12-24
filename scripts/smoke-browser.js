@@ -1110,7 +1110,9 @@ async function verifyLibraryActions(page) {
       const { getOfflineStorageScopeId } = await import('/js/api.js');
       const id = document.querySelector('[data-offline-status]').dataset.offlineStatus;
       const entry = { bookId: id, mode: 'full', state: 'preparing', chapters: 20,
-        preparedChapters: 3, chapterEntries: [], manifestVersion: 3 };
+        preparedChapters: 4, manifestVersion: 3, packageBitrateKbps: 48,
+        // Three saved chapters of ten minutes each.
+        chapterEntries: Array.from({ length: 20 }, (_, index) => index < 3 ? { size: 3_600_000 } : null) };
       localStorage.setItem(`xandrio_offline_books:${getOfflineStorageScopeId()}`, JSON.stringify({ [id]: entry }));
       document.dispatchEvent(new CustomEvent('xandrio:offlinechange'));
     });
@@ -1119,7 +1121,7 @@ async function verifyLibraryActions(page) {
     const rowWords = width < 760
       ? await row.locator('.book-status').innerText()
       : await status.innerText();
-    if (!rowWords.includes(width < 760 ? 'Preparing 15%' : '15%') ||
+    if (!/30m offline/.test(rowWords) ||
         await status.locator('[data-download-book]').count() !== 0 ||
         await status.locator('.offline-ring[style*="--pct:15"]').count() !== 1 ||
         !await page.getByRole('menuitem', { name: 'Cancel download', exact: true }).isVisible() ||
@@ -1761,7 +1763,8 @@ async function verifyRealServiceWorkerOffline(browser) {
     }
     await page.click('[data-download-book="smoke-offline"]');
     try {
-      await page.waitForSelector('#audio-activity-sheet.active', { state: 'visible' });
+      // Progress shows on the book itself; no sheet opens by itself.
+      await page.waitForSelector('[data-offline-status="smoke-offline"] :is(.offline-btn--ring, .offline-btn--check):visible');
     } catch {
       const state = await page.evaluate(async () => ({
         writerFlag: localStorage.getItem('xandrio_offline_block_writer_v1'),
@@ -1776,13 +1779,10 @@ async function verifyRealServiceWorkerOffline(browser) {
         activity: document.getElementById('audio-activity-list')?.textContent?.trim() || '',
         toast: document.querySelector('.toast, [role="status"]')?.textContent?.trim() || ''
       }));
-      throw new Error(`Device download did not open Activity: ${JSON.stringify(state)}; preparationRequested=${fixture.offlinePreparationRequested()}; requests=${offlineRequests.join(' | ')}; console=${browserLogs.join(' | ')}; pageErrors=${pageErrors.join(' | ')}`);
+      throw new Error(`Device download did not show on its book: ${JSON.stringify(state)}; preparationRequested=${fixture.offlinePreparationRequested()}; requests=${offlineRequests.join(' | ')}; console=${browserLogs.join(' | ')}; pageErrors=${pageErrors.join(' | ')}`);
     }
-    if (!await page.getByRole('progressbar', { name: 'Download progress' }).isVisible()) {
-      throw new Error('Device download did not reveal visible progress');
-    }
-    if (!fixture.offlinePreparationRequested()) {
-      throw new Error('Device download bypassed durable server-side audio preparation');
+    if (await page.locator('#audio-activity-sheet.active').count() !== 0) {
+      throw new Error('Device download opened the Activity sheet by itself');
     }
     if (await page.evaluate(() => location.hash) !== '#/library') {
       throw new Error('Library download navigated away from the library');
@@ -1801,6 +1801,9 @@ async function verifyRealServiceWorkerOffline(browser) {
         XandrioOfflineStore.createStore().listTitles('default')
       );
       throw new Error(`Device download did not finish: titles=${JSON.stringify(manifest)}; pageErrors=${pageErrors.join(' | ')}`);
+    }
+    if (!fixture.offlinePreparationRequested()) {
+      throw new Error('Device download bypassed durable server-side audio preparation');
     }
     await page.waitForFunction(() =>
       Array.from(document.querySelectorAll('[data-book-id="smoke-offline"]'))

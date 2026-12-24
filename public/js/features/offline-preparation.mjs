@@ -5,14 +5,16 @@
 
 import { apiSend } from '../api.js';
 import { showToast } from '../ui/toast.js';
+import { canTransferNow, mediaActivity } from './offline-media.mjs';
 import { isTransientDownloadError } from './offline-chapter-audio.mjs';
 import { downloadBookForOffline } from './offline-download.mjs';
 import { session } from './offline-session.mjs';
 import {
-  getOfflineManifest, hasCachedChapter, OFFLINE_MANIFEST_VERSION, offlineDownloadsSupported,
+  changeDownloadIntent, downloadIntent, getOfflineManifest, hasCachedChapter, OFFLINE_MANIFEST_VERSION,
+  offlineDownloadsSupported, storageStopKey,
   offlineEntryForBook, offlineState, persistWorkingEntry, saveOfflineManifest, validTitleData
 } from './offline-store.mjs';
-import { offlineTitleData, reusableChapterEntries } from './offline-titles.mjs';
+import { listeningChapter, offlineTitleData, reusableChapterEntries } from './offline-titles.mjs';
 
 // Whole-book preparation takes hours. Its status poll started at 5 seconds,
 // which measured ~440 requests in 37 minutes for one phone. Check every 15
@@ -21,6 +23,8 @@ import { offlineTitleData, reusableChapterEntries } from './offline-titles.mjs';
 const PREPARATION_POLL_MIN_MS = 15000;
 const PREPARATION_POLL_MAX_MS = 30000;
 const PREPARATION_POLL_BACKOFF = 1.5;
+const STATUS_TIMEOUT_MS = 20_000;
+const REQUEST_TIMEOUT_MS = 60_000;
 // A transfer pass that cannot progress (a network blip, a 5xx, or a server
 // package that needs repair) waits 15 s, then doubles up to 5 minutes. The
 // poll honours this; user-driven triggers (launch, online, foreground) do not.
@@ -28,7 +32,9 @@ const TRANSFER_RETRY_MIN_MS = 15000;
 const TRANSFER_RETRY_MAX_MS = 5 * 60 * 1000;
 let preparationPollTimer = null;
 
-export function preparationEntry(book, chapters, existing = null) {
+export function preparationEntry(book, chapters, previous = null) {
+  // A new request starts without the last one's trouble.
+  const { problem, storageNeededBytes, failedChapters, ...existing } = previous || {};
   const chapterCount = chapters.length;
   const oldEntries = reusableChapterEntries(existing, book);
   return {
@@ -40,6 +46,7 @@ export function preparationEntry(book, chapters, existing = null) {
     titleData: offlineTitleData(book, chapters),
     bytes: Number(existing?.bytes) || 0,
     downloadedAt: existing?.downloadedAt || null,
+    startChapter: listeningChapter(book.id, previous),
     preparationRequestedAt: existing?.preparationRequestedAt || new Date().toISOString(),
     preparedChapters: Number(existing?.preparedChapters) || 0,
     packageBytes: Math.max(0, Number(existing?.packageBytes) || 0),
@@ -106,6 +113,9 @@ function applyPreparationStatus(bookId, status, seed = null, { showReadyToast = 
           : 'Preparing audio',
     manifestVersion: OFFLINE_MANIFEST_VERSION,
     mode: 'full',
+    narrationSecondsLeft: Number.isFinite(status?.narrationSecondsLeft) ? status.narrationSecondsLeft : null,
+    failedChapters: Array.isArray(status?.failedChapters) ? status.failedChapters.filter(Number.isInteger) : [],
+    serverRevision: String(status?.revision || ''),
     state
   };
   saveOfflineManifest(manifest);
@@ -152,7 +162,9 @@ function pollablePreparationEntries(manifest = getOfflineManifest()) {
     (['preparing', 'preparation-waiting'].includes(offlineState(entry)) ||
       (entry.autoResume && offlineState(entry) === 'prepared') ||
       // A scheduled transfer retry keeps the poll alive to run it.
-      (entry.autoResume && Number(entry.transferRetryAt) > 0))
+      (entry.autoResume && Number(entry.transferRetryAt) > 0) ||
+      // So do chapters prepared before the server gave up.
+      (entry.autoResume && offlineState(entry) === 'preparation-error' && hasNewPreparedWork(entry)))
   );
 }
 
@@ -209,7 +221,7 @@ export function schedulePreparationPoll(delayMs = null) {
     previousDelayMs: preparationPollDelayMs,
     progressed,
     hidden: Boolean(globalThis.document?.hidden),
-    transferring: Boolean(session.downloadAbort)
+    transferring: Boolean(session.downloadAbort) || mediaActivity().playing
   });
   if (cadence === null) {
     // The next visible check starts at the fast cadence.
@@ -240,7 +252,7 @@ function watchPreparationVisibility() {
   preparationVisibilityWatched = true;
   globalThis.document.addEventListener('visibilitychange', () => {
     if (globalThis.document.hidden) {
-      if (preparationPollTimer !== null && !session.downloadAbort) {
+      if (preparationPollTimer !== null && !session.downloadAbort && !mediaActivity().playing) {
         window.clearTimeout?.(preparationPollTimer);
         preparationPollTimer = null;
       }
@@ -263,6 +275,8 @@ export async function prepareBookForOffline(book, chapters, options = {}) {
   const existing = offlineEntryForBook(id);
   if (offlineState(existing) === 'ready') return true;
   const entry = preparationEntry(book, chapters, existing);
+  changeDownloadIntent(id);
+  const intent = downloadIntent(id);
   if (options.autoResume) {
     entry.autoResume = true;
     persistWorkingEntry(id, entry);
@@ -270,21 +284,23 @@ export async function prepareBookForOffline(book, chapters, options = {}) {
   try {
     const status = await apiSend(
       'POST',
-      `/api/offline/preparation/${encodeURIComponent(id)}`
+      `/api/offline/preparation/${encodeURIComponent(id)}`,
+      { startChapter: entry.startChapter },
+      { timeoutMs: REQUEST_TIMEOUT_MS }
     );
-    if (options.autoResume && !offlineEntryForBook(id)?.autoResume) return false;
+    if (intent !== downloadIntent(id)) return false;
     const ready = applyPreparationStatus(id, status, entry, options);
     if (!ready) {
       showToast(
         status?.state === 'error'
           ? 'Audio preparation needs attention'
-          : 'Audio preparation started',
+          : 'Download started. Chapters are saved as they are narrated.',
         status?.state === 'error' ? 'error' : undefined
       );
     }
     return ready;
   } catch (error) {
-    if (options.autoResume && !offlineEntryForBook(id)?.autoResume) return false;
+    if (intent !== downloadIntent(id)) return false;
     persistWorkingEntry(id, {
       ...entry,
       state: error?.status === 429 ? 'preparation-capacity' : 'preparation-error'
@@ -342,10 +358,15 @@ export async function enableOfflineReadyNotifications() {
 export async function refreshOfflinePreparation(bookId) {
   const id = String(bookId || '');
   if (!id || !navigator.onLine) return false;
+  const intent = downloadIntent(id);
   const status = await apiSend(
     'GET',
-    `/api/offline/preparation/${encodeURIComponent(id)}`
+    `/api/offline/preparation/${encodeURIComponent(id)}`,
+    null,
+    { timeoutMs: STATUS_TIMEOUT_MS }
   );
+  // Cancelled, removed or another account's by now.
+  if (intent !== downloadIntent(id)) return false;
   const existing = offlineEntryForBook(id);
   const seed = existing || (status?.state === 'ready' ? {
     bookId: id,
@@ -391,7 +412,9 @@ export function cancelOfflineDownload(bookId) {
 
 export async function cancelOfflinePreparation(bookId) {
   const id = String(bookId || '');
-  if (!id || !navigator.onLine) return false;
+  if (!id) return false;
+  changeDownloadIntent(id);
+  const intent = downloadIntent(id);
   if (offlineEntryForBook(id)?.storageBackend === 'idb') {
     await session.device?.remove(id);
   }
@@ -407,7 +430,9 @@ export async function cancelOfflinePreparation(bookId) {
     session.downloadAbort.abort();
     await completion;
   }
-  await apiSend('DELETE', `/api/offline/preparation/${encodeURIComponent(id)}`);
+  if (navigator.onLine) await apiSend('DELETE', `/api/offline/preparation/${encodeURIComponent(id)}`, null, { timeoutMs: REQUEST_TIMEOUT_MS });
+  // Asked for again, or another account's by now.
+  if (intent !== downloadIntent(id)) return false;
   const manifest = getOfflineManifest();
   const entry = manifest[id];
   if (entry && [
@@ -418,6 +443,7 @@ export async function cancelOfflinePreparation(bookId) {
     'preparation-capacity',
     'preparation-paused',
     'repairing',
+    'verifying',
     'incomplete'
   ].includes(offlineState(entry))) {
     if (hasCachedChapter(entry)) {
@@ -455,7 +481,7 @@ async function resumeNextOfflineDownload({ respectBackoff = false } = {}) {
   if (
     session.downloadAbort ||
     !navigator.onLine ||
-    document.hidden ||
+    !canTransferNow() ||
     !offlineDownloadsSupported()
   ) {
     return false;
@@ -465,10 +491,12 @@ async function resumeNextOfflineDownload({ respectBackoff = false } = {}) {
       entry?.autoResume === true &&
       entry?.storageBackend !== 'idb' &&
       entry?.mode === 'full' &&
+      !session.storageStops.has(storageStopKey(entry.bookId)) &&
       validTitleData(entry) &&
       (!respectBackoff || !(Number(entry.transferRetryAt) > Date.now())) &&
       (['prepared', 'repairing', 'incomplete'].includes(offlineState(entry)) ||
-        (['preparing', 'preparation-waiting'].includes(offlineState(entry)) && hasNewPreparedWork(entry)))
+        // A server that gave up may still have prepared chapters to fetch.
+        (['preparing', 'preparation-waiting', 'preparation-error'].includes(offlineState(entry)) && hasNewPreparedWork(entry)))
     )
     .sort((left, right) =>
       String(left.downloadStartedAt || '').localeCompare(String(right.downloadStartedAt || ''))
@@ -485,10 +513,12 @@ async function resumeNextOfflineDownload({ respectBackoff = false } = {}) {
  * Has the server prepared something this device has not yet looked at?
  *
  * The status poll is cheap; the per-chapter descriptor is not. A transfer
- * pass records how many chapters the server had prepared when it last ran,
- * and only a higher count, or a different narration package, starts another.
+ * pass records the server's change mark when it last ran, and only another
+ * mark starts another pass. Older servers send none: there a higher count, or
+ * a different narration package, does.
  */
-function hasNewPreparedWork(entry) {
+export function hasNewPreparedWork(entry) {
+  if (entry?.serverRevision) return entry.serverRevision !== entry.transferCheckedRevision;
   const checked = Number(entry?.transferCheckedPrepared);
   if (!Number.isFinite(checked)) return true;
   if (

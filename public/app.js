@@ -15,7 +15,7 @@ import { initPronunciationRepair } from './js/features/pronunciations.js';
 import { initQueueStatus } from './js/features/queue-status.js';
 import { loadClientSettings, getSkipInterval, isSmartRewindEnabled, isRollingOfflineEnabled, isPauseKeepAwakeEnabled } from './js/client-settings.js';
 import { initSystemLanguage } from './js/system-language.js';
-import { initLibrary, loadLibrary, cacheBookMeta, getRecentInProgress, getLibraryBook } from './js/views/library.js';
+import { initLibrary, loadLibrary, cacheBookMeta, getRecentInProgress, getLibraryBook, listeningPlaceFor, bookDownloadAction, runBookDownloadAction } from './js/views/library.js';
 import { initShell, openUploadSection } from './js/ui/shell.js';
 import { initSearch } from './js/views/search.js';
 import { initImportActivity } from './js/features/import-activity.js';
@@ -1320,6 +1320,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     openBook: bookId => openBook(bookId),
     resumeBook,
     getListeningQueueBooks,
+    getDownloadAction: bookDownloadAction,
+    runDownloadAction: runBookDownloadAction,
     getRecentBooks: limit => getRecentInProgress(limit),
     getCurrentBook: () => currentBook,
     getCurrentChapter: () => currentChapter,
@@ -1471,7 +1473,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     getCurrentBook: () => currentBook,
     getChapters: () => chapters,
     showAudioLoading,
-    hideAudioLoading
+    hideAudioLoading,
+    getListeningPlace: listeningPlaceFor
   });
   warmStart = createWarmStart({
     getPlayer: () => chunkedPlayer,
