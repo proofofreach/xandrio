@@ -1,0 +1,35 @@
+# Standalone optional worker. Start on the GPU host with
+# docker compose -f docker-compose.kokoro-cuda.yml up --build -d
+name: xandrio-kokoro-cuda
+services:
+  worker:
+    build:
+      context: .
+      dockerfile: python/Dockerfile.kokoro-cuda
+    gpus: all
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8769:8766"
+    environment:
+      KOKORO_REPO_ID: ${KOKORO_REPO_ID:-hexgrad/Kokoro-82M}
+    volumes:
+      - models:/models
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json, urllib.request
+          with urllib.request.urlopen('http://127.0.0.1:8766/health', timeout=3) as res:
+              state = json.load(res)
+          assert state['ok'] and state['loaded'] and state['device'].startswith('cuda')
+          assert state['acceleratedProtocol'] == 1
+      start_period: 5m
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  models:

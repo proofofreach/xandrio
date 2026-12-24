@@ -98,6 +98,24 @@ function suspectKey(bookId, chapterIndex) {
  *                   from another build, a malformed answer, a transient 5xx.
  *                   Proves nothing, so nothing durable may be concluded.
  */
+const PROBE_TIMEOUT_MS = 5000;
+
+function withinProbeTime(work, late) {
+  let timer;
+  return Promise.race([
+    work,
+    new Promise((resolve, reject) => { timer = setTimeout(() => late(resolve, reject), PROBE_TIMEOUT_MS); })
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function probeBody(response) {
+  try {
+    return await withinProbeTime(response.arrayBuffer().then(buffer => buffer.byteLength), resolve => resolve(-1));
+  } catch {
+    return -1;
+  }
+}
+
 async function readOfflineProbe(bookId, chapterIndex, options = {}) {
   const probe = options.probe || (request => fetch(request, { cache: 'no-store' }));
   // Certification and classification both require the exact worker *before*
@@ -118,10 +136,10 @@ async function readOfflineProbe(bookId, chapterIndex, options = {}) {
 
   let response = null;
   try {
-    response = await probe(new Request(
+    response = await withinProbeTime(probe(new Request(
       blockChapter?.localUrl || offlineAudioRequest(bookId, chapterIndex),
       { headers: { Range: 'bytes=0-1' } }
-    ));
+    )), (_, reject) => reject(new Error('The worker did not answer')));
   } catch {
     return { outcome: 'indeterminate', swVersion: '', contractVersion: 0, reason: 'probe-failed' };
   }
@@ -157,6 +175,9 @@ async function readOfflineProbe(bookId, chapterIndex, options = {}) {
   }
   const range = /^bytes 0-1\/(\d+)$/.exec(response.headers.get('Content-Range') || '');
   if (!range) return { outcome: 'indeterminate', swVersion, contractVersion, reason: 'malformed-range' };
+  // Headers alone do not prove that the stored bytes can be read.
+  const bytes = await probeBody(response);
+  if (bytes !== 2) return { outcome: 'indeterminate', swVersion, contractVersion, reason: 'no-body' };
   return { outcome: 'hit', swVersion, contractVersion, reason: '', totalBytes: Number(range[1]) };
 }
 

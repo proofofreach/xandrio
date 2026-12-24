@@ -5,6 +5,11 @@ hash-checked production locks. They support only CPython 3.12 on Linux x86_64
 with CPU-only PyTorch. The Dockerfiles fail before installation on every other
 target rather than allowing pip to resolve a different graph.
 
+The optional `requirements-kokoro-cuda.txt` targets the same Linux and
+Python versions. It uses PyPI PyTorch with CUDA 13. Its shared dependencies
+match the CPU lock so moving synthesis between machines preserves the text
+and pronunciation pipeline. The standalone image is built on the GPU host.
+
 Jieba ships only as source. Kokoro builds its hash-pinned archive for Mandarin segmentation. All other packages require wheels.
 
 Install a lock exactly as the images do:
@@ -30,6 +35,20 @@ uv pip compile python/requirements-kokoro.in --python 3.12 \
   --python-platform x86_64-unknown-linux-gnu --torch-backend cpu \
   --index-strategy unsafe-best-match --only-binary :all: --no-binary jieba --generate-hashes --emit-index-url \
   --output-file python/requirements-kokoro.txt
+
+# Regenerate the CUDA graph after reviewing the CPU graph.
+shared=$(mktemp)
+resolved=$(mktemp)
+awk '/^[a-zA-Z0-9_.-]+==/ && !/^torch==/ {print $1}' python/requirements-kokoro.txt > "$shared"
+uv pip compile python/requirements-kokoro-cuda.in -c "$shared" --python 3.12 \
+  --python-platform x86_64-unknown-linux-gnu --only-binary :all: --no-binary jieba \
+  --generate-hashes --emit-index-url --no-annotate --no-header \
+  --output-file "$resolved" && {
+  printf '%s\n' '# Fully resolved, hash-checked lock for Linux x86_64 / CPython 3.12.' \
+    '# Generated from python/requirements-kokoro-cuda.in; see python/LOCKING.md.'
+  cat "$resolved"
+} > python/requirements-kokoro-cuda.txt
+rm "$shared" "$resolved"
 
 uv pip compile python/requirements-chatterbox.in --override python/overrides-chatterbox.txt \
   --python 3.12 \

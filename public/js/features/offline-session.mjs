@@ -13,6 +13,12 @@ export const session = {
   downloadAbort: null,
   downloadBookId: '',
   downloadCompletion: null,
+  // How often each title's download was asked for, cancelled or removed. An
+  // answer to a question asked before the last change is out of date.
+  intents: new Map(),
+  // Titles whose record no longer fits on this device, with the bytes needed.
+  // Kept here because the device could not store it.
+  storageStops: new Map(),
   // Audio kept around the chapter in play.
   rollingAbort: null,
   rollingRequestKey: '',

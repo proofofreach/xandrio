@@ -16,13 +16,14 @@ const ready = {
 function fixture(chapters) {
   let currentChapters = chapters;
   let variant = 'voice:offline';
+  let state = 'preparing';
   const states = chapters.map(() => ({ ready: false }));
   const expected = chapters.map((_, index) => `recipe-${index}`);
   const inspected = [];
   const manifest = createOfflineTransferManifest({
     getBookChapters: async () => ({ chapters: currentChapters }),
     preparationIdentity: async () => ({ packageVariantKey: variant, sourceVoice: 'voice' }),
-    preparationStatus: async () => ({ state: 'preparing' }),
+    preparationStatus: async () => ({ state }),
     chapterStatus: async (bookId, index, identity) => {
       inspected.push({ bookId, index, identity });
       return { expectedRecipeFingerprint: expected[index], ...states[index] };
@@ -31,6 +32,7 @@ function fixture(chapters) {
   return {
     manifest, states, inspected,
     setChapters: value => { currentChapters = value; },
+    setState: value => { state = value; },
     setVariant: value => { variant = value; },
     setExpected: (index, value) => { expected[index] = value; }
   };
@@ -51,7 +53,12 @@ async function main() {
     assert.equal((await f.manifest('book')).revision, partial.revision);
     f.states[1] = ready;
     const complete = await f.manifest('book');
-    assert.equal(complete.state, 'ready');
+    // The files are there; only the committed intent makes a book ready.
+    assert.equal(complete.state, 'preparing');
+    for (const state of ['error', 'paused', 'not-requested', 'ready']) {
+      f.setState(state);
+      assert.equal((await f.manifest('book')).state, state);
+    }
     assert.equal(complete.bytesTotal, 16);
   });
   await test('text and voice changes invalidate the source revision independently', async () => {

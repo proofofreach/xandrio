@@ -13,15 +13,15 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Xandrio - Audiobook Library</title>
   <!-- ?v= values must match ASSET_VERSIONS in sw.js (single source of truth) -->
-  <link rel="stylesheet" href="style-v3.css?v=155">
-  <link rel="stylesheet" href="composition.css?v=36">
-  <link rel="stylesheet" href="library-composition.css?v=35">
-  <link rel="stylesheet" href="shell.css?v=31">
-  <link rel="stylesheet" href="sheets.css?v=29">
-  <link rel="stylesheet" href="settings.css?v=29">
-  <link rel="stylesheet" href="player.css?v=29">
-  <link rel="stylesheet" href="find.css?v=30">
-  <script src="/js/ios-focus-zoom.js?v=28" defer></script>
+  <link rel="stylesheet" href="style-v3.css?v=160">
+  <link rel="stylesheet" href="composition.css?v=41">
+  <link rel="stylesheet" href="library-composition.css?v=40">
+  <link rel="stylesheet" href="shell.css?v=36">
+  <link rel="stylesheet" href="sheets.css?v=34">
+  <link rel="stylesheet" href="settings.css?v=34">
+  <link rel="stylesheet" href="player.css?v=34">
+  <link rel="stylesheet" href="find.css?v=35">
+  <script src="/js/ios-focus-zoom.js?v=33" defer></script>
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
 </head>
 <body>
@@ -138,7 +138,7 @@
       </div>
 
       <p id="downloaded-device-hint" class="downloaded-device-hint" hidden>
-        Audio preparation continues on the server when Xandrio is closed. During the later device download, keep Xandrio visible and the screen awake. Interrupted downloads resume safely.
+        Audio is narrated on the server, even while Xandrio is closed. Saving it to this device needs Xandrio open. An interrupted download continues where it stopped.
       </p>
 
       <div id="library-panel" role="tabpanel" aria-labelledby="library-tab-shelf">
@@ -1388,6 +1388,14 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>
             <span class="pl-more-text"><span>Go to position in book…</span><span id="player-book-seek-note" class="pl-more-sub" hidden>Available once every chapter has a duration</span></span>
           </button>
+          <button id="player-download-btn" class="pl-more-row" type="button" data-more-row>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path d="M12 7.5v8.5m0 0-3.6-3.6M12 16l3.6-3.6"/></svg>
+            <span class="pl-more-text"><span id="player-download-label">Download</span><span id="player-download-note" class="pl-more-sub"></span></span>
+          </button>
+          <button id="player-download-remove-btn" class="pl-more-row" type="button" data-more-row data-download-action="remove" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path d="M8 12h8"/></svg>
+            <span class="pl-more-text"><span>Remove download</span></span>
+          </button>
           <button id="player-queue-btn" class="pl-more-row" type="button" data-more-row>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M4 12h12M4 18h7M16 15v6M13 18h6"/></svg>
             <span class="pl-more-text"><span>Add to Up Next</span></span>
@@ -1767,7 +1775,7 @@
     </section>
   </div>
 
-  <script src="/js/lifecycle.js?v=28"></script>
-  <script type="module" src="app.js?v=224"></script>
+  <script src="/js/lifecycle.js?v=33"></script>
+  <script type="module" src="app.js?v=229"></script>
 </body>
 </html>

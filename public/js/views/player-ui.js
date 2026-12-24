@@ -1261,6 +1261,32 @@ function waitForSheetClose() {
   });
 }
 
+const DOWNLOAD_ROW_GLYPH = { start: 'M12 7.5v8.5m0 0-3.6-3.6M12 16l3.6-3.6', cancel: 'M9 9l6 6m0-6-6 6', remove: 'M8 12h8' };
+
+let chosenDownload = null;
+
+/** What a download row offers as it is shown. */
+function downloadChoice(row) {
+  return { bookId: row.dataset.downloadFor, action: row.dataset.downloadAction };
+}
+
+// The download row says and does what the library's book menu does.
+function syncDownloadRow() {
+  const row = document.getElementById('player-download-btn');
+  const id = deps.getCurrentBook?.()?.id;
+  const download = id && deps.getDownloadAction?.(id);
+  if (!row || !download) return;
+  document.getElementById('player-download-label').textContent = download.label;
+  document.getElementById('player-download-note').textContent = download.lines.join('. ').replace(/\.\. /g, '. ');
+  row.disabled = download.action === 'none';
+  row.dataset.downloadAction = download.action;
+  row.dataset.downloadFor = id;
+  const remove = document.getElementById('player-download-remove-btn');
+  remove.hidden = !download.removable;
+  remove.dataset.downloadFor = id;
+  row.querySelector('path').setAttribute('d', DOWNLOAD_ROW_GLYPH[download.action] || DOWNLOAD_ROW_GLYPH.start);
+}
+
 function initMoreMenu() {
   const sheet = document.getElementById('player-more-sheet');
   if (!sheet) return;
@@ -1291,6 +1317,7 @@ function initMoreMenu() {
     event.preventDefault();
     event.stopImmediatePropagation();
     if (row.disabled) return;
+    chosenDownload = row.dataset.downloadAction ? downloadChoice(row) : null;
     moreSheetController.dismiss();
     waitForSheetClose().then(() => {
       moreMenuReplaying = true;
@@ -1298,6 +1325,17 @@ function initMoreMenu() {
     });
   }, true);
 
+  for (const row of sheet.querySelectorAll('#player-download-btn, #player-download-remove-btn')) {
+    row.addEventListener('click', () => {
+      const { bookId, action } = chosenDownload || downloadChoice(row);
+      chosenDownload = null;
+      // The download went on while the menu closed. What was chosen may no
+      // longer be on offer, and nothing else was chosen.
+      const now = deps.getDownloadAction?.(bookId);
+      if (now?.action === action || (action === 'remove' && now?.removable)) void deps.runDownloadAction?.(bookId, action);
+    });
+  }
+  document.addEventListener('xandrio:offlinechange', syncDownloadRow);
   document.getElementById('player-queue-btn')?.addEventListener('click', () => {
     const book = deps.getCurrentBook?.();
     if (book?.id) deps.addToListeningQueue?.(book.id);
@@ -1319,6 +1357,7 @@ function syncMoreMenu() {
   if (seekBtn) seekBtn.disabled = !hasTimeline;
   const note = document.getElementById('player-book-seek-note');
   if (note) note.hidden = hasTimeline;
+  syncDownloadRow();
   syncBookSettingControls();
   syncNarration();
 }

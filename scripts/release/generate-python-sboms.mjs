@@ -7,6 +7,7 @@ const root = resolve(import.meta.dirname, '..', '..');
 const outputDir = resolve(root, 'artifacts');
 const command = process.env.CYCLONEDX_PYTHON || 'cyclonedx-py';
 const engines = [
+  ['kokoro-cuda', 'python/requirements-kokoro-cuda.txt'],
   ['kokoro', 'python/requirements-kokoro.txt'],
   ['moss-nano', 'moss-nano/requirements.txt'],
   ['chatterbox', 'python/requirements-chatterbox.txt'],

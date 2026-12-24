@@ -21,6 +21,7 @@ const STUBS = {
     export const canClaimLegacyOfflineStorage = () => globalThis.__canClaimLegacy !== false;
     export const getOfflineStorageScopeId = () => globalThis.__offlineScope || 'default';
     export const serverNow = () => Date.now() - (globalThis.__serverClockOffsetMs || 0);
+    export const withRequestDeadline = ({ signal } = {}, request) => request(signal);
     export const syncHeaders = () => ({});`,
   'util/format.js': `
     export const escapeHTML = value => String(value);

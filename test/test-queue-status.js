@@ -205,6 +205,10 @@ function fakeActivityList() {
       'const showToast = (...args) => globalThis.__queueTestToasts.push(args);'
     )
     .replace(
+      "from '../util/library-status.mjs';",
+      `from '${require('url').pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'util', 'library-status.mjs')).href}';`
+    )
+    .replace(
       "from '../player-status.mjs';",
       `from '${require('url').pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'player-status.mjs')).href}';`
     );
@@ -290,7 +294,7 @@ function fakeActivityList() {
     assert.strictEqual(elements['audio-activity-announcement'].textContent, 'Audio preparation complete.');
   });
 
-  await test('automatically reveals browser download progress without chapter-piece counts', async () => {
+  await test('shows browser download progress when asked, not by itself, without chapter-piece counts', async () => {
     let cancelledBookId = null;
     document.addEventListener('xandrio:cancelofflinedownload', event => {
       cancelledBookId = event.detail.bookId;
@@ -309,6 +313,8 @@ function fakeActivityList() {
     });
     await settle();
     assert.strictEqual(queueStatusElement.hidden, false);
+    assert.strictEqual(elements['audio-activity-sheet'].classList.contains('active'), false);
+    queueStatusElement.dispatch('click');
     assert.strictEqual(elements['audio-activity-sheet'].classList.contains('active'), true);
     assert.match(elements['audio-activity-list'].innerHTML, /42%/);
     assert.doesNotMatch(elements['audio-activity-list'].innerHTML, /chapter/i);
