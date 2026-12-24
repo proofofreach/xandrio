@@ -18,6 +18,119 @@ npm test
 - Coalesce in-flight cache/extraction requests so simultaneous playback requests share one backend parse.
 - Use stable mastering calibration rather than per-chunk loudness normalization. Defaults measured from the checked-in July 2026 references are Edge Andrew `+3 dB`, Kokoro `af_heart` `+9.5 dB`, and Chatterbox Original `+2.5 dB`, followed by a `-2.5 dBFS` sample-peak limiter to preserve headroom through MP3 encoding. `scripts/audio-calibration-fixtures.json` records the exact source hashes, voices, gains, and Edge calibration passage; `npm run verify:audio:ci` rejects missing or changed fixtures and verifies every mastered result against the acoustic policy. Override with `EDGE_MASTERING_GAIN_DB`, `KOKORO_MASTERING_GAIN_DB`, or `CHATTERBOX_MASTERING_GAIN_DB` only after measuring a replacement corpus and updating that manifest.
 
+## Optional Kokoro CUDA worker for offline narration
+
+Keep the primary engine running. A separate NVIDIA worker can synthesize
+explicit Kokoro downloads while the primary handles playback. The default
+configuration needs no GPU or extra process. The worker receives individual
+text chunks, language and voice, so use a trusted machine authorized to
+process the book. Keep its unauthenticated HTTP port private.
+
+On the GPU machine, use Linux x86_64 with a CUDA 13 compatible driver, Docker
+with NVIDIA GPU support and Compose with `gpus` support. From the checkout run
+
+```sh
+docker compose -f docker-compose.kokoro-cuda.yml up --build -d
+docker compose -f docker-compose.kokoro-cuda.yml ps
+curl --fail http://127.0.0.1:8769/health
+```
+
+Allow time for the initial model and voice downloads. Check that `loaded` is
+true, `device` starts with `cuda`, and `acceleratedProtocol` is 1. Match
+`KOKORO_REPO_ID` on both hosts when using a custom repository. Run one
+worker per dedicated GPU. The default worker keeps its model resident.
+
+For a remote GPU, establish a private forward from the Node host. Substitute
+the actual SSH destination and verify its host key.
+
+```sh
+ssh -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
+  -L 127.0.0.1:8769:127.0.0.1:8769 gpu-host
+```
+
+Run the forward in the same network namespace as Node. With a containerized
+app, use a tunnel sidecar sharing `network_mode: service:xandrio` or an
+equivalent private forward. Host loopback is separate from container
+loopback. For a GPU on the same host as a native Node process, skip SSH.
+
+Set these values in the app environment and restart the app after testing.
+
+```sh
+KOKORO_GPU_URL=http://127.0.0.1:8769
+KOKORO_TTS_AUDIO_FORMAT=wav
+```
+
+Keep the existing `KOKORO_TTS_URL` for playback and failover. Only loopback
+IP origins are accepted for the accelerator. Redirects are refused. The
+worker must match the expected repository and report CUDA on every take.
+An unhealthy worker, stalled response or rejected take returns the job to
+the normal scheduler and disables offload for 60 seconds. The next eligible
+request probes again. Removing `KOKORO_GPU_URL` and restarting the app
+disables offload without changing the voice or cache version.
+
+Two HTTP requests may overlap. The model runs one segment at a time and
+batches token and waveform transfers within a chunk. It keeps the original
+phoneme boundaries and style selection. The next render can overlap host
+encoding, transport, mastering and validation. A playback request for the
+same in-flight chunk gives the remote render 1.2 seconds before reclaiming
+the job locally. A cancelled download never initiates a fallback render.
+An already running GPU kernel can finish after the client disconnects.
+
+The existing `KOKORO_TTS_OUTPUT_FORMAT=wav` option avoids a lossy intermediate
+encode and requires about 2.4 times the space of 160 kbps MP3 for chunk
+storage. It changes the cache variant. Keep the default unless both the
+disk budget and a fresh benchmark justify it.
+
+### Verify the fivefold target
+
+Run from the app checkout with FFmpeg and both engines warmed up. Export
+the endpoint variables in the shell first. Each run creates a temporary
+library and empty audio cache. The default input is six short English
+chapters in `af_heart`. For a representative book, pass the same
+`--input /path/to/book.txt` to both commands with form feeds between chapters.
+Choose new output paths for repeat runs.
+
+```sh
+npm run benchmark:offline-narration -- --output /tmp/xandrio-primary.json
+npm run benchmark:offline-narration -- --gpu --baseline /tmp/xandrio-primary.json \
+  --output /tmp/xandrio-gpu.json
+```
+
+The timer starts at preparation request and ends after the coordinator's
+ready commit. Every compact chapter is reopened, checked for verified
+provenance, rehashed and probed after timing. The comparison rejects a
+different corpus, variant, chunk count, chapter count, duration drift over
+2%, or incomplete GPU coverage. It exits nonzero below 5× and reports
+wall seconds, audio seconds and their ratio. Playback stitching and device
+transfer are outside this timing. Compare repeated runs under the same load
+and listen to difficult passages before rollout. Matching hashes prove
+package integrity. They cannot establish voice quality across devices.
+
+To check scheduling without a model, replay the checked-in calibration
+recording with a serialized delay. This exercises actual mastering,
+validation and publication. It cannot measure inference speed.
+
+```sh
+npm run benchmark:offline-narration -- --simulate 10
+npm run benchmark:offline-narration -- --gpu --simulate 50
+npm run benchmark:offline-narration -- --gpu --simulate 80
+# In a Kokoro Python environment, exercise tensor slicing and the HTTP contract.
+python test/kokoro-cuda-contract.py
+```
+
+A local six-chapter replay produced 386.2 seconds of packaged audio from
+18 chunks. The simulated 10× primary took 39.51 seconds, the simulated 50×
+worker took 10.02 seconds, and the simulated 80× worker took 7.13 seconds.
+Those runs were 3.94× and 5.54× faster than the simulated primary. At equal simulated 50× engine speed, the primary took 10.16 seconds.
+The result depends primarily on actual inference throughput. No real
+CUDA speedup has been measured on this host.
+
+Source revision checks now reuse the previous digest when all chapter texts,
+empty flags, pronunciation settings, language and import date still match.
+In a separate local test, 100 checks of a 100-chapter fixture with one
+pronunciation rule took 5.9 ms, down from 2,594 ms. This measures only
+revision checks. Narration still dominates the wall time for a new book.
+
 ## Measured Results
 
 Latest representative run:

@@ -6,6 +6,7 @@
 import { telemetryMark } from '../admin-telemetry.mjs';
 import { API_BASE, apiSend } from '../api.js';
 import { createSha256 } from '../util/sha256-stream.mjs';
+import { watchTransfer } from './offline-deadline.mjs';
 import { OFFLINE_BODY_VERIFICATION_VERSION, offlineAudioRequest } from './offline-store.mjs';
 
 const OFFLINE_CONTENT_HASH_HEADER = 'X-Xandrio-Content-SHA256';
@@ -19,6 +20,7 @@ const DOWNLOAD_RETRY_DELAYS_MS = [0, 350, 1000];
 const PREPARE_POLL_MIN_MS = 1500;
 const PREPARE_POLL_MAX_MS = 15000;
 const PREPARE_POLL_BACKOFF = 1.5;
+const MANIFEST_TIMEOUT_MS = 30_000;
 const OFFLINE_TRANSFER_SCHEMA_VERSION = 1;
 const SHA256_IDENTITY = /^sha256-[a-f0-9]{64}$/;
 
@@ -62,7 +64,9 @@ function normalizeChapterDescriptor(item, index) {
 export async function fetchTransferManifest(bookId) {
   const manifest = await apiSend(
     'GET',
-    `/api/offline/preparation/${encodeURIComponent(bookId)}/manifest`
+    `/api/offline/preparation/${encodeURIComponent(bookId)}/manifest`,
+    null,
+    { timeoutMs: MANIFEST_TIMEOUT_MS }
   );
   if (
     manifest?.schemaVersion !== OFFLINE_TRANSFER_SCHEMA_VERSION ||
@@ -79,7 +83,8 @@ export async function fetchTransferManifest(bookId) {
     bytesPrepared: Math.max(0, Number(manifest.bytesPrepared) || 0),
     bytesTotal: Math.max(0, Number(manifest.bytesTotal) || 0),
     chapters,
-    complete: chapters.length > 0 && chapters.every(item => ['ready', 'empty'].includes(item.state))
+    // Until the server commits the title, its chapters may still be replaced.
+    complete: manifest.state === 'ready' && chapters.length > 0 && chapters.every(item => ['ready', 'empty'].includes(item.state))
   };
 }
 
@@ -230,11 +235,12 @@ export async function storeVerifiedChapter({ bookId, descriptor, cache, signal, 
   const route = descriptor.url ||
     `/api/offline/audio/${encodeURIComponent(bookId)}/${chapterIndex}` +
     `?variant=${encodeURIComponent(descriptor.variantKey)}&artifact=${encodeURIComponent(descriptor.artifactId)}`;
-  return retryDownloadOperation(async () => {
+  return retryDownloadOperation(() => withTransferWatch(signal, async watch => {
     const response = await fetch(`${API_BASE}${route}`, {
-      signal,
+      signal: watch.signal,
       headers: { 'X-Xandrio-Offline-Download': '1' }
     });
+    watch.arrived();
     if (!response.ok) {
       await response.body?.cancel?.().catch?.(() => {});
       if (response.status === 409) throw descriptorChangedError(chapterIndex);
@@ -258,7 +264,7 @@ export async function storeVerifiedChapter({ bookId, descriptor, cache, signal, 
     headers.set(OFFLINE_CONTENT_HASH_HEADER, descriptor.contentHash);
     headers.set('ETag', descriptor.etag);
     if (!headers.get('Content-Type')) headers.set('Content-Type', 'audio/mpeg');
-    const streamed = responseStreamWithProgress(response, signal, onProgress);
+    const streamed = responseStreamWithProgress(response, signal, onProgress, watch);
     await cache.put(request, new Response(streamed.body, { status: 200, headers }));
     const saved = await cache.match(request);
     if (!await cachedBodyMatchesDescriptor(saved, descriptor, signal)) {
@@ -270,7 +276,23 @@ export async function storeVerifiedChapter({ bookId, descriptor, cache, signal, 
     }
     onProgress?.(1, { received: descriptor.size, total: descriptor.size });
     return identity;
-  }, signal);
+  }), signal);
+}
+
+async function withTransferWatch(signal, run) {
+  const watch = watchTransfer(signal);
+  try {
+    return await run(watch);
+  } catch (error) {
+    throw watch.explain(error);
+  } finally {
+    watch.finish();
+  }
+}
+
+/** The device has no room left: for the audio, or for the record of it. */
+export function isStorageFullError(error) {
+  return error?.code === 'STORAGE_FULL' || error?.name === 'QuotaExceededError';
 }
 
 export function waitingStateForTransfer(transfer) {
@@ -290,6 +312,7 @@ export function throwIfDownloadAborted(signal) {
 }
 
 export function isTransientDownloadError(error) {
+  if (isStorageFullError(error)) return false;
   const status = Number(error?.status);
   return !Number.isFinite(status) || status === 408 || status === 425 || status === 429 || status >= 500;
 }
@@ -553,7 +576,7 @@ async function responseBytesWithProgress(response, signal, onProgress) {
   return bytes;
 }
 
-function responseStreamWithProgress(response, signal, onProgress) {
+function responseStreamWithProgress(response, signal, onProgress, watch = null) {
   if (!response.body?.getReader) return response;
   const total = Math.max(0, Number(response.headers.get('Content-Length')) || 0);
   const reader = response.body.getReader();
@@ -562,7 +585,9 @@ function responseStreamWithProgress(response, signal, onProgress) {
     async pull(controller) {
       try {
         throwIfDownloadAborted(signal);
+        watch?.waiting();
         const { done, value } = await reader.read();
+        watch?.arrived();
         if (done) {
           if (total > 0 && received !== total) {
             throw new Error('Audio download ended before the expected file size');
@@ -592,11 +617,12 @@ function responseStreamWithProgress(response, signal, onProgress) {
 }
 
 export async function downloadAndVerifyChapter(cache, cacheRequest, url, signal, chapterIndex, onProgress = null) {
-  return retryDownloadOperation(async () => {
+  return retryDownloadOperation(() => withTransferWatch(signal, async watch => {
     const response = await fetch(url, {
-      signal,
+      signal: watch.signal,
       headers: { 'X-Xandrio-Offline-Download': '1' }
     });
+    watch.arrived();
     if (!response.ok) {
       const error = new Error(`Audio download failed for chapter ${chapterIndex + 1}`);
       error.status = response.status;
@@ -604,7 +630,7 @@ export async function downloadAndVerifyChapter(cache, cacheRequest, url, signal,
     }
     const serverIdentity = contentIdentityFromHeaders(response.headers);
     if (serverIdentity) {
-      await cache.put(cacheRequest, responseStreamWithProgress(response, signal, onProgress));
+      await cache.put(cacheRequest, responseStreamWithProgress(response, signal, onProgress, watch));
       const saved = await cache.match(cacheRequest);
       const savedIdentity = saved
         ? await contentIdentity(saved, { verifyBody: true })
@@ -647,5 +673,5 @@ export async function downloadAndVerifyChapter(cache, cacheRequest, url, signal,
       ...identity,
       bodyVerificationVersion: OFFLINE_BODY_VERIFICATION_VERSION
     };
-  }, signal);
+  }), signal);
 }
