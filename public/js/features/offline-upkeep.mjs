@@ -6,7 +6,8 @@
 import { telemetryMark } from '../admin-telemetry.mjs';
 import { apiSend } from '../api.js';
 import { removePlaybackCheckpoint } from '../playback-checkpoints.mjs';
-import { showUndoToast } from '../ui/toast.js';
+import { confirmSheet } from '../ui/confirm.js';
+import { showToast, showUndoToast } from '../ui/toast.js';
 import { escapeHTML, relativeTime } from '../util/format.js';
 import {
   backfillContentIdentity, canReuseChapter, contentIdentity, getChapterAudioStatus
@@ -554,6 +555,11 @@ export async function auditOfflineManifest({ presenceOnly = false, scheduled = f
   return changed;
 }
 
+function storedSize(bytes) {
+  const megabytes = bytes / 1024 / 1024;
+  return megabytes < 1000 ? `${Math.round(megabytes)} MB` : `${(megabytes / 1024).toFixed(1)} GB`;
+}
+
 export function renderOfflineManager() {
   const list = document.getElementById('offline-books-list');
   if (!list) return;
@@ -562,7 +568,13 @@ export function renderOfflineManager() {
     list.innerHTML = '<p class="settings-hint">No books downloaded on this device.</p>';
     return;
   }
-  list.innerHTML = entries.map(entry => `
+  const bytes = entries.reduce((sum, entry) => sum + (Number(entry.bytes) || 0), 0);
+  const all = entries.length < 2 ? '' : `
+    <div class="offline-books-all">
+      <span>${escapeHTML([`${entries.length} books`, bytes ? storedSize(bytes) : ''].filter(Boolean).join(' · '))}</span>
+      <button type="button" class="btn-ghost btn-ghost-danger btn-sm" data-offline-delete-all>Delete all</button>
+    </div>`;
+  list.innerHTML = all + entries.map(entry => `
     <div class="offline-book-row" data-offline-book-id="${escapeHTML(entry.bookId)}">
       <div class="offline-book-copy">
         <strong>${escapeHTML(entry.title || 'Untitled')}</strong>
@@ -574,9 +586,35 @@ export function renderOfflineManager() {
 }
 
 export function handleOfflineManagerClick(e) {
+  if (e.target.closest('[data-offline-delete-all]')) {
+    void deleteAllOfflineBooks();
+    return;
+  }
   const btn = e.target.closest('[data-offline-delete]');
   if (!btn) return;
   deleteOfflineBook(btn.dataset.offlineDelete, btn.closest('.offline-book-row'));
+}
+
+async function deleteAllOfflineBooks() {
+  const scope = offlineScopeId();
+  const ids = Object.keys(getOfflineManifest(scope));
+  const confirmed = await confirmSheet({
+    title: 'Delete all downloads?',
+    message: `This removes the saved audio of ${ids.length} books from this device. The books and your place in them stay.`,
+    confirmLabel: 'Delete all'
+  });
+  if (!confirmed || offlineScopeId() !== scope) return;
+  // All at once: every record goes before any audio does, so no book starts
+  // saving because another one stopped.
+  const removing = Promise.allSettled(ids.map(id => removeOfflineBook(id, { render: false })));
+  renderOfflineState({ audit: false });
+  const results = await removing;
+  if (offlineScopeId() !== scope) return;
+  renderOfflineState();
+  const failed = results.filter(result => result.status === 'rejected');
+  failed.forEach(result => console.error('Could not delete a download:', result.reason));
+  if (failed.length) showToast('Could not delete every download. Try again.', 'error');
+  else showToast('All downloads deleted');
 }
 
 function deleteOfflineBook(bookId, rowEl) {
@@ -586,6 +624,8 @@ function deleteOfflineBook(bookId, rowEl) {
   const list = document.getElementById('offline-books-list');
   if (rowEl) {
     rowEl.remove();
+    // Its count includes the book that just left; the next render restores it.
+    list?.querySelector('.offline-books-all')?.remove();
     if (list && !list.querySelector('.offline-book-row')) {
       list.innerHTML = '<p class="settings-hint">No books downloaded on this device.</p>';
     }

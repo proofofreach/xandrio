@@ -66,6 +66,16 @@ const DESKTOP_QUERY = '(min-width: 760px)';
 let deps = {};
 let currentShelf = new Set();
 let currentTab = 'shelf';
+// Without a connection the library opens on Downloaded. The stored scope is
+// left alone and returns with the connection.
+let offlineView = false;
+// The list on screen came from this device, or could not be loaded at all.
+let libraryNeedsServer = false;
+let offlineViewTimer = 0;
+let reconnectTimer = 0;
+// Phones report short dropouts; the list should not jump for each one.
+const OFFLINE_VIEW_DELAY_MS = 2000;
+const RECONNECT_RETRY_MS = 15000;
 let librarySearch = null;
 let sortSelect = null;
 let continueRail = null;
@@ -729,6 +739,18 @@ export async function loadLibrary() {
       });
       const offlineBooks = await verifiedOfflineBooks;
       if (generation !== libraryLoadGeneration) return;
+      // Signed out is an answer; only a missing one is worth asking again for.
+      libraryNeedsServer = err?.status !== 401;
+      if (libraryNeedsServer) scheduleReconnect();
+      if (offlineBooks.length === 0 && !navigator.onLine) {
+        libraryContentState = 'ready';
+        setLibraryShape('ready');
+        renderContinueRail([]);
+        libraryList.classList.add('offline-library-fallback');
+        libraryList.innerHTML = '';
+        showOfflineView();
+        return;
+      }
       if (offlineBooks.length > 0) {
         offlineFallback = true;
         data = { books: offlineBooks, shelf: [] };
@@ -758,13 +780,13 @@ export async function loadLibrary() {
     }
 
     if (generation !== libraryLoadGeneration) return;
+    if (!offlineFallback) libraryNeedsServer = false;
+    offlineView = offlineFallback || (offlineView && !navigator.onLine);
     libraryContentState = data.books.length ? 'ready' : 'empty';
     setLibraryShape(libraryContentState);
     currentShelf = new Set(Array.isArray(data.shelf) ? data.shelf : []);
     // A new account opens on its own shelf. Preserve an explicit tab choice.
-    const storedTab = readText(libraryTabStorageKey(), 'shelf');
-    currentTab = SCOPES.includes(storedTab) ? storedTab : 'shelf';
-    if (offlineFallback) currentTab = 'downloaded';
+    currentTab = offlineView ? 'downloaded' : storedLibraryTab();
     librarySnapshot = { books: data.books, positions };
     booksById = new Map(data.books.map(book => [String(book.id), book]));
     syncLibraryTabs();
@@ -917,7 +939,14 @@ function filterLibrary() {
   const emptyShelfHint = document.getElementById('shelf-empty-hint');
   if (emptyShelfHint) emptyShelfHint.hidden = !(libraryContentState === 'ready' && currentTab === 'shelf' && visibleCount === 0 && !query);
   const emptyDownloadedHint = document.getElementById('downloaded-empty-hint');
-  if (emptyDownloadedHint) emptyDownloadedHint.hidden = !(libraryContentState === 'ready' && currentTab === 'downloaded' && visibleCount === 0 && !query);
+  if (emptyDownloadedHint) {
+    emptyDownloadedHint.hidden = !(libraryContentState === 'ready' && currentTab === 'downloaded' && visibleCount === 0 && !query);
+    // Neither downloading nor the shelf is any use until the connection is back.
+    emptyDownloadedHint.querySelector('p').textContent = offlineView
+      ? 'Your library returns when you reconnect.'
+      : 'Download a book to listen without a connection.';
+    emptyDownloadedHint.querySelector('.shelf-empty-actions').hidden = offlineView;
+  }
   updateFilterEmptyState(query, visibleCount);
   syncDeviceHint();
   syncScopeCounts();
@@ -928,9 +957,61 @@ function filterLibrary() {
   scheduleFit();
 }
 
+function storedLibraryTab() {
+  const stored = readText(libraryTabStorageKey(), 'shelf');
+  return SCOPES.includes(stored) ? stored : 'shelf';
+}
+
+function showOfflineView() {
+  offlineView = true;
+  currentTab = 'downloaded';
+  syncLibraryTabs();
+  refreshOfflineIndicators();
+}
+
+function onConnectionLost() {
+  clearTimeout(offlineViewTimer);
+  offlineViewTimer = setTimeout(() => {
+    if (!navigator.onLine && !offlineView && libraryContentState === 'ready') showOfflineView();
+  }, OFFLINE_VIEW_DELAY_MS);
+}
+
+function onConnectionBack() {
+  clearTimeout(offlineViewTimer);
+  if (libraryNeedsServer) {
+    void reloadWhenServerAnswers();
+    return;
+  }
+  if (!offlineView) return;
+  offlineView = false;
+  currentTab = storedLibraryTab();
+  syncLibraryTabs();
+  refreshOfflineIndicators();
+}
+
+// Being online does not mean the server can be reached yet. The books on
+// screen stay as they are until it answers.
+async function reloadWhenServerAnswers() {
+  clearTimeout(reconnectTimer);
+  if (!libraryNeedsServer || !navigator.onLine || document.hidden) return;
+  const generation = libraryLoadGeneration;
+  try {
+    await apiGet('/api/library');
+  } catch {
+    if (generation === libraryLoadGeneration) scheduleReconnect();
+    return;
+  }
+  if (libraryNeedsServer && generation === libraryLoadGeneration) await loadLibrary();
+}
+
+function scheduleReconnect() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => void reloadWhenServerAnswers(), RECONNECT_RETRY_MS);
+}
+
 function setLibraryTab(tab) {
   currentTab = SCOPES.includes(tab) ? tab : 'shelf';
-  writeText(libraryTabStorageKey(), currentTab);
+  if (!offlineView) writeText(libraryTabStorageKey(), currentTab);
   syncLibraryTabs();
   filterLibrary();
 }
@@ -1743,6 +1824,11 @@ export function initLibrary(options = {}) {
   sortSelect = document.getElementById('sort-select');
   continueRail = document.getElementById('continue-rail');
   document.addEventListener('xandrio:offlinechange', refreshOfflineIndicators);
+  window.addEventListener('offline', onConnectionLost);
+  window.addEventListener('online', onConnectionBack);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && libraryNeedsServer) void reloadWhenServerAnswers();
+  });
   document.addEventListener('xandrio:audioactivity', onAudioActivity);
   document.addEventListener('xandrio:listeningqueue', refreshLibraryPlayback);
   document.addEventListener('xandrio:client-settings', event => {
