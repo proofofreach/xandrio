@@ -382,13 +382,16 @@ echo "$ENGINE_RESULT $(cat restarts 2>/dev/null | wc -l | tr -d ' ')"
 
   await check('a start request that died before starting anything is repeated', async () => {
     const run = await remoteRun(DEPLOY, { tamper: command => (command.includes('nohup')
-      ? command.replace(/\[ -d started \][\s\S]*$/, () => 'kill -9 $$') : command) });
+      ? command.replace(/\[ -e pid \][\s\S]*$/, () => 'kill -9 $$') : command) });
     assert.equal(run.error, null, run.error?.message);
     assert.equal(run.effects, 'ran\n');
   });
 
   await check('a deployment killed on the server is reported, not waited out', async () => {
-    const run = await remoteRun('kill -9 $PPID\n');
+    assert.match((await remoteRun('kill -9 $PPID $$\n')).error.message, /stopped on the server without finishing/);
+    // Only the wrapper died: the script itself is still at work.
+    const run = await remoteRun('kill -9 $PPID\nsleep 1\necho ran >> "$HERE/effects"\n');
+    assert.equal(run.effects, 'ran\n', 'a script that is still running is waited for');
     assert.match(run.error.message, /stopped on the server without finishing/);
   });
 

@@ -268,14 +268,15 @@ function moduleGraphFrom(entryFile) {
   const reached = new Set();
   const patterns = [
     // The names may span several lines.
-    /^\s*(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]/gm,
+    /\b(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]/g,
     /\bimport\s*['"]([^'"]+)['"]/g,
     /import\(\s*['"]([^'"]+)['"]/g
   ];
   (function walk(file) {
     if (reached.has(file) || !fs.existsSync(file)) return;
     reached.add(file);
-    const source = fs.readFileSync(file, 'utf8');
+    const source = fs.readFileSync(file, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[\s,{])\/\/.*$/gm, '$1');
     for (const pattern of patterns) {
       for (const [, specifier] of source.matchAll(pattern)) {
         if (specifier.startsWith('.')) walk(path.resolve(path.dirname(file), specifier));

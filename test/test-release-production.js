@@ -144,6 +144,8 @@ async function check(name, callback) {
     const arrived = merge([view()], { requestMerge(views) { views[0] = mergedView(); throw lost(); } });
     assert.equal(arrived.result, 'c');
     assert.equal(arrived.events.filter(event => event === 'merge').length, 1);
+    const armed = merge([view(), view({ autoMergeRequest: {} }), mergedView()], { requestMerge() { throw lost(); } });
+    assert.equal(armed.events.filter(event => event === 'merge').length, 1, 'an accepted request is not repeated');
     let attempts = 0;
     const repeated = merge([view()], { requestMerge(views) { if (++attempts === 1) throw lost(); views[0] = mergedView(); } });
     assert.equal(repeated.result, 'c');

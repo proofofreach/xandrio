@@ -146,13 +146,14 @@ export function runDetachedDeployment({
   // A cut-off upload must never run, so the size is checked before it counts.
   reliably(() => ssh(`set -e; mkdir -p ${directory}; cd ${directory}; cat > script.part; ` +
     `[ "$(wc -c < script.part)" -eq ${bytes} ]; mv script.part script`, script));
-  // The detached process itself claims the run: mkdir succeeds once, so a
-  // repeated request cannot start a second one, and a request that died before
-  // starting anything leaves no claim behind. Only a seen claim counts.
-  reliably(() => ssh(`cd ${directory} || exit 1; [ -d started ] || ` +
-    `{ nohup bash -c 'mkdir started 2>/dev/null || exit 0; echo $$ > pid; bash script "$@"; echo $? > exit.part; mv exit.part exit' ` +
+  // The detached process itself claims the run by linking its pid file into
+  // place, which succeeds once: a repeated request cannot start a second run,
+  // one that died before starting anything leaves no claim, and a claim always
+  // names its process. Only a seen claim counts.
+  reliably(() => ssh(`cd ${directory} || exit 1; [ -e pid ] || ` +
+    `{ nohup bash -c 'echo $$ > pid.$$; ln pid.$$ pid 2>/dev/null || exit 0; bash script "$@" & echo $! > child; wait $!; echo $? > exit.part; mv exit.part exit' ` +
     `deploy ${args.map(shellQuote).join(' ')} >> log 2>&1 < /dev/null & }; ` +
-    'for _ in $(seq 50); do [ -d started ] && exit 0; sleep 0.1; done; ' +
+    'for _ in $(seq 50); do [ -e pid ] && exit 0; sleep 0.1; done; ' +
     'echo "operation timed out: the deployment did not start" >&2; exit 1'));
 
   const deadline = Date.now() + timeoutMs;
@@ -166,7 +167,7 @@ export function runDetachedDeployment({
     try {
       answer = ssh(`cd ${directory} || exit 1; ` +
         `for _ in $(seq ${Math.ceil(waitSeconds * 5)}); do [ -f exit ] && break; sleep 0.2; done; ` +
-        'alive=yes; [ -s pid ] && ! kill -0 "$(cat pid)" 2>/dev/null && alive=no; ' +
+        'alive=no; for p in $(cat pid child 2>/dev/null); do kill -0 "$p" 2>/dev/null && alive=yes; done; ' +
         'state=$(cat exit 2>/dev/null || { [ $alive = yes ] && echo running || echo stopped; }); size=$(cat log 2>/dev/null | wc -c); ' +
         `echo "$state $((size))"; [ $((size)) -le ${offset} ] || tail -c +${offset + 1} log | head -c $((size - ${offset}))`);
     } catch (error) {
@@ -185,7 +186,7 @@ export function runDetachedDeployment({
 
   if (exitCode !== 0) fail(`the server-side deployment ended with exit code ${exitCode}; its log is ${directory}/log`);
   try {
-    ssh(`cd ${directory} && rm -f script exit log pid && rmdir started && cd .. && rmdir ${directory}`);
+    ssh(`cd ${directory} && rm -f script exit log pid pid.* child && cd .. && rmdir ${directory}`);
   } catch {
     log(`Left a finished run folder on the server: ${directory}`);
   }
