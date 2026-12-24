@@ -20,6 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { isTransientGitHubFailure, withGitHubRetry } from './github-retry.mjs';
+import { assertRevisionChecked, publishedRevision } from './merge-release.mjs';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..');
 
@@ -145,10 +146,14 @@ export function runDetachedDeployment({
   // A cut-off upload must never run, so the size is checked before it counts.
   reliably(() => ssh(`set -e; mkdir -p ${directory}; cd ${directory}; cat > script.part; ` +
     `[ "$(wc -c < script.part)" -eq ${bytes} ]; mv script.part script`, script));
-  // mkdir succeeds once, so a repeated request cannot start a second run.
-  reliably(() => ssh(`cd ${directory} || exit 1; mkdir started 2>/dev/null || exit 0; ` +
-    `nohup bash -c 'bash script "$@"; echo $? > exit.part; mv exit.part exit' deploy ${args.map(shellQuote).join(' ')} ` +
-    '> log 2>&1 < /dev/null &'));
+  // The detached process itself claims the run: mkdir succeeds once, so a
+  // repeated request cannot start a second one, and a request that died before
+  // starting anything leaves no claim behind. Only a seen claim counts.
+  reliably(() => ssh(`cd ${directory} || exit 1; [ -d started ] || ` +
+    `{ nohup bash -c 'mkdir started 2>/dev/null || exit 0; echo $$ > pid; bash script "$@"; echo $? > exit.part; mv exit.part exit' ` +
+    `deploy ${args.map(shellQuote).join(' ')} >> log 2>&1 < /dev/null & }; ` +
+    'for _ in $(seq 50); do [ -d started ] && exit 0; sleep 0.1; done; ' +
+    'echo "operation timed out: the deployment did not start" >&2; exit 1'));
 
   const deadline = Date.now() + timeoutMs;
   let offset = 0;
@@ -161,7 +166,8 @@ export function runDetachedDeployment({
     try {
       answer = ssh(`cd ${directory} || exit 1; ` +
         `for _ in $(seq ${Math.ceil(waitSeconds * 5)}); do [ -f exit ] && break; sleep 0.2; done; ` +
-        'state=$(cat exit 2>/dev/null || echo running); size=$(cat log 2>/dev/null | wc -c); ' +
+        'alive=yes; [ -s pid ] && ! kill -0 "$(cat pid)" 2>/dev/null && alive=no; ' +
+        'state=$(cat exit 2>/dev/null || { [ $alive = yes ] && echo running || echo stopped; }); size=$(cat log 2>/dev/null | wc -c); ' +
         `echo "$state $((size))"; [ $((size)) -le ${offset} ] || tail -c +${offset + 1} log | head -c $((size - ${offset}))`);
     } catch (error) {
       if (!isTransientGitHubFailure(error)) throw error;
@@ -173,12 +179,13 @@ export function runDetachedDeployment({
     const [state, size] = answer.slice(0, headerEnd).split(' ');
     write(answer.slice(headerEnd + 1));
     offset = Number(size);
+    if (state === 'stopped') fail(`the deployment stopped on the server without finishing; its log is ${directory}/log`);
     if (state !== 'running') exitCode = Number(state);
   }
 
   if (exitCode !== 0) fail(`the server-side deployment ended with exit code ${exitCode}; its log is ${directory}/log`);
   try {
-    ssh(`cd ${directory} && rm -f script exit log && rmdir started && cd .. && rmdir ${directory}`);
+    ssh(`cd ${directory} && rm -f script exit log pid && rmdir started && cd .. && rmdir ${directory}`);
   } catch {
     log(`Left a finished run folder on the server: ${directory}`);
   }
@@ -269,7 +276,16 @@ async function main() {
     publicLog: run('git', ['log', '--format=%B', 'public/main'])
   });
 
-  const publicRevision = run('git', ['rev-parse', 'public/main']);
+  // The merge that published this source, whatever has reached public main
+  // since, and only if its own checks passed.
+  const publicRevision = publishedRevision({ git: (...args) => run('git', args), source: base });
+  const github = (...args) => JSON.parse(withGitHubRetry(() => run('gh', args), retry));
+  assertRevisionChecked({
+    revision: publicRevision,
+    pullRequests: github('api', `repos/ProofOfReach/xandrio/commits/${publicRevision}/pulls`),
+    view: url => github('pr', 'view', url, '--repo', 'ProofOfReach/xandrio',
+      '--json', 'state,headRefOid,mergeCommit,statusCheckRollup')
+  });
   if (config.dryRun) {
     console.log(JSON.stringify({
       environment: 'production',
@@ -282,8 +298,8 @@ async function main() {
     return;
   }
 
-  console.log(`Deploying public/main ${publicRevision} to ${sshTarget}:${remoteDir}`);
-  const deployScript = run('git', ['show', `public/main:scripts/deploy-prod.sh`]);
+  console.log(`Deploying ${publicRevision} to ${sshTarget}:${remoteDir}`);
+  const deployScript = run('git', ['show', `${publicRevision}:scripts/deploy-prod.sh`]);
   runDetachedDeployment({
     ssh,
     script: `${deployScript}\n`,

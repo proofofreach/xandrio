@@ -267,7 +267,8 @@ for (const [, referencedPath] of indexSource.matchAll(/(?:href|src)="\/?([^"?]+)
 function moduleGraphFrom(entryFile) {
   const reached = new Set();
   const patterns = [
-    /(?:import|export)[^'"\n]*from\s*['"]([^'"]+)['"]/g,
+    // The names may span several lines.
+    /^\s*(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]/gm,
     /\bimport\s*['"]([^'"]+)['"]/g,
     /import\(\s*['"]([^'"]+)['"]/g
   ];
@@ -287,7 +288,12 @@ function moduleGraphFrom(entryFile) {
 const versionedShellPaths = new Set(
   [...appShellPaths].concat([...assetVersions.keys()])
 );
-for (const modulePath of moduleGraphFrom(path.join(publicDir, 'app.js'))) {
+const shellModules = moduleGraphFrom(path.join(publicDir, 'app.js'));
+// The walk itself must see multi-line imports, re-exports and lazy imports.
+for (const name of ['offline-worker.mjs', 'offline-device.mjs', 'offline-transfer.mjs', 'offline-upkeep.mjs']) {
+  assert(shellModules.includes(`/js/features/${name}`), `the module walk reaches ${name}`);
+}
+for (const modulePath of shellModules) {
   assert(
     versionedShellPaths.has(modulePath),
     `app.js module graph entry ${modulePath} is precached in APP_SHELL`
