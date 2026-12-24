@@ -996,6 +996,15 @@ section('11. Extracted chapter validation');
 section('12. Preferred audio start chapter');
 
 (() => {
+  assert(!isChapterOneTitle('I Remember the River'), 'a first-person title is not a Roman chapter marker');
+  assert(!isChapterOneTitle('One Day in May'), 'a word at the start of a title is not a chapter number');
+  assertEqual(findPreferredAudioStartChapterIndex([
+    { title: 'Chapter 1', type: 'toc' }, { title: 'Chapter 1', type: 'chapter' }
+  ]), 1, 'a contents entry cannot be the preferred chapter');
+  for (const source of [{ fromToc: true }, { titleSource: 'heading' }, { titleSource: 'printed-page-heading' }]) {
+    const title = 'Chapter 5: It was the best of times. Was it really?';
+    assertEqual(normalizeChapterTitleForDisplay(title, source), title, 'authored punctuation and sentence case survive display');
+  }
   assert(isChapterOneTitle('Chapter 1'), 'Chapter 1 title detected');
   assert(isChapterOneTitle('Chapter One'), 'Chapter One title detected');
   assert(isChapterOneTitle('Chapter I'), 'Chapter I title detected');
@@ -1018,6 +1027,17 @@ section('12. Preferred audio start chapter');
     'Chapter 1 The Boy Who Lived',
     'Chapter title preserves short real subtitle before body prose'
   );
+  for (const separator of ['.', ':', '']) {
+    assertEqual(
+      normalizeChapterTitleForDisplay(`Chapter 2${separator} A New World Is Revealed to Me`),
+      'Chapter 2 A New World Is Revealed to Me',
+      'A title-case verb does not turn an authored chapter name into body prose'
+    );
+  }
+  assertEqual(normalizeChapterTitleForDisplay('Chapter 3: We Were Here Before the Storm'),
+    'Chapter 3 We Were Here Before the Storm', 'Preserve title-case pronouns and verbs');
+  assertEqual(normalizeChapterTitleForDisplay('Chapter 3 We were here before the storm. Then it rained.'),
+    'Chapter 3', 'Discard an opening sentence with a pronoun and verb');
   assertEqual(
     normalizeChapterTitleForDisplay('Chapter 2: A Window Opens'),
     'Chapter 2 A Window Opens',
@@ -1105,6 +1125,11 @@ section('12. Preferred audio start chapter');
   assertEqual(repairedSections[4].title, 'About Swami Kriyananda', 'Repairs a generic author-bio title');
   assert(repairedSections.slice(4).every(chapter => chapter.type === 'backmatter' || chapter.type === 'author'),
     'Trailing author and promotional sections are non-narrative back matter');
+
+  const { chapterStructureKey } = require('../lib/chapter-structure');
+  const stored = ['One', 'Two', 'Three'].map(title => ({ title, fromToc: true, type: 'content', text: title + '\n' + 'x'.repeat(1200) }));
+  assertEqual(chapterStructureKey(normalizeChapterSequence(stored)), chapterStructureKey(stored),
+    'reclassifying stored TOC labels preserves the chapter structure key');
 
   const trustedTocChapter = normalizeChapterSequence([{
     title: '1 - The Thinker & The Prover',
@@ -1826,7 +1851,7 @@ section('18. TTS text safety');
     'DICKENS & JOYCE: THE TWO-CIRCUIT DIALECTIC\nJUNG met LEARY at NASA and asked about HTML and NATO.'
   );
   assert(casing.includes('Dickens & Joyce'), 'Narration casing prevents lexical names from being spelled letter by letter');
-  assert(casing.includes('TWO-Circuit Dialectic'), 'Narration casing repairs all-caps compound headings');
+  assert(casing.includes('Two-Circuit Dialectic'), 'Narration casing repairs all-caps compound headings');
   assert(casing.includes('Jung met Leary'), 'Narration casing repairs all-caps names in body prose');
   assert(casing.includes('Nasa') && casing.includes('Nato'), 'Narration casing makes word-spoken acronyms pronounceable');
   assert(casing.includes('HTML'), 'Narration casing preserves letter-spelled initialisms');

@@ -70,6 +70,9 @@ function offlineChapterSnapshot(chapter, index) {
   return {
     index: Number.isInteger(chapter?.index) ? chapter.index : index,
     title: chapter?.title || `Chapter ${index + 1}`,
+    fromToc: chapter?.fromToc,
+    titleSource: chapter?.titleSource,
+    tocTitleSource: chapter?.tocTitleSource,
     rawTitle: chapter?.rawTitle || chapter?.title || '',
     type: chapter?.type || 'chapter',
     empty: Boolean(chapter?.empty),
