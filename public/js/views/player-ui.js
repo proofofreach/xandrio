@@ -13,7 +13,7 @@ import { getNarrationSummary, getPremiumChapterReadiness, isPremiumVoiceSelected
 import { bookTimelinePosition, bookTimelineSeekTarget } from '../util/book-timeline.mjs';
 import { timeLeftLabel } from '../util/time-left.mjs';
 import { isPlayerFailureState, playerStatusShortLabel } from '../player-status.mjs';
-import { friendlyChapterType, chapterListItemState, chapterListOrdinal, chapterNumbering, chapterPositionLabel, chapterProgressContext, sharedTitlePrefixes, titleRepeatsChapterNumber, titleLeadingNumber, isNarrativeChapter, expandNumericChapterTitle, findPreferredStartChapterIndex, firstDisplaySentence, extractTitleLikeSubtitle } from '../util/chapter-labels.mjs';
+import { friendlyChapterType, chapterListItemState, chapterListOrdinal, chapterNumbering, chapterPositionLabel, chapterProgressContext, sharedTitlePrefixes, titleRepeatsChapterNumber, titleLeadingNumber, isNarrativeChapter, expandNumericChapterTitle, findPreferredStartChapterIndex, inferredChapterTitle, chapterMarker, hasAuthoredTitle } from '../util/chapter-labels.mjs';
 
 const ICON_PREPARING = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="icon" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7 3h10M7 21h10M8 3v4l4 5-4 5v4M16 3v4l-4 5 4 5v4"/></svg>';
 const TIME_DISPLAY_KEY = 'xandrio_time_display';
@@ -395,31 +395,9 @@ export function displayChapterTitle(chapter, fallbackIndex = 0) {
     .replace(/\s+/g, ' ')
     .trim();
   const expandedNumericTitle = expandNumericChapterTitle(raw);
-  if (expandedNumericTitle !== raw) return expandedNumericTitle;
+  if (hasAuthoredTitle(chapter) || expandedNumericTitle !== raw) return expandedNumericTitle;
 
-  const chapterMatch = raw.match(/^(chapter\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|the\s+first)\b|ch\.?\s*(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b)/i);
-  if (chapterMatch) {
-    const prefix = chapterMatch[1].replace(/\s+/g, ' ').trim();
-    const suffix = raw.slice(chapterMatch[0].length).trim().replace(/^[:.\-–—]\s*/, '');
-    const subtitle = extractTitleLikeSubtitle(suffix);
-    return subtitle ? `${prefix} ${subtitle}` : prefix;
-  }
-
-  const numberedMatch = raw.match(/^((?:\d+|[ivxlcdm]+)[.:\-–—]?)(?:\s+|$)/i);
-  if (numberedMatch) {
-    const suffix = raw.slice(numberedMatch[0].length).trim();
-    if (/[.!?]\s+[A-Z"']/.test(suffix)) {
-      const subtitle = extractTitleLikeSubtitle(suffix);
-      return subtitle ? `${numberedMatch[1].trim()} ${subtitle}` : numberedMatch[1].trim();
-    }
-  }
-
-  const sentenceBreak = firstDisplaySentence(raw, { minLength: 12, maxLength: 80 });
-  if (sentenceBreak) return sentenceBreak;
-
-  if (raw.length <= 80) return raw;
-
-  return `${raw.slice(0, 77).trim()}...`;
+  return inferredChapterTitle(raw);
 }
 
 export function updateChapterTrigger() {
@@ -448,8 +426,11 @@ export function chapterRowLabels(chapters, index) {
   const ordinal = chapterPositionLabel(chapters, index);
   let name = title;
   if (/^Chapter \d+ of \d+$/.test(ordinal)) {
-    const rest = title.replace(/^(?:chapter|ch\.?)\s+[\w-]+\s*[:.\-–—]?\s*/i, '').trim();
-    if (rest && rest !== title) name = rest;
+    const marker = chapterMarker(title);
+    if (marker?.explicit) {
+      const rest = title.slice(marker.label.length).replace(/^\s*[:.),;…?\p{Pd}−]?\s*/u, '');
+      if (rest) name = rest;
+    }
   }
   return { ordinal, name };
 }

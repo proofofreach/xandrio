@@ -21,6 +21,31 @@ function test(name, fn) {
   const moduleUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'util', 'chapter-labels.mjs'));
   const { chapterListItemState, chapterListOrdinal, chapterProgressContext, chapterNumbering, chapterTotal, chapterPositionLabel, chapterResumeLabel, sharedTitlePrefixes, expandNumericChapterTitle, findPreferredStartChapterIndex, firstDisplaySentence } = await import(moduleUrl.href);
 
+  test('punctuated number words, Roman numerals and ordinary words remain distinct', () => {
+    const { titleLeadingNumber } = require('../public/js/util/chapter-labels.mjs');
+    for (const sep of [',', ';', '…', '?', '/', '‑', '−', '―']) {
+      assert.equal(titleLeadingNumber('Chapter 18' + sep + ' The River'), 18);
+    }
+    assert.equal(titleLeadingNumber('IV The Storm'), 4);
+    assert.equal(titleLeadingNumber('D. H. Lawrence'), null);
+    assert.equal(titleLeadingNumber('Chapter One Hundred and Twenty-One: Winter'), 121);
+    assert.equal(chapterTotal(['The River', '24 Hours in Tulsa', 'Home'].map(title => ({ title }))), 3);
+    assert.equal(findPreferredStartChapterIndex(['Genesis', '1 Samuel', 'Psalms'].map(title => ({ title, textLength: 900 }))), 0);
+    assert.equal(titleLeadingNumber('Chapter Twenty One: The River'), 21);
+    assert.equal(chapterTotal(['One: The River', 'Two: The Port', 'Three: The Return'].map(title => ({ title }))), 3);
+    assert.equal(titleLeadingNumber('Twenty-One: Home'), 21);
+    assert.equal(titleLeadingNumber('One Day in May'), null);
+    assert.equal(titleLeadingNumber('Chapter Twenty-One. The River'), 21);
+    assert.equal(titleLeadingNumber('Ch. Eleven: Winter'), 11);
+    assert.equal(titleLeadingNumber('Chapter CIVIL: Rights'), null);
+    assert.equal(titleLeadingNumber('Civil: Society'), null);
+    assert.equal(titleLeadingNumber('Chapter IIII'), null);
+    assert.equal(titleLeadingNumber('Chapter IX—Home'), 9);
+    assert.equal(findPreferredStartChapterIndex([
+      { title: 'I Remember', type: 'frontmatter' }, { title: 'Chapter 1', type: 'chapter' }
+    ]), 1);
+  });
+
   test('numeric source titles are presented as chapter labels', () => {
     assert.strictEqual(expandNumericChapterTitle('1'), 'Chapter 1');
     assert.strictEqual(expandNumericChapterTitle('15'), 'Chapter 15');
