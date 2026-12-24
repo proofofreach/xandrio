@@ -213,7 +213,6 @@
 .timer-sheet-panel .timer-option + .timer-option { border-top: 1px solid var(--border); }
 @media (hover: hover) { .timer-sheet-panel .timer-option:hover { background: color-mix(in oklab, var(--text) 5%, transparent); color: var(--text); } }
 .timer-sheet-panel .timer-option:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; border-radius: 10px; }
-.timer-sheet-panel .timer-option.timer-option-wide { grid-column: auto; }
 .timer-sheet-panel .timer-option.active {
   background: transparent;
   color: var(--accent-text);
