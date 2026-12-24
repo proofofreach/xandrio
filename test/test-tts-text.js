@@ -207,7 +207,7 @@ test('narrates Roman chapter markers as cardinal numbers', () => {
 test('reads a Roman marker only at the chapter start or as a whole heading block', () => {
   const prose = 'He paused. I-I think so, he said. I: The first thing is that. V. The fifth one came. X-rays were taken.';
   const text = `IV\n\n${prose}\n\nI—I froze in the doorway and could not move my feet at all for a long time, and the cold came in.\n\nII. THE RETURN\n\nIII\n\nV : Lucifer is fallen.`;
-  const expected = `four\n\n${prose}\n\nI—I froze in the doorway and could not move my feet at all for a long time, and the cold came in.\n\ntwo. THE Return\n\nthree\n\nV: Lucifer is fallen.`;
+  const expected = `four\n\n${prose}\n\nI—I froze in the doorway and could not move my feet at all for a long time, and the cold came in.\n\ntwo. The Return\n\nthree\n\nV: Lucifer is fallen.`;
   // Planning re-prepares each block, sentence and split part. None of them
   // starts the document, so the planned chunks must keep the same words.
   for (const [policy, maxChars] of [['legacy-v1', 40], ['legacy-v1', 4000], ['ramp-v1', 40], ['hybrid-v1', 4000], ['paragraph-v1', 40]]) {
