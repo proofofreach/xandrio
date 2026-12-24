@@ -13,7 +13,7 @@ import { getNarrationSummary, getPremiumChapterReadiness, isPremiumVoiceSelected
 import { bookTimelinePosition, bookTimelineSeekTarget } from '../util/book-timeline.mjs';
 import { timeLeftLabel } from '../util/time-left.mjs';
 import { isPlayerFailureState, playerStatusShortLabel } from '../player-status.mjs';
-import { friendlyChapterType, chapterListItemState, chapterListOrdinal, chapterNumbering, chapterPositionLabel, chapterProgressContext, sharedTitlePrefixes, titleRepeatsChapterNumber, titleLeadingNumber, isNarrativeChapter, expandNumericChapterTitle, findPreferredStartChapterIndex, firstDisplaySentence } from '../util/chapter-labels.mjs';
+import { friendlyChapterType, chapterListItemState, chapterListOrdinal, chapterNumbering, chapterPositionLabel, chapterProgressContext, sharedTitlePrefixes, titleRepeatsChapterNumber, titleLeadingNumber, isNarrativeChapter, expandNumericChapterTitle, findPreferredStartChapterIndex, firstDisplaySentence, extractTitleLikeSubtitle } from '../util/chapter-labels.mjs';
 
 const ICON_PREPARING = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="icon" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7 3h10M7 21h10M8 3v4l4 5-4 5v4M16 3v4l-4 5 4 5v4"/></svg>';
 const TIME_DISPLAY_KEY = 'xandrio_time_display';
@@ -420,22 +420,6 @@ export function displayChapterTitle(chapter, fallbackIndex = 0) {
   if (raw.length <= 80) return raw;
 
   return `${raw.slice(0, 77).trim()}...`;
-}
-
-function extractTitleLikeSubtitle(text = '') {
-  const raw = String(text || '').trim();
-  if (!raw) return '';
-
-  const firstSentence = firstDisplaySentence(raw, { minLength: 1, maxLength: 80 });
-  const candidate = (firstSentence ? firstSentence.slice(0, -1) : raw).trim();
-  if (!candidate || candidate.length > 60) return '';
-
-  const words = candidate.split(/\s+/);
-  if (words.length > 8) return '';
-  if (/^(it|this|that|there|he|she|they|we|i|you)\b/i.test(candidate)) return '';
-  if (/\b(was|were|is|are|am|had|has|have|said|says|went|came|looked|thought)\b/i.test(candidate) && words.length > 3) return '';
-
-  return candidate.replace(/[:.\-–—]+$/, '').trim();
 }
 
 export function updateChapterTrigger() {

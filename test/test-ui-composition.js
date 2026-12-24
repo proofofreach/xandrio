@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { normalizeChapterTitleForDisplay } = require('../lib/chapters/classification');
 const { chromium } = require('playwright');
 const { startScenarioEnvironment } = require('./fixtures/scenarios/lib/environment');
 
@@ -119,6 +120,16 @@ async function box(locator) {
             `all transport targets remain visible and usable with enlarged text: ${JSON.stringify(transport)}`);
           await page.evaluate(() => { document.documentElement.style.zoom = ''; });
         }
+        const subtitle = 'A New World Is Revealed to Me';
+        const title = normalizeChapterTitleForDisplay(`Chapter 2. ${subtitle}`);
+        const labels = await page.evaluate(async title => {
+          const { displayChapterTitle, chapterRowLabels } = await import('/js/views/player-ui.js');
+          const chapters = ['Chapter 1', title, 'Chapter 3'].map(title => ({ title, type: 'chapter' }));
+          return { list: displayChapterTitle(chapters[1], 1), row: chapterRowLabels(chapters, 1) };
+        }, title);
+        assert.equal(labels.list, `Chapter 2 ${subtitle}`);
+        assert.deepEqual(labels.row, { ordinal: 'Chapter 2 of 3', name: subtitle });
+        passed++;
         await page.locator('#chapter-sheet-btn').click();
         assert(await page.locator('#chapter-sheet').isVisible());
         await page.keyboard.press('Escape');

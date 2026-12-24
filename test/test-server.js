@@ -1018,6 +1018,17 @@ section('12. Preferred audio start chapter');
     'Chapter 1 The Boy Who Lived',
     'Chapter title preserves short real subtitle before body prose'
   );
+  for (const separator of ['.', ':', '']) {
+    assertEqual(
+      normalizeChapterTitleForDisplay(`Chapter 2${separator} A New World Is Revealed to Me`),
+      'Chapter 2 A New World Is Revealed to Me',
+      'A title-case verb does not turn an authored chapter name into body prose'
+    );
+  }
+  assertEqual(normalizeChapterTitleForDisplay('Chapter 3: We Were Here Before the Storm'),
+    'Chapter 3 We Were Here Before the Storm', 'Preserve title-case pronouns and verbs');
+  assertEqual(normalizeChapterTitleForDisplay('Chapter 3 We were here before the storm. Then it rained.'),
+    'Chapter 3', 'Discard an opening sentence with a pronoun and verb');
   assertEqual(
     normalizeChapterTitleForDisplay('Chapter 2: A Window Opens'),
     'Chapter 2 A Window Opens',
