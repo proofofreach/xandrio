@@ -17,7 +17,7 @@ import { holdDownloadWakeLock, releaseDownloadWakeLock } from './offline-wake-lo
  * with OFFLINE_ROUTE_CONTRACT_VERSION instead of tying downloads to a build id.
  * This value MUST equal CACHE_VERSION in public/sw.js.
  */
-export const EXPECTED_OFFLINE_SW_VERSION = 'xandrio-v284';
+export const EXPECTED_OFFLINE_SW_VERSION = 'xandrio-v296';
 export const MINIMUM_OFFLINE_ROUTE_CONTRACT = 1;
 export const BLOCK_OFFLINE_ROUTE_CONTRACT = 2;
 let certifiedOfflineController = null;

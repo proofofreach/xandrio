@@ -62,7 +62,7 @@ const code = [
     positionFor: () => null, bookProgressInfo: () => null, effectiveSpeedForBook: () => 1,
     getReferencePlaybackSpeed: () => 1, deviceState: status => status, narrationState: () => ({}),
     bookTimeLeft: () => null, livePositionFor: () => null, primaryState: () => null,
-    pendingBookDownloads: new Set(), audioActivity: new Map(), audioActivityKey: '', cssEscape: String, scheduleFit: noop, isAvailableOnDevice: status => status.downloaded,
+    downloadIsStarting: () => false, audioActivity: new Map(), audioActivityKey: '', cssEscape: String, scheduleFit: noop, isAvailableOnDevice: status => status.downloaded,
     safeAttr: String, escapeHTML: String, coverImageHTML: () => '', progressBarHTML: () => '',
     bookBylineHTML: () => '', statusLineHTML: () => '', gridLinesHTML: () => '',
     tableColumnsHTML: () => '', offlineStatusHTML: () => '', GLYPH: { more: '' }, DELETE_GLYPH: '',

@@ -219,20 +219,81 @@ export function migrateLegacyOfflineCaches() {
   return migration;
 }
 
+function endingKey(bookId) {
+  return `xandrio_offline_ended:${offlineScopeId()}:${bookId}`;
+}
+
+/** Which cancel or removal of this title came last, in any window. */
+export function lastEnding(bookId) {
+  return localStorage.getItem(endingKey(bookId)) || '';
+}
+
+/** Ends everything begun for this title so far, also in other windows. */
+export function endEarlierWork(bookId) {
+  try {
+    localStorage.setItem(endingKey(bookId), `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  } catch {
+    // Too full to say so: this window still knows, by its intents.
+  }
+}
+
 /** Marks this account's current wish for one title; see session.intents. */
 export function downloadIntent(bookId) {
   const key = `${offlineScopeId()}:${bookId}`;
-  return `${key}:${session.intents.get(key) || 0}`;
+  return `${key}:${session.accountChanges}:${session.intents.get(key) || 0}:${lastEnding(bookId)}`;
 }
 
 export function changeDownloadIntent(bookId) {
   const key = `${offlineScopeId()}:${bookId}`;
   session.intents.set(key, (session.intents.get(key) || 0) + 1);
   session.storageStops.delete(key);
+  return downloadIntent(bookId);
+}
+
+/** May work begun for this wish still start, or write what it found? */
+export function intentHolds(bookId, intent) {
+  return session.leavingScope !== offlineScopeId() && intent === downloadIntent(bookId) &&
+    session.settling.get(storageStopKey(bookId)) !== intent;
 }
 
 export function storageStopKey(bookId) {
   return `${offlineScopeId()}:${bookId}`;
+}
+
+export const TITLE_WAIT_MS = 2 * 60_000;
+
+/**
+ * Runs `work` while no other page saves or deletes this title's audio. Asked
+ * for in turn, across tabs. When the turn does not come in time, `work` learns
+ * that the title is not its own and must leave the audio alone.
+ */
+export async function withTitleAudio(bookId, work, { signal, waitMs = TITLE_WAIT_MS } = {}) {
+  const locks = globalThis.navigator?.locks;
+  if (typeof locks?.request !== 'function') return work(true);
+  const waiting = new AbortController();
+  const stop = () => waiting.abort();
+  const timer = Number.isFinite(waitMs) ? setTimeout(stop, waitMs) : null;
+  if (signal?.aborted) stop();
+  signal?.addEventListener('abort', stop, { once: true });
+  const settle = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+  };
+  let started = false;
+  const run = owned => {
+    started = true;
+    settle();
+    return work(owned);
+  };
+  try {
+    return await locks.request(`xandrio-offline-title:${storageStopKey(bookId)}`, { signal: waiting.signal }, () => run(true));
+  } catch (error) {
+    if (started) throw error;
+    // Not waiting any longer, or a browser that refuses locks altogether.
+    return run(!waiting.signal.aborted);
+  } finally {
+    settle();
+  }
 }
 
 export function persistWorkingEntry(bookId, entry) {

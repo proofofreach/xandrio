@@ -15,10 +15,10 @@ import { probeOfflinePlaybackRoute } from './offline-playback.mjs';
 import { schedulePreparationPoll } from './offline-preparation.mjs';
 import { session } from './offline-session.mjs';
 import {
-  changeDownloadIntent, getOfflineManifest, hasCachedChapter, OFFLINE_AUDIO_CACHE, OFFLINE_BODY_VERIFICATION_VERSION,
+  changeDownloadIntent, downloadIntent, getOfflineManifest, hasCachedChapter, OFFLINE_AUDIO_CACHE, OFFLINE_BODY_VERIFICATION_VERSION,
   OFFLINE_MANIFEST_VERSION, OFFLINE_TITLE_CACHE, offlineAudioRequest, offlineCacheName,
   offlineDeviceSnapshotScope, offlineEntryForBook, offlineScopeId, offlineState, offlineTitleRequest,
-  saveOfflineManifest, setOfflineEntryState, validTitleData
+  endEarlierWork, saveOfflineManifest, setOfflineEntryState, storageStopKey, TITLE_WAIT_MS, validTitleData, withTitleAudio
 } from './offline-store.mjs';
 import {
   getOfflineLibraryBooks, isHydratableOfflineEntry, offlineEntryLayoutStale, offlineStateLabel,
@@ -60,9 +60,11 @@ export async function getVerifiedOfflineLibraryBooks() {
  */
 export async function reprobeVerifyingDownloads() {
   if (!('caches' in globalThis) || !hasCompatibleOfflineWorkerController()) return false;
+  const scope = offlineScopeId();
   const manifest = getOfflineManifest();
   let changed = false;
   for (const [bookId, entry] of Object.entries(manifest)) {
+    if (offlineScopeId() !== scope) return changed;
     if (entry?.storageBackend === 'idb') continue;
     if (!Array.isArray(entry?.chapterEntries)) continue;
     // Two populations need checking: entries still waiting for certification,
@@ -83,6 +85,7 @@ export async function reprobeVerifyingDownloads() {
     // One chapter answers for the route, not for the book: every other one
     // must still be here as well.
     if (uncertified && !await verifyOfflineEntry(await caches.open(offlineCacheName(OFFLINE_AUDIO_CACHE)), entry)) {
+      if (offlineScopeId() !== scope) return changed;
       const current = getOfflineManifest();
       if (current[bookId]?.state !== 'verifying') continue;
       current[bookId] = { ...current[bookId], state: 'incomplete', progressPhase: 'Interrupted' };
@@ -96,6 +99,7 @@ export async function reprobeVerifyingDownloads() {
       entry.chapterEntries[chapterIndex]?.size
     ).catch(() => ({ ok: false, swVersion: '' }));
 
+    if (offlineScopeId() !== scope) return changed;
     const latest = getOfflineManifest();
     // Do not fight a download or repair that started after this pass began.
     if (latest[bookId]?.state !== entry.state) continue;
@@ -335,10 +339,19 @@ async function pruneUnavailableChapterEntries(
   // would otherwise delete the freshly verified bytes.
   const transferring = () => String(session.downloadBookId) === String(bookId);
   if (transferring()) return false;
-  const manifest = getOfflineManifest(scopeId);
-  const entry = manifest[bookId];
+  const entry = getOfflineManifest(scopeId)[bookId];
   if (!entry || !Array.isArray(entry.chapterEntries)) return false;
-  let changed = false;
+  // Reading audio takes time. The record may be removed, or saved again by a
+  // transfer, meanwhile; what was found then no longer counts.
+  const recordNow = () => {
+    if (transferring()) return null;
+    const manifest = getOfflineManifest(scopeId);
+    const latest = manifest[bookId];
+    return Array.isArray(latest?.chapterEntries) && latest.downloadStartedAt === entry.downloadStartedAt &&
+      latest.downloadedAt === entry.downloadedAt ? { manifest, latest } : null;
+  };
+  const verified = [];
+  const lost = [];
   for (let index = 0; index < entry.chapterEntries.length; index++) {
     const expected = entry.chapterEntries[index];
     if (!expected) continue;
@@ -354,28 +367,37 @@ async function pruneUnavailableChapterEntries(
         })
       : null;
     audit?.check();
-    if (transferring()) return false;
+    if (!recordNow()) return false;
     if (response && (presenceOnly || canReuseChapter(expected, identity, expected.variantKey))) {
       if (!presenceOnly && expected.bodyVerificationVersion !== OFFLINE_BODY_VERIFICATION_VERSION) {
-        expected.bodyVerificationVersion = OFFLINE_BODY_VERIFICATION_VERSION;
         await backfillContentIdentity(cache, request, response.headers, identity).catch(() => {});
-        changed = true;
+        verified.push(index);
       }
       continue;
     }
     await cache.delete(request).catch(() => {});
-    entry.chapterEntries[index] = null;
-    changed = true;
+    lost.push(index);
   }
-  if (!changed) return false;
-  entry.bytes = entry.chapterEntries.reduce(
-    (sum, chapter) => sum + (Number(chapter?.size) || 0),
-    0
-  );
-  if (entry.mode === 'full' && ['ready', 'verifying'].includes(entry.state)) entry.state = 'incomplete';
-  // The lost chapter is new work, though the server has nothing new.
-  delete entry.transferCheckedRevision;
-  delete entry.transferCheckedPrepared;
+  const record = recordNow();
+  if (!record) return false;
+  const { manifest, latest } = record;
+  const sameChapter = index => {
+    const chapter = latest.chapterEntries[index];
+    return Boolean(chapter) && chapter.contentHash === entry.chapterEntries[index].contentHash &&
+      chapter.variantKey === entry.chapterEntries[index].variantKey;
+  };
+  const proven = verified.filter(sameChapter);
+  const gone = lost.filter(sameChapter);
+  if (proven.length + gone.length === 0) return false;
+  for (const index of proven) latest.chapterEntries[index].bodyVerificationVersion = OFFLINE_BODY_VERIFICATION_VERSION;
+  if (gone.length > 0) {
+    for (const index of gone) latest.chapterEntries[index] = null;
+    latest.bytes = latest.chapterEntries.reduce((sum, chapter) => sum + (Number(chapter?.size) || 0), 0);
+    if (latest.mode === 'full' && ['ready', 'verifying'].includes(latest.state)) latest.state = 'incomplete';
+    // The lost chapter is new work, though the server has nothing new.
+    delete latest.transferCheckedRevision;
+    delete latest.transferCheckedPrepared;
+  }
   saveOfflineManifest(manifest, scopeId);
   schedulePreparationPoll();
   return true;
@@ -612,19 +634,70 @@ async function deleteMatchingCacheEntries(cacheName, route, bookId, fallbackCoun
 export async function removeOfflineBook(bookId, options = {}) {
   const id = String(bookId || '');
   if (!id) return { removed: false, audioEntries: 0, titleEntries: 0 };
-  changeDownloadIntent(id);
+  endEarlierWork(id);
+  const intent = changeDownloadIntent(id);
+  const key = storageStopKey(id);
+  // No automatic pass may start on what is being taken away.
+  session.settling.set(key, intent);
+  const removing = removeSettledBook(id, intent, options);
+  // One removal can follow another; a new download waits for all of them.
+  const settled = Promise.allSettled([session.removals.get(key), removing]);
+  session.removals.set(key, settled);
+  void settled.then(() => { if (session.removals.get(key) === settled) session.removals.delete(key); });
+  try {
+    return await removing;
+  } finally {
+    if (session.settling.get(key) === intent) session.settling.delete(key);
+  }
+}
+
+async function removeSettledBook(id, intent, options) {
   const scope = offlineScopeId();
+  const entry = offlineEntryForBook(id);
+  const inBlocks = entry?.storageBackend === 'idb';
+  // Every page that wants this title's audio from here on waits its turn.
+  let release;
+  const writersDone = new Promise(resolve => { release = resolve; });
+  const deleting = inBlocks ? null : withTitleAudio(id, async () => {
+    await writersDone;
+    if (offlineScopeId() !== scope) return null;
+    return {
+      audioEntries: await deleteMatchingCacheEntries(OFFLINE_AUDIO_CACHE, '/api/audio', id, Number(entry?.chapters) || 0),
+      titleEntries: await deleteMatchingCacheEntries(OFFLINE_TITLE_CACHE, '/api/cover', id)
+    };
+    // Its turn always comes before that of any later download, however long
+    // another page takes. Only this page stops watching at some point.
+  }, { waitMs: Infinity });
+  // The record goes first: whoever still saves this title sees that and stops,
+  // and a download asked for meanwhile starts from nothing.
+  const forget = () => {
+    const manifest = getOfflineManifest(scope);
+    delete manifest[id];
+    saveOfflineManifest(manifest, scope);
+  };
+  let forgotten = false;
+  try {
+    if (!inBlocks) forget();
+    forgotten = true;
+  } catch {
+    // A full device may take it once the audio is gone.
+  }
   const downloadCompletion = session.downloadBookId === id ? session.downloadCompletion : null;
   if (downloadCompletion) session.downloadAbort?.abort();
   const rollingWaits = [...session.rollingCompletions.entries()]
     .filter(([key]) => key.startsWith(`${id}:`))
     .map(([, completion]) => completion);
   if (rollingWaits.length > 0) session.rollingAbort?.abort();
-  await Promise.all([downloadCompletion, ...rollingWaits].filter(Boolean));
+  const coverWrite = session.coverWrites.get(storageStopKey(id))?.catch(() => {});
+  await Promise.all([downloadCompletion, coverWrite, ...rollingWaits].filter(Boolean)).finally(release);
+  let timer;
+  const deleted = await Promise.race([
+    deleting,
+    new Promise(resolve => { timer = setTimeout(() => resolve(null), TITLE_WAIT_MS); })
+  ]).finally(() => clearTimeout(timer));
   if (offlineScopeId() !== scope) return { removed: false, audioEntries: 0, titleEntries: 0 };
 
-  const entry = offlineEntryForBook(id);
-  if (entry?.storageBackend === 'idb') {
+  if (inBlocks) {
     const removed = await session.device?.remove(id, offlineScopeId());
     const titleEntries = await deleteMatchingCacheEntries(OFFLINE_TITLE_CACHE, '/api/cover', id);
     if (options.removePlaybackState) {
@@ -635,23 +708,15 @@ export async function removeOfflineBook(bookId, options = {}) {
     if (options.render !== false) renderOfflineState();
     return { removed: Boolean(removed), audioEntries: 0, titleEntries };
   }
-  const audioEntries = await deleteMatchingCacheEntries(
-    OFFLINE_AUDIO_CACHE,
-    '/api/audio',
-    id,
-    Number(entry?.chapters) || 0
-  );
-  const titleEntries = await deleteMatchingCacheEntries(OFFLINE_TITLE_CACHE, '/api/cover', id);
-
-  const manifest = getOfflineManifest(scope);
-  const removed = Boolean(manifest[id]);
-  delete manifest[id];
-  saveOfflineManifest(manifest, scope);
+  const result = { removed: Boolean(entry), audioEntries: 0, titleEntries: 0, ...deleted };
+  // Asked for again meanwhile: what is recorded now belongs to that download.
+  if (intent !== downloadIntent(id)) return result;
+  if (!forgotten) forget();
   if (options.removePlaybackState) {
     localStorage.removeItem(`xandrio_book_meta:${id}`);
     removePlaybackCheckpoint(offlineScopeId(), id);
     removePendingPositionsForBook(id);
   }
   if (options.render !== false) renderOfflineState();
-  return { removed, audioEntries, titleEntries };
+  return result;
 }
