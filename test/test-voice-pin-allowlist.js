@@ -75,7 +75,12 @@ async function statusOf(promise) {
   await require('../server').__test.refreshSettingsSnapshots?.();
   assert.notEqual(getActiveVoice('unpinned-book'), 'en-US-AndrewMultilingualNeural');
   console.log('  ✓ a global voice from an excluded provider is not served');
-  console.log('voice pin allowlist: 9 passed, 0 failed');
+  fs.writeFileSync(path.join(data, 'narrator-check.json'), JSON.stringify({ languages: { a: false } }));
+  await require('../server').__test.refreshSettingsSnapshots();
+  assert.match(getActiveVoice('unpinned-book'), /^kokoro:b/);
+  assert.equal(getActiveVoice('kokoro-pinned'), 'kokoro:af_heart');
+  console.log('  ✓ the narrator chosen in its place speaks a language that works');
+  console.log('voice pin allowlist: 10 passed, 0 failed');
   fs.rmSync(root, { recursive: true, force: true });
   process.exit(0);
 })().catch(error => {

@@ -4,10 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { installOfflineModules } = require('./fixtures/offline-modules');
 
 const root = path.join(__dirname, '..', 'public', 'js');
 const lib = fs.readFileSync(path.join(root, 'views/library.js'), 'utf8');
-const offline = fs.readFileSync(path.join(root, 'features/offline.js'), 'utf8');
+const offline = ['store', 'titles'].map(name => fs.readFileSync(path.join(root, `features/offline-${name}.mjs`), 'utf8')).join('\n');
 function between(source, start, end) {
   const a = source.indexOf(start), b = source.indexOf(end, a);
   assert(a >= 0 && b > a, `Missing source section: ${start}`);
@@ -119,22 +120,16 @@ const code = [
     titleData: { book: { id, title: 'A'.repeat(100000) }, chapters: [{}, {}] } });
   const accountEntries = { a: { one: partial('one') }, b: { two: partial('two') } };
   let account = 'a';
-  const availability = {
-    // Administrator telemetry (js/admin-telemetry.mjs) is a no-op here.
-    telemetryMark() {},
-    telemetryNow: () => 0,
-    offlineScopeId: () => account, offlineManifestKey: id => id,
-    readJSON: key => accountEntries[key] || {}, canClaimLegacyOfflineStorage: () => false,
-    offlineDeviceSnapshotScope: '', offlineDeviceSnapshot: {}, OFFLINE_MANIFEST_VERSION: 3,
-    structuredClone() { throw new Error('availability must not clone title metadata'); }
+  global.window = { location: { origin: 'https://reader.test' } };
+  Object.defineProperty(global, 'navigator', { configurable: true, value: { onLine: true } });
+  Object.defineProperty(global, '__offlineScope', { configurable: true, get: () => account });
+  global.localStorage = {
+    getItem: key => (key.startsWith('xandrio_offline_books:') ? JSON.stringify(accountEntries[key.split(':')[1]] || {}) : null),
+    setItem() {}, removeItem() {}
   };
-  vm.createContext(availability);
-  vm.runInContext([
-    between(offline, 'function readLegacyOfflineManifest(', 'function saveOfflineManifest('),
-    between(offline, 'export function offlineEntryForBook(', 'export function getOfflineLibraryBooks('),
-    between(offline, 'function offlineState(entry)', 'function offlineStateLabel('),
-    'this.has = hasOfflineBookData;'
-  ].join('\n'), availability);
+  global.structuredClone = () => { throw new Error('availability must not clone title metadata'); };
+  const offlineTitles = await installOfflineModules().load('features/offline-titles.mjs');
+  const availability = { has: offlineTitles.hasOfflineBookData };
   assert.equal(availability.has('one'), true, 'a partial full download is available');
   assert.equal(availability.has('two'), false, 'another account is excluded');
   accountEntries.a.one.chapterEntries = [null, null];

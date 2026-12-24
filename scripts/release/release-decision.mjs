@@ -21,7 +21,6 @@ function checkResult(entry) {
 export function releaseDecision(view, { head, unresolvedThreads = 0 }) {
   if (view.headRefOid !== head) return { action: 'changed', detail: `its head is ${view.headRefOid}, not ${head}` };
   const state = String(view.state || '').toUpperCase();
-  if (state === 'MERGED' && view.mergeCommit?.oid) return { action: 'merged', detail: view.mergeCommit.oid };
   if (state === 'CLOSED') return { action: 'closed', detail: 'it was closed without merging' };
 
   const checks = (view.statusCheckRollup || []).map(checkResult);
@@ -32,6 +31,9 @@ export function releaseDecision(view, { head, unresolvedThreads = 0 }) {
 
   const settled = checks.every(check => check.done) &&
     REQUIRED_CHECKS.every(name => checks.some(check => check.name === name));
-  if (settled && unresolvedThreads > 0) return { action: 'review', detail: `${unresolvedThreads} unresolved review thread(s)` };
-  return { action: 'wait', settled };
+  if (!settled) return { action: 'wait' };
+  // A merge is accepted on the same evidence as an open pull request.
+  if (state === 'MERGED') return view.mergeCommit?.oid ? { action: 'merged', detail: view.mergeCommit.oid } : { action: 'wait' };
+  if (unresolvedThreads > 0) return { action: 'review', detail: `${unresolvedThreads} unresolved review thread(s)` };
+  return { action: 'ready' };
 }
