@@ -443,9 +443,10 @@ const fixtureProse = label => `${label} prose continues for narration. `.repeat(
 
   const authored = 'Chapter 21: Who was there? The story of a night nobody could explain, and why we still remember it';
   const named = await writeEpubFixture('xandrio-titles-', {
-    spine: ['dedication.xhtml', 'blank.xhtml', 'story.xhtml', 'short.xhtml', 'end.xhtml'],
-    navPoints: [['Dedication', 'dedication.xhtml'], ['Chapter 20', 'blank.xhtml'], [authored, 'story.xhtml'], ['Winter', 'short.xhtml'], ['Chapter 22', 'end.xhtml']],
+    spine: ['frontcover.xhtml', 'dedication.xhtml', 'blank.xhtml', 'story.xhtml', 'short.xhtml', 'end.xhtml'],
+    navPoints: [['Front Cover', 'frontcover.xhtml'], ['Dedication', 'dedication.xhtml'], ['Chapter 20', 'blank.xhtml'], [authored, 'story.xhtml'], ['Winter', 'short.xhtml'], ['Chapter 22', 'end.xhtml']],
     files: {
+      'OEBPS/frontcover.xhtml': '<html><body><p>Cover illustration</p></body></html>',
       'OEBPS/dedication.xhtml': '<html><body><p>For Mary and the children</p></body></html>',
       'OEBPS/short.xhtml': '<html><body><h2>Winter</h2><p>It snowed.</p></body></html>',
       'OEBPS/blank.xhtml': '<html><body><img src="leaf.jpg"/></body></html>',
@@ -456,7 +457,11 @@ const fixtureProse = label => `${label} prose continues for narration. `.repeat(
   try {
     const chapters = await createBookDocument({ log: { log() {}, error() {} } }).extractChapters(named.epubPath);
     const story = chapters.find(ch => ch.text.includes('Morning prose'));
-    assert.equal(chapters.find(ch => ch.title === 'Dedication').type, 'frontmatter');
+    const cover = chapters.find(ch => ch.title === 'Front Cover');
+    assert.ok(cover.empty && cover.type === 'cover', 'short cover text stays out of playback');
+    const dedication = chapters.find(ch => ch.title === 'Dedication');
+    assert.equal(dedication.type, 'frontmatter');
+    assert.equal(dedication.rawType, 'divider', 'metadata corrections preserve the original structural identity');
     const short = chapters.find(ch => ch.title === 'Winter');
     assert.ok(short && !short.empty && short.type === 'content', 'a short authored story remains playable');
     assert.equal(story.title, authored, 'an empty leaf cannot take the next chapter or turn it into a biography');
