@@ -101,7 +101,8 @@ order:
    required check has passed, the merged tree is compared with the tested one,
    and that merged revision is deployed. A run that stops on an unresolved
    review comment or a lost connection keeps its PR; running the command again
-   continues with it. The VPS stages an
+   continues with it. The deployment runs on the VPS by itself, so a lost
+   connection neither stops nor repeats it. The VPS stages an
    immutable release under `/opt/xandrio/releases/<sha>`, atomically switches
    `/opt/xandrio/current`, verifies internal and external readiness, and
    automatically restores the previous release on failure. If flag-gated,
