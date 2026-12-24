@@ -17,7 +17,9 @@
  *   XANDRIO_PROD_ORIGIN    (default: https://xandrio.xyz)
  */
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
+import { isTransientGitHubFailure, withGitHubRetry } from './github-retry.mjs';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..');
 
@@ -110,6 +112,78 @@ export function assertDeploymentEvidence({
   };
 }
 
+const shellQuote = value => `'${String(value).replaceAll("'", `'\\''`)}'`;
+
+const pause = milliseconds => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+};
+
+/**
+ * Run a script on the server so that it always finishes there.
+ *
+ * Tied to one SSH session, a dropped connection could kill the script after
+ * it switched versions and before it checked them, with nothing left to roll
+ * back. Here the server owns the run, and this machine only starts it once and
+ * then reads its log. Every step can be repeated after a lost connection.
+ */
+export function runDetachedDeployment({
+  ssh,
+  script,
+  args,
+  remoteDir,
+  id = randomBytes(8).toString('hex'),
+  write = text => process.stdout.write(text),
+  log = message => console.log(message),
+  sleep = pause,
+  waitSeconds = 20,
+  timeoutMs = 20 * 60 * 1000
+}) {
+  const directory = `${remoteDir}/deployments/run-${id}`;
+  const reliably = run => withGitHubRetry(run, { attempts: 8, sleep, log });
+  const bytes = Buffer.byteLength(script);
+
+  // A cut-off upload must never run, so the size is checked before it counts.
+  reliably(() => ssh(`set -e; mkdir -p ${directory}; cd ${directory}; cat > script.part; ` +
+    `[ "$(wc -c < script.part)" -eq ${bytes} ]; mv script.part script`, script));
+  // mkdir succeeds once, so a repeated request cannot start a second run.
+  reliably(() => ssh(`cd ${directory} || exit 1; mkdir started 2>/dev/null || exit 0; ` +
+    `nohup bash -c 'bash script "$@"; echo $? > exit.part; mv exit.part exit' deploy ${args.map(shellQuote).join(' ')} ` +
+    '> log 2>&1 < /dev/null &'));
+
+  const deadline = Date.now() + timeoutMs;
+  let offset = 0;
+  let exitCode = null;
+  while (exitCode === null) {
+    if (Date.now() > deadline) {
+      fail(`the deployment is still running on the server; its log is ${directory}/log`);
+    }
+    let answer;
+    try {
+      answer = ssh(`cd ${directory} || exit 1; ` +
+        `for _ in $(seq ${Math.ceil(waitSeconds * 5)}); do [ -f exit ] && break; sleep 0.2; done; ` +
+        'state=$(cat exit 2>/dev/null || echo running); size=$(cat log 2>/dev/null | wc -c); ' +
+        `echo "$state $((size))"; [ $((size)) -le ${offset} ] || tail -c +${offset + 1} log | head -c $((size - ${offset}))`);
+    } catch (error) {
+      if (!isTransientGitHubFailure(error)) throw error;
+      log('Connection problem; the deployment continues on the server. Reconnecting...');
+      sleep(3000);
+      continue;
+    }
+    const headerEnd = answer.indexOf('\n');
+    const [state, size] = answer.slice(0, headerEnd).split(' ');
+    write(answer.slice(headerEnd + 1));
+    offset = Number(size);
+    if (state !== 'running') exitCode = Number(state);
+  }
+
+  if (exitCode !== 0) fail(`the server-side deployment ended with exit code ${exitCode}; its log is ${directory}/log`);
+  try {
+    ssh(`cd ${directory} && rm -f script exit log && rmdir started && cd .. && rmdir ${directory}`);
+  } catch {
+    log(`Left a finished run folder on the server: ${directory}`);
+  }
+}
+
 function parseArgs(argv) {
   const option = (name, fallback = '') => {
     const index = argv.indexOf(name);
@@ -133,11 +207,39 @@ function run(binary, args, options = {}) {
   return typeof output === 'string' ? output.trim() : '';
 }
 
+// A connection that stops answering is given up after 20 seconds, so that a
+// retry can replace it instead of waiting on a dead one.
+const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15',
+  '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=4'];
+
+// Any HTTP answer is final; only a request that got none is repeated.
+async function fetchReliably(url, attempts = 5) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10_000) });
+    } catch (error) {
+      if (attempt >= attempts) throw error;
+      await new Promise(done => setTimeout(done, 2000));
+    }
+  }
+}
+
+const sshRunner = target => (command, input = '') => execFileSync('ssh', [...SSH_OPTIONS, target, command], {
+  encoding: 'utf8',
+  input,
+  stdio: ['pipe', 'pipe', 'pipe'],
+  maxBuffer: 64 * 1024 * 1024
+});
+
 async function main() {
   const config = parseArgs(process.argv.slice(2));
   const sshTarget = validateSshTarget(config.sshTarget);
   const remoteDir = validateRemoteDir(config.remoteDir);
   const origin = validateProductionOrigin(config.origin);
+
+  const ssh = sshRunner(sshTarget);
+  const retry = { sleep: pause, log: message => console.log(message) };
+  const ask = command => withGitHubRetry(() => ssh(command), retry).trim();
 
   if (run('git', ['rev-parse', '--abbrev-ref', 'HEAD']) !== 'main') {
     fail('production promotion must run from private main');
@@ -154,13 +256,12 @@ async function main() {
   // seconds instead of a whole verification run. It changes nothing.
   if (config.preflight) {
     run('gh', ['auth', 'status', '--hostname', 'github.com'], { stdio: ['ignore', 'ignore', 'inherit'] });
-    run('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', sshTarget,
-      `test -d ${remoteDir}/.git && test -w ${remoteDir}/deployments`]);
+    ask(`test -d ${remoteDir}/.git && test -w ${remoteDir}/deployments`);
     console.log(`Release access confirmed: GitHub and ${origin}.`);
     return;
   }
 
-  run('git', ['fetch', 'public', 'main']);
+  withGitHubRetry(() => run('git', ['fetch', 'public', 'main']), retry);
   const base = run('git', ['rev-parse', '--verify', 'refs/tags/public-sync-base']);
   assertPublicPromotionReady({
     checkpointRevision: base,
@@ -183,43 +284,20 @@ async function main() {
 
   console.log(`Deploying public/main ${publicRevision} to ${sshTarget}:${remoteDir}`);
   const deployScript = run('git', ['show', `public/main:scripts/deploy-prod.sh`]);
-  run('ssh', [
-    sshTarget,
-    'bash',
-    '-s',
-    '--',
-    '--root',
-    remoteDir,
-    '--origin',
-    origin,
-    publicRevision
-  ], {
-    input: deployScript,
-    stdio: ['pipe', 'inherit', 'inherit']
+  runDetachedDeployment({
+    ssh,
+    script: `${deployScript}\n`,
+    args: ['--root', remoteDir, '--origin', origin, publicRevision],
+    remoteDir
   });
 
-  const deployedRevision = run('ssh', [
-    sshTarget,
-    `cat ${remoteDir}/current/.xandrio-revision`
-  ]);
-  const serviceState = run('ssh', [
-    sshTarget,
-    'systemctl is-active xandrio-web'
-  ]);
+  const deployedRevision = ask(`cat ${remoteDir}/current/.xandrio-revision`);
+  const serviceState = ask('systemctl is-active xandrio-web');
   const [healthResponse, readinessResponse] = await Promise.all([
-    fetch(`${origin}/health`, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000)
-    }),
-    fetch(`${origin}/ready`, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000)
-    })
+    fetchReliably(`${origin}/health`),
+    fetchReliably(`${origin}/ready`)
   ]);
-  const receiptSource = run('ssh', [
-    sshTarget,
-    `cat ${remoteDir}/deployments/latest.json`
-  ]);
+  const receiptSource = ask(`cat ${remoteDir}/deployments/latest.json`);
   let remoteReceipt;
   try {
     remoteReceipt = JSON.parse(receiptSource);

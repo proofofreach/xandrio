@@ -18,6 +18,7 @@ const TRANSIENT = new RegExp([
   // The connection was lost, as reported by gh, git or ssh.
   'error connecting to', 'dial tcp', 'i/o timeout', 'TLS handshake timeout', 'no such host',
   'could not resolve host', 'connection reset', 'connection refused', 'connection closed by',
+  'broken pipe', 'timeout, server .* not responding',
   '(?:connection|operation) timed out', 'network is unreachable', 'EAI_AGAIN'
 ].join('|'), 'i');
 
@@ -44,7 +45,7 @@ export function withGitHubRetry(run, { attempts = 6, sleep, log = () => {} } = {
     } catch (error) {
       if (attempt >= attempts || !isTransientGitHubFailure(error)) throw error;
       const wait = retryBackoffMs(attempt);
-      log(`GitHub is unavailable (attempt ${attempt}/${attempts}); retrying in ${Math.round(wait / 1000)}s...`);
+      log(`Connection problem (attempt ${attempt}/${attempts}); retrying in ${Math.round(wait / 1000)}s...`);
       sleep?.(wait);
     }
   }
