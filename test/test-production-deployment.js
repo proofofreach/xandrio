@@ -321,6 +321,80 @@ echo "$ENGINE_RESULT $(cat restarts 2>/dev/null | wc -l | tr -d ' ')"
     assert.match(source, /public\/main:scripts\/deploy-prod\.sh/);
   });
 
+  // The remote side is a real shell in a folder that stands in for the VPS.
+  async function remoteRun(script, { drop = () => false, args = ['one', 'two'], ...options } = {}) {
+    const directory = mkdtempSync(resolve(tmpdir(), 'xandrio-remote-deploy-'));
+    let calls = 0;
+    const output = [];
+    const ssh = (command, input = '') => {
+      calls += 1;
+      const when = drop(calls);
+      const lost = () => Object.assign(new Error('Command failed: ssh'), {
+        stderr: 'Read from remote host 203.0.113.10: Connection reset by peer\nclient_loop: send disconnect: Broken pipe'
+      });
+      if (when === 'before') throw lost();
+      const sent = when === 'truncated' ? input.slice(0, 10) : input;
+      const result = spawnSync('bash', ['-c', command], { input: sent, encoding: 'utf8' });
+      if (when) throw lost();
+      if (result.status !== 0) {
+        throw Object.assign(new Error(`remote exited ${result.status}`), { stderr: result.stderr, status: result.status });
+      }
+      return result.stdout;
+    };
+    try {
+      let error = null;
+      try {
+        deployment.runDetachedDeployment({
+          ssh, script: script.replaceAll('$HERE', directory), args, remoteDir: directory, id: 'test-run',
+          write: text => output.push(text), sleep: () => {}, waitSeconds: 0.2, ...options
+        });
+      } catch (caught) { error = caught; }
+      let effects = '';
+      try { effects = readFileSync(resolve(directory, 'effects'), 'utf8'); } catch {}
+      return { error, effects, output: output.join(''), calls };
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+  const DEPLOY = 'set -e\necho "start $1 $2"\necho ran >> "$HERE/effects"\nsleep 0.3\necho finished\n';
+
+  await check('a deployment is followed to its end and its output is shown once', async () => {
+    const run = await remoteRun(DEPLOY);
+    assert.equal(run.error, null);
+    assert.equal(run.output, 'start one two\nfinished\n');
+    assert.equal(run.effects, 'ran\n');
+  });
+
+  await check('a connection lost at any point neither stops nor repeats a deployment', async () => {
+    const total = (await remoteRun(DEPLOY)).calls;
+    assert.ok(total >= 4, 'upload, start, follow and clean-up');
+    for (let at = 1; at <= total; at += 1) {
+      for (const when of ['before', 'truncated', 'after']) {
+        const run = await remoteRun(DEPLOY, { drop: call => call === at && when });
+        assert.equal(run.error, null, `call ${at} lost ${when}: ${run.error?.message}`);
+        assert.equal(run.effects, 'ran\n', `call ${at} lost ${when}: the script ran exactly once`);
+        assert.equal(run.output, 'start one two\nfinished\n', `call ${at} lost ${when}`);
+      }
+    }
+  });
+
+  await check('a deployment that fails on the server fails the release, with its output', async () => {
+    const run = await remoteRun('echo "error: readiness failed" >&2\nexit 7\n');
+    assert.match(run.error.message, /exit code 7/);
+    assert.match(run.output, /error: readiness failed/);
+  });
+
+  await check('a refused login is reported at once, and a silent server within the time limit', async () => {
+    let attempts = 0;
+    assert.throws(() => deployment.runDetachedDeployment({
+      ssh: () => { attempts += 1; throw Object.assign(new Error('ssh'), { stderr: 'Permission denied (publickey).' }); },
+      script: 'true', args: [], remoteDir: '/nonexistent', id: 'x', sleep: () => {}
+    }), /ssh/);
+    assert.equal(attempts, 1);
+    const run = await remoteRun('sleep 3\n', { timeoutMs: 500 });
+    assert.match(run.error.message, /still running/);
+  });
+
   await check('public workflows install Chromium before browser-backed unit suites', () => {
     for (const workflow of ['test.yml', 'docker-image.yml']) {
       const source = readFileSync(resolve(__dirname, '..', '.github', 'workflows', workflow), 'utf8');
