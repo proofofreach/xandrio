@@ -7,6 +7,33 @@ and service-worker playback. It preserves existing downloads and the existing
 48 kbps mono, 24 kHz MP3 format. It does not require bulk narration generation,
 conversion, or redownload.
 
+## Default download path
+
+The default writer saves complete chapters in CacheStorage. Preparation and
+transfer start at the listener's chapter, continue to the end, then wrap to
+the beginning. The latest explicit starting chapter applies to a shared
+server request. The device counts listening time only to the first missing
+chapter, subtracting the current position and accounting for playback speed.
+
+The server records the contiguous prefix for older releases and rediscovers
+later chapters from published files. Other chapters can finish after one
+fails. Transient failures get up to two more attempts, after roughly one and
+five minutes. A later provider deadline takes precedence. Attempts and wait
+deadlines survive restarts and additional listeners joining the same request.
+After a storage, authentication or configuration failure, correct the cause
+and retry the title. Replacing the text or audio variant resets its budget.
+
+The app saves up to two chapters at once. While streaming, one slot waits
+and the other yields for up to a minute if playback buffers. A hidden page can keep
+saving while audio plays. After suspension, a stalled request is retired
+and the interrupted chapter can be fetched again. Completed chapters remain
+available. The server can continue preparing audio while the app is closed.
+
+## Opt-in IndexedDB path
+
+The block writer below remains disabled by default pending the physical
+iPhone checks in the rollout section.
+
 ```mermaid
 flowchart LR
   A[Durable device intent] --> B[Server preparation]

@@ -203,10 +203,8 @@ function chapterBook(count) {
       stateStore: journal,
       getBookChapters: chapterBook(3),
       chapterStatus: async ({ chapterIndex }) => ({ ready: published.has(chapterIndex), size: 10 }),
-      prepareChapter: async ({ chapterIndex, signal }) => {
+      prepareChapter: async ({ chapterIndex }) => {
         narrated.push(chapterIndex);
-        // Narration that ran ahead is stopped once packaging fails.
-        if (chapterIndex === 2) await abortable(new Promise(() => {}), signal);
         return {};
       },
       finalizeChapter: async ({ chapterIndex }) => {
@@ -221,6 +219,9 @@ function chapterBook(count) {
     assert.strictEqual(record.nextChapter, 1);
     assert.strictEqual(record.readyChapters, 1);
     assert.match(record.lastError, /not ready for chapter 2/);
+    // The chapter after the failed one is prepared all the same.
+    assert(published.has(2));
+    assert.strictEqual(record.preparedChapters, 2);
     await fs.rm(dir, { recursive: true, force: true });
   });
 
@@ -253,7 +254,7 @@ function chapterBook(count) {
     assert.strictEqual(record.nextChapter, 1);
     assert.strictEqual(record.readyChapters, 1);
     assert.strictEqual(record.preparedBytes, 10);
-    assert.strictEqual(record.lastError, 'TTS engine failed');
+    assert.strictEqual(record.lastError, 'Chapter 2: TTS engine failed');
     await fs.rm(dir, { recursive: true, force: true });
   });
 
@@ -508,7 +509,10 @@ function chapterBook(count) {
         },
         finalizeChapter: async ({ chapterIndex, signal }) => {
           await abortable(gate.promise, signal);
-          if (outcome === 'failure' && chapterIndex === 0) throw new Error('encoder crashed');
+          if (outcome === 'failure' && chapterIndex === 0) {
+            // A full disk stops the whole title, with narration under way.
+            throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+          }
         },
         onError: () => {}
       });

@@ -26,7 +26,7 @@ function test(name, fn) {
 (async () => {
   const util = name => pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'util', name)).href;
   const {
-    deviceState, narrationState, primaryState, statusLineVariants, gridTimeVariants
+    deviceState, downloadAction, narrationState, primaryState, statusLineVariants, gridTimeVariants
   } = await import(util('library-status.mjs'));
   const { chapterResumeLabel, chapterResumeLabels, chapterProgressContext } = await import(util('chapter-labels.mjs'));
   const { shortChapterContext } = await import(util('time-left.mjs'));
@@ -38,22 +38,45 @@ function test(name, fn) {
     assert.strictEqual(state.glyph, 'check');
     assert.strictEqual(state.notable, true);
   });
-  test('offline preparation shows a ring with its percentage', () => {
-    const state = deviceState({ kind: 'preparing', preparedChapters: 23, totalChapters: 50 });
-    assert.strictEqual(state.long, 'Preparing 46%');
-    assert.strictEqual(state.short, '46% ready');
+  test('preparing says how long the narration takes, and its ring waits for saved chapters', () => {
+    const state = deviceState({ kind: 'preparing', preparedChapters: 0, totalChapters: 50, narrationSecondsLeft: 2950 });
+    assert.strictEqual(state.long, 'Preparing · about 50 min');
+    assert.strictEqual(state.short, 'Preparing');
     assert.strictEqual(state.glyph, 'ring');
-    assert.strictEqual(state.percent, 46);
+    assert.strictEqual(state.percent, null);
     assert.strictEqual(state.tap, 'menu');
+    assert.strictEqual(deviceState({ kind: 'preparing', totalChapters: 50, narrationSecondsLeft: null }).long, 'Preparing');
   });
-  test('a partial copy that is still preparing states the chapters on the device', () => {
-    const state = deviceState({ kind: 'preparing', preparedChapters: 13, cachedChapters: 9, totalChapters: 21 });
-    assert.strictEqual(state.long, '9/21 on device · Preparing');
-    assert.strictEqual(state.short, '9/21 saved');
-    assert.strictEqual(state.glyph, 'ring');
+  const partly = { savedChapters: 9, cachedChapters: 9, totalChapters: 21, currentSaved: true, savedToEnd: false, offlineSeconds: 11400, online: true };
+  test('a partly saved book says how much can be heard offline', () => {
+    const state = deviceState({ ...partly, kind: 'preparing' });
+    assert.strictEqual(state.long, '3h 10m offline · Preparing');
+    assert.strictEqual(state.short, '3h 10m offline');
     assert.strictEqual(state.percent, 43);
-    assert.strictEqual(state.tap, 'menu');
-    assert.notStrictEqual(state.kind, 'downloaded');
+    assert.strictEqual(deviceState({ ...partly, kind: 'downloading' }).long, '3h 10m offline · Downloading');
+    assert.strictEqual(deviceState({ ...partly, kind: 'preparing', savedToEnd: true }).short, 'Rest of book offline');
+    assert.strictEqual(deviceState({ ...partly, kind: 'preparing', currentSaved: false, offlineSeconds: 0 }).short, '9/21 saved');
+  });
+  test('a full device and failed chapters are named, with a retry', () => {
+    const full = deviceState({ kind: 'storage-full', cachedChapters: 0, totalChapters: 21 });
+    assert.deepStrictEqual([full.long, full.glyph, full.tap, full.warn], ['Device is full', 'retry', 'download', true]);
+    const failed = deviceState({ ...partly, kind: 'preparation-error', failedChapters: [4, 7] });
+    assert.deepStrictEqual([failed.long, failed.glyph], ['3h 10m offline · 2 chapters failed', 'retry']);
+  });
+  test('every download can be cancelled, resumed or removed from the same menu', () => {
+    for (const kind of ['preparing', 'preparation-waiting', 'downloading']) {
+      assert.strictEqual(downloadAction({ ...partly, kind }).action, 'cancel', kind);
+    }
+    assert.strictEqual(downloadAction({ ...partly, kind: 'verifying' }).action, 'remove');
+    const partial = downloadAction({ ...partly, kind: 'partial-download' });
+    assert.deepStrictEqual([partial.action, partial.label, partial.removable], ['start', 'Download the rest', true]);
+    assert.deepStrictEqual(partial.lines, ['3h 10m offline from here · 9 of 21 chapters saved']);
+    const offline = downloadAction({ ...partly, kind: 'partial-download', online: false, currentSaved: false });
+    assert.deepStrictEqual([offline.action, offline.removable], ['none', true]);
+    assert.match(offline.lines[0], /^This chapter needs internet/);
+    assert.match(downloadAction({ kind: 'storage-full', storageNeededBytes: 125829120 }).lines[0], /Free 120 MB/);
+    assert.match(downloadAction({ kind: 'preparing', narrationSecondsLeft: 600 }).lines[0], /^About 10 min left to narrate\. You can close Xandrio/);
+    assert.strictEqual(downloadAction({ kind: 'downloaded', downloaded: true }).action, 'remove');
   });
 
   test('a failed offline preparation offers retry and states the failure in words', () => {
@@ -73,9 +96,10 @@ function test(name, fn) {
   test('a pending check is never offered as a second download', () => {
     assert.strictEqual(deviceState({ kind: 'ready-to-prepare' }, { pending: true }).tap, 'none');
   });
-  test('partial downloads keep the legacy continue action', () => {
+  test('a partial download offers the rest, or its menu without a connection', () => {
     const state = deviceState({ kind: 'partial-download', cachedChapters: 1, totalChapters: 3 });
-    assert.strictEqual(state.action, 'Partial 1/3 · Continue');
+    assert.strictEqual(state.action, 'Download the rest');
+    assert.strictEqual(deviceState({ kind: 'partial-download', cachedChapters: 1, totalChapters: 3, online: false }).tap, 'menu');
   });
 
   console.log('\n━━━ narration states ━━━');

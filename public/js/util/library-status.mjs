@@ -27,15 +27,44 @@ function state(long, short = long, extra = {}) {
   return { long, short: short || long, warn: false, ...extra };
 }
 
+/** "about 50 min", "about 2h 50m": rough on purpose, so it does not jump about. */
+export function roughTime(seconds) {
+  const minutes = Number(seconds) / 60;
+  if (!Number.isFinite(minutes) || seconds === null || minutes < 0) return '';
+  if (minutes < 10) return `about ${Math.max(1, Math.ceil(minutes))} min`;
+  if (minutes < 57.5) return `about ${Math.round(minutes / 5) * 5} min`;
+  return `about ${formatDuration(Math.round(minutes / 10) * 600)}`;
+}
+
+function megabytes(bytes) {
+  return `${Math.max(1, Math.round((Number(bytes) || 0) / 1024 / 1024))} MB`;
+}
+
+// What a partly saved book is worth without a connection, from the
+// listener's place on. '' when nothing is saved.
+function offlineReach(status) {
+  const saved = Number(status.savedChapters) || 0;
+  if (!saved) return '';
+  if (status.currentSaved && status.savedToEnd) return 'Rest of book offline';
+  if (status.currentSaved && status.offlineSeconds >= 60) return `${formatDuration(status.offlineSeconds)} offline`;
+  return `${saved}/${Number(status.totalChapters) || 0} saved`;
+}
+
 // The on-device copy, from offlineStatusForBook(). Returns the words plus
 // the trailing control: glyph ('download' | 'ring' | 'check' | 'retry'),
 // what a tap does ('download' runs the offline action, 'menu' opens the
 // book actions where Cancel / Remove live, 'none' is inert), and whether
 // the state is worth stating on the phone status line ("notable").
+// The ring always means one thing: chapters saved on this device.
 export function deviceState(status = {}, { pending = false } = {}) {
   const kind = status.kind || 'ready-to-prepare';
   const cached = Math.max(0, Number(status.cachedChapters) || 0);
   const total = Math.max(0, Number(status.totalChapters) || 0);
+  const reach = offlineReach(status);
+  const busy = (words, short = words, column = short) => ({
+    ...(reach ? state(`${reach} · ${words}`, reach) : state(words, short)),
+    kind, glyph: 'ring', percent: cached > 0 ? percentOf(cached, total) : null, tap: 'menu', notable: true, column: reach || column
+  });
   if (pending) {
     return { ...state('Checking audio', 'Checking'), kind: 'pending', glyph: 'ring', percent: null, tap: 'none', notable: true };
   }
@@ -44,50 +73,38 @@ export function deviceState(status = {}, { pending = false } = {}) {
   }
   switch (kind) {
     case 'preparing': {
-      // Chapters are saved as each is prepared. Once some are on the device,
-      // that count is the fact worth stating; the ring follows it too.
-      if (cached > 0 && total > 0) {
-        return {
-          ...state(`${cached}/${total} on device · Preparing`, `${cached}/${total} saved`),
-          kind, glyph: 'ring', percent: percentOf(cached, total), tap: 'menu', notable: true, column: `${cached}/${total} saved`
-        };
-      }
-      const percent = percentOf(status.preparedChapters, total);
-      return {
-        ...state(percent === null ? 'Preparing' : `Preparing ${percent}%`, percent === null ? 'Preparing' : `${percent}% ready`),
-        kind, glyph: 'ring', percent, tap: 'menu', notable: true, column: percent === null ? 'Preparing' : `${percent}%`
-      };
+      const left = reach ? '' : roughTime(status.narrationSecondsLeft ?? null);
+      return busy(left ? `Preparing · ${left}` : 'Preparing', 'Preparing');
     }
     case 'preparation-waiting':
-      if (cached > 0 && total > 0) {
-        return { ...state(`${cached}/${total} on device · Waiting`, `${cached}/${total} saved`), kind, glyph: 'ring', percent: percentOf(cached, total), tap: 'menu', notable: true, column: `${cached}/${total} saved` };
-      }
-      return { ...state('Waiting for audio', 'Waiting'), kind, glyph: 'ring', percent: null, tap: 'menu', notable: true, column: 'Waiting' };
-    case 'downloading': {
-      const percent = percentOf(cached, total);
-      return {
-        ...state(percent === null ? 'Downloading' : `Downloading ${percent}%`, percent === null ? 'Saving' : `Saving ${percent}%`),
-        kind, glyph: 'ring', percent, tap: 'menu', notable: true, column: percent === null ? 'Downloading' : `${percent}%`
-      };
-    }
+      return busy(reach ? 'Waiting' : 'Waiting for audio', 'Waiting');
+    case 'downloading':
+      return busy('Downloading', 'Saving', 'Downloading');
     case 'verifying':
       return { ...state('Verifying', 'Verifying'), kind, glyph: 'ring', percent: null, tap: 'menu', notable: true, column: 'Verifying' };
     case 'prepared':
       return status.autoResume
-        ? { ...state('Waiting to download', 'Waiting'), kind, glyph: 'ring', percent: null, tap: 'menu', notable: true, column: 'Waiting' }
+        ? busy(reach ? 'Waiting' : 'Waiting to download', 'Waiting')
         : { ...state('All ready'), kind, glyph: 'download', percent: null, tap: 'download', notable: true, column: 'Ready to download', action: 'Download' };
     case 'preparation-paused':
       return { ...state('Download paused', 'Paused'), kind, glyph: 'download', percent: null, tap: 'download', notable: true, column: 'Paused', action: 'Resume' };
-    case 'preparation-error':
-      return { ...state('Narration failed', 'Failed', { warn: true }), kind, glyph: 'retry', percent: null, tap: 'download', notable: true, column: 'Retry', action: 'Retry' };
+    case 'preparation-error': {
+      const failed = status.failedChapters?.length || 0;
+      const words = failed ? `${failed} ${failed === 1 ? 'chapter' : 'chapters'} failed` : 'Narration failed';
+      return { ...state(reach ? `${reach} · ${words}` : words, 'Failed', { warn: true }), kind, glyph: 'retry', percent: null, tap: 'download', notable: true, column: 'Retry', action: 'Retry' };
+    }
     case 'preparation-capacity':
       return { ...state('Queue full', 'Queue full', { warn: true }), kind, glyph: 'retry', percent: null, tap: 'download', notable: true, column: 'Try again', action: 'Try again' };
-    case 'partial-download':
+    case 'storage-full':
+      return { ...state(reach ? `${reach} · Device is full` : 'Device is full', 'Device full', { warn: true }), kind, glyph: 'retry', percent: null, tap: 'download', notable: true, column: 'Device full', action: 'Device full' };
+    case 'partial-download': {
+      const words = reach || 'Partly saved';
       return {
-        ...state(total ? `Partial ${cached}/${total}` : 'Partial', total ? `${cached}/${total}` : 'Partial'),
-        kind, glyph: 'download', percent: percentOf(cached, total), tap: 'download', notable: true,
-        column: total ? `Partial ${cached}/${total}` : 'Partial', action: total ? `Partial ${cached}/${total} · Continue` : 'Partial · Continue'
+        ...state(words), kind, glyph: 'download', percent: percentOf(cached, total),
+        // Without a connection the rest cannot be fetched; the menu says so.
+        tap: status.online === false ? 'menu' : 'download', notable: true, column: words, action: 'Download the rest'
       };
+    }
     case 'repair-needed':
       return { ...state('Download incomplete', 'Incomplete', { warn: true }), kind, glyph: 'retry', percent: null, tap: 'download', notable: true, column: 'Incomplete', action: 'Incomplete · Retry' };
     case 'partial':
@@ -105,6 +122,62 @@ export function deviceState(status = {}, { pending = false } = {}) {
     case 'ready-to-prepare':
     default:
       return { ...state('Not downloaded'), kind: 'ready-to-prepare', glyph: 'download', percent: null, tap: 'download', notable: false, column: '—', action: 'Download' };
+  }
+}
+
+// The download as an action, for the book menu and the player's menu:
+//   action    — 'start' | 'cancel' | 'remove' | 'none' (cannot act now)
+//   removable — a saved part can also be removed
+//   lines     — what is saved, then what happens next
+export function downloadAction(status = {}, { pending = false } = {}) {
+  const kind = status.kind || 'ready-to-prepare';
+  if (pending) return { action: 'none', label: 'Checking offline audio…', busy: true, removable: false, lines: [] };
+  if (status.downloaded) return { action: 'remove', label: 'Remove download', removable: false, lines: [] };
+  const saved = Number(status.savedChapters) || 0;
+  const lines = [];
+  if (saved) {
+    const reach = !status.currentSaved ? 'This chapter needs internet'
+      : status.savedToEnd ? 'The rest of the book is offline'
+        : `${formatDuration(Math.max(1, status.offlineSeconds))} offline from here`;
+    lines.push(`${reach} · ${saved} of ${Number(status.totalChapters) || 0} chapters saved`);
+  }
+  const cancel = next => ({ action: 'cancel', label: 'Cancel download', removable: false, lines: [...lines, next] });
+  const start = (label, next = '') => status.online === false
+    ? { action: 'none', label: 'Connect to download the rest', removable: saved > 0, lines }
+    : { action: 'start', label, removable: saved > 0, lines: next ? [...lines, next] : lines };
+  switch (kind) {
+    case 'preparing': {
+      const left = roughTime(status.narrationSecondsLeft ?? null);
+      const work = left ? `${left[0].toUpperCase()}${left.slice(1)} left to narrate.` : 'Audio is being narrated.';
+      return cancel(`${work} You can close Xandrio; open it again to save the rest.`);
+    }
+    case 'preparation-waiting':
+      return cancel('Waiting for the narrator. You can close Xandrio; open it again to save the rest.');
+    case 'downloading':
+      return cancel('Keep Xandrio open to finish.');
+    case 'verifying':
+      // Nothing is left to cancel: the whole book is saved.
+      return { action: 'remove', label: 'Remove download', removable: false, lines: [...lines, 'Checking the saved audio. Reopen Xandrio to finish.'] };
+    case 'prepared':
+      return status.autoResume ? cancel('Audio is ready. Keep Xandrio open to save it.') : start('Download');
+    case 'preparation-error': {
+      const failed = status.failedChapters?.length || 0;
+      return start('Retry download', failed
+        ? `${failed} ${failed === 1 ? 'chapter' : 'chapters'} could not be narrated.` : 'The audio could not be narrated.');
+    }
+    case 'preparation-capacity':
+      return start('Retry download', 'The download queue is full.');
+    case 'storage-full':
+      return start('Retry download', `This device is full. Free ${megabytes(status.storageNeededBytes)}, then retry.`);
+    case 'repair-needed':
+      return start('Retry download');
+    case 'partial-download':
+      return start('Download the rest');
+    case 'download-offline':
+    case 'download-unavailable':
+      return { action: 'none', label: status.label || 'Connect to download', removable: false, lines };
+    default:
+      return start('Download');
   }
 }
 
