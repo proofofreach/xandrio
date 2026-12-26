@@ -558,6 +558,7 @@ async function run() {
       updatePlaybackUI() {},
       checkpointPlayback() {},
       refreshGuideState: async () => {},
+      ...await import('../public/js/util/chapter-labels.mjs'),
       showAudioLoading() {}, cacheBookMeta() {}, chapterResumeLabels: () => [], chapterTotal: () => 0, cleanDisplayText: v => v || '',
       formatDuration: () => '', displayChapterTitle: c => c.title,
       escapeHTML: v => v, coverPlaceholderSrc: () => 'p', libraryCoverSrc: book => `/api/cover/${book.id}`, updatePlayerAmbient() {},

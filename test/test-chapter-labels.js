@@ -19,7 +19,7 @@ function test(name, fn) {
 
 (async () => {
   const moduleUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'util', 'chapter-labels.mjs'));
-  const { chapterListItemState, chapterListOrdinal, chapterProgressContext, chapterNumbering, chapterTotal, chapterPositionLabel, chapterResumeLabel, sharedTitlePrefixes, expandNumericChapterTitle, findPreferredStartChapterIndex, firstDisplaySentence } = await import(moduleUrl.href);
+  const { chapterStartIndex, chapterListRows, chapterListItemState, chapterListOrdinal, chapterProgressContext, chapterNumbering, chapterTotal, chapterPositionLabel, chapterResumeLabel, sharedTitlePrefixes, expandNumericChapterTitle, findPreferredStartChapterIndex, firstDisplaySentence } = await import(moduleUrl.href);
 
   test('punctuated number words, Roman numerals and ordinary words remain distinct', () => {
     const { titleLeadingNumber } = require('../public/js/util/chapter-labels.mjs');
@@ -55,8 +55,13 @@ function test(name, fn) {
     assert.deepEqual(chapterNumbering(chapters).numbers, [null, 1, 1, 1, 2, 2, 2, 2, 3]);
     assert.equal(chapterPositionLabel(chapters, 2), 'Chapter 1 of 3 · Part II');
     assert.equal(chapterResumeLabel(chapters, 7), 'Ch 2 · Part IV');
-    assert.deepEqual(sharedTitlePrefixes(chapters)[1], { heading: first, rest: 'Part I' });
-    assert.deepEqual(sharedTitlePrefixes(chapters)[7], { heading: second, rest: 'Part IV' });
+    const rows = chapterListRows(chapters);
+    assert.deepEqual(rows.map(row => row.indices), [[0], [1, 2, 3], [4, 5, 6, 7], [8]]);
+    assert.equal(chapterStartIndex(chapters, 7), 4);
+    assert.equal(rows[1].chapter.title, first);
+    assert.equal(rows[2].chapter.title, second);
+    assert.equal(chapters[7].title, second + '. Part IV.');
+    assert.deepEqual(chapterListRows([{ title: 'Part I' }, { title: 'Part II' }]).map(row => row.indices), [[0], [1]]);
     for (const other of [first + '—Part I.', 'Chapter I: Another title—Part II.', first + '—Part CIVIL.']) {
       assert.equal(chapterTotal([{ title: first + '—Part I.' }, { title: other }]), 2);
     }

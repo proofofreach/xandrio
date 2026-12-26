@@ -13,7 +13,7 @@ import { getNarrationSummary, getPremiumChapterReadiness, isPremiumVoiceSelected
 import { bookTimelinePosition, bookTimelineSeekTarget } from '../util/book-timeline.mjs';
 import { timeLeftLabel } from '../util/time-left.mjs';
 import { isPlayerFailureState, playerStatusShortLabel } from '../player-status.mjs';
-import { friendlyChapterType, chapterListItemState, chapterListOrdinal, chapterNumbering, chapterPositionLabel, chapterProgressContext, sharedTitlePrefixes, titleRepeatsChapterNumber, titleLeadingNumber, isNarrativeChapter, expandNumericChapterTitle, findPreferredStartChapterIndex, inferredChapterTitle, chapterMarker, hasAuthoredTitle } from '../util/chapter-labels.mjs';
+import { friendlyChapterType, chapterListRows, chapterListOrdinal, chapterNumbering, chapterPositionLabel, chapterProgressContext, sharedTitlePrefixes, titleRepeatsChapterNumber, titleLeadingNumber, isNarrativeChapter, expandNumericChapterTitle, findPreferredStartChapterIndex, inferredChapterTitle, chapterMarker, hasAuthoredTitle } from '../util/chapter-labels.mjs';
 
 const ICON_PREPARING = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="icon" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7 3h10M7 21h10M8 3v4l4 5-4 5v4M16 3v4l-4 5 4 5v4"/></svg>';
 const TIME_DISPLAY_KEY = 'xandrio_time_display';
@@ -548,23 +548,24 @@ export function renderChapterList() {
   // Without authored headings, rows that all start with the same part name
   // ("Part I: Sick Kids — Chapter 1", "… — Chapter 2") print that name once
   // as a group heading and keep only what differs.
-  const derived = chapters.some(chapter => chapter?.groupHeading) ? [] : sharedTitlePrefixes(chapters);
+  const rows = chapterListRows(chapters);
+  const derived = chapters.some(chapter => chapter?.groupHeading) ? [] : sharedTitlePrefixes(rows.map(row => row.chapter));
   let derivedHeading = null;
-  const rowTitle = (chapter, index) => displayChapterTitle(derived[index] ? { ...chapter, title: derived[index].rest } : chapter, index);
+  const rowTitle = ({ chapter, index, shared }) => displayChapterTitle(shared ? { ...chapter, title: shared.rest } : chapter, index);
+  rows.forEach((row, position) => { row.shared = derived[position]; });
   const numbering = chapterNumbering(chapters);
   // "06 | 6. That he has…": when every numbered title already carries its own
   // number, the column only repeats it (or, in a book whose parts restart at
   // 1, shows a second, different number). The list drops the column; the
   // player's chapter row keeps "Chapter 30 of 278".
-  const numberedRows = chapters.map((chapter, index) => ({ chapter, index })).filter(({ chapter, index }) => !chapter.empty && numbering.numbers[index]);
+  const numberedRows = rows.filter(row => numbering.numbers[row.index]);
   const hideOrdinals = numberedRows.length > 0
-    && numberedRows.every(({ chapter, index }) => (derived[index] && numbering.parts?.[index]) || titleLeadingNumber(rowTitle(chapter, index)) !== null);
+    && numberedRows.every(row => numbering.parts?.[row.index] || titleLeadingNumber(rowTitle(row)) !== null);
   chapterList.classList.toggle('chapter-list--no-ordinal', hideOrdinals);
   const FRONT_MATTER_TITLE = /^(front matter|back matter|dedication|epigraph|contents|table of contents|title page|copyright|acknowledg|also by|about the author|praise for|divider)\b/i;
-  chapterList.innerHTML = chapters.map((chapter, index) => {
-    if (chapter.empty) return '';
+  chapterList.innerHTML = rows.map(row => {
+    const { chapter, index, indices, shared } = row;
     let groupHeading = '';
-    const shared = derived[index] || null;
     if (chapter.groupHeading) {
       groupHeading = openGroupFor(chapter.groupHeading);
     } else if (shared && shared.heading !== derivedHeading) {
@@ -573,14 +574,14 @@ export function renderChapterList() {
       groupHeading = closeGroup();
     }
     if (!chapter.groupHeading) derivedHeading = shared?.heading || null;
-    const itemState = chapterListItemState(index, deps.getCurrentChapter());
-    const isActive = itemState === 'active';
-    const title = rowTitle(chapter, index);
+    const isActive = indices.includes(deps.getCurrentChapter());
+    const title = rowTitle(row);
     // Front and back matter stay listed and selectable, but read as
     // secondary next to the numbered chapters.
     const auxiliary = !isNarrativeChapter(chapter)
       || (numberedRows.length > 0 && !numbering.numbers[index] && FRONT_MATTER_TITLE.test(title));
-    const dur = formatDuration(durations?.[index] || chapter.estimatedDuration);
+    const times = indices.map(i => Number(durations?.[i] || chapters[i].estimatedDuration));
+    const dur = times.every(time => time > 0) ? formatDuration(times.reduce((a, b) => a + b, 0)) : '';
     const friendlyType = chapter.type && chapter.type !== 'content' && chapter.type !== 'chapter'
       ? friendlyChapterType(chapter.type)
       : '';
@@ -589,8 +590,9 @@ export function renderChapterList() {
     const metaLabel = [isActive ? 'Now playing' : '', typeLabel].filter(Boolean).join(' \u00b7 ');
     const classes = ['chapter-list-item'];
     if (isActive) classes.push('active');
+    if (indices.length > 1) classes.push('is-multipart');
     if (auxiliary) classes.push('is-auxiliary');
-    const premiumDot = premiumMode && premiumReadiness[index]
+    const premiumDot = premiumMode && indices.every(i => premiumReadiness[i])
       ? '<span class="chapter-premium-dot" role="img" aria-label="Premium audio ready"></span>'
       : '';
     // A row whose title already starts with its own number leaves the

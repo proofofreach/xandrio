@@ -265,6 +265,8 @@ export function chapterNumbering(chapters) {
       list[previous.index].groupHeading === list[index].groupHeading &&
       list.slice(previous.index + 1, index).every(item => item?.empty);
     if (continuation) {
+      previous.part.start ??= previous.index;
+      part.start = previous.part.start;
       parts[previous.index] = previous.part;
       parts[index] = part;
     }
@@ -348,6 +350,26 @@ export function chapterResumeLabel(chapters, currentIndex) {
   return chapterPositionLabel(chapters, currentIndex, { short: true, withTotal: false });
 }
 
+// Preserve physical indices for audio, positions and automatic advancement.
+export function chapterStartIndex(chapters, index) {
+  return chapterNumbering(chapters).parts?.[index]?.start ?? index;
+}
+
+export function chapterListRows(chapters) {
+  const { parts } = chapterNumbering(chapters);
+  const rows = [];
+  chapters.forEach((chapter, index) => {
+    if (chapter.empty) return;
+    const part = parts?.[index];
+    if (part && part.start !== index) {
+      rows.at(-1).indices.push(index);
+    } else {
+      rows.push({ chapter: part ? { ...chapter, title: part.heading } : chapter, index, indices: [index] });
+    }
+  });
+  return rows;
+}
+
 // ---- Shared part prefixes ------------------------------------------------------
 // "Part I: Sick Kids — Chapter 1", "Part I: Sick Kids — Chapter 2": when
 // neighbouring listed rows start with the same name followed by a separator
@@ -373,11 +395,7 @@ export function sharedTitlePrefixes(chapters) {
   const result = new Array(list.length).fill(null);
   const listed = [];
   list.forEach((chapter, index) => { if (chapter && !chapter.empty) listed.push(index); });
-  const { parts } = chapterNumbering(list);
-  const candidates = listed.map(index => {
-    const part = parts?.[index];
-    return part ? [{ heading: part.heading, rest: part.rest }] : titlePrefixCandidates(list[index]?.title);
-  });
+  const candidates = listed.map(index => titlePrefixCandidates(list[index]?.title));
   const shares = (position, heading) => Boolean(candidates[position]?.some(candidate => candidate.heading === heading));
   const chosen = candidates.map((own, position) => own.find(candidate =>
     shares(position - 1, candidate.heading) || shares(position + 1, candidate.heading)) || null);

@@ -31,7 +31,7 @@ import { createPlaybackSession, restorePlaybackPosition } from './js/playback-se
 import { navigateChapterSelection, positionMatchesChapterStructure, shouldAllowBackwardReconciliation } from './js/chapter-navigation.mjs';
 import { SingleFileChapterPlayer } from './js/single-file-chapter-player.js';
 import { initPlayerUI, refreshPlaybackTimes, setPlaybackBuffering, paintChapterTimes, paintScrubPreview, toggleTimeDisplayMode, syncTimeDisplayModeFromClientSettings, getPlaybackProgressScope, getBookSeekTarget, syncPlaybackProgressScope, setPlaybackReliabilityState, setResumePromptVisible, handleChunkWaiting, handleChunkPreparing, setChunkOverlayState, displayChapterTitle, updateChapterTrigger, updateBookProgress, updatePlayerAmbient, renderChapterList, openChapterSheet, closeChapterSheet, dismissChapterSheet, showAudioLoading, hideAudioLoading, updateMiniPlayer, syncMiniPlayerInfo, syncPlaybackControls, confirmBookmarkSaved, setSleepRecovery, placeLabel } from './js/views/player-ui.js';
-import { findPreferredStartChapterIndex, chapterResumeLabels, chapterTotal } from './js/util/chapter-labels.mjs';
+import { chapterListRows, chapterStartIndex, findPreferredStartChapterIndex, chapterResumeLabels, chapterTotal } from './js/util/chapter-labels.mjs';
 import { isPlayableChapter, findPlayableChapterIndex, resolvePlayableChapterIndex } from './js/util/chapter-playability.mjs';
 import { applyRewindForResume, createSmartRewindController } from './js/smart-rewind.mjs';
 import { createTrackJumpMemory, createPauseKeepAwake } from './js/lock-screen.mjs';
@@ -481,7 +481,7 @@ function handleContinuousChapterTransition(detail = {}) {
     chapterIndex,
     finished: false
   });
-  if (chapterSelect) chapterSelect.value = String(chapterIndex);
+  if (chapterSelect) chapterSelect.value = String(chapterStartIndex(chapters, chapterIndex));
   syncPlaybackProgressScope();
   updateChapterTrigger();
   renderChapterList();
@@ -2251,11 +2251,9 @@ function renderUnavailableBookIdentity(bookId) {
 // The hidden chapter <select> mirrors the chapter list (keyboard and tests).
 function renderChapterOptions() {
   if (!chapterSelect) return;
-  chapterSelect.innerHTML = chapters.map((ch, i) => {
-    // Skip empty dividers/covers in the dropdown
-    if (ch.empty) return '';
+  chapterSelect.innerHTML = chapterListRows(chapters).map(({ chapter: ch, index: i, indices }) => {
     const prefix = ch.type === 'divider' ? '── ' : '';
-    const dur = formatDuration(ch.estimatedDuration);
+    const dur = formatDuration(indices.reduce((sum, index) => sum + Number(chapters[index].estimatedDuration), 0));
     const durSuffix = dur ? ` (${dur})` : '';
     return `<option value="${i}">${escapeHTML(prefix + displayChapterTitle(ch, i) + durSuffix)}</option>`;
   }).join('');
@@ -2264,7 +2262,7 @@ function renderChapterOptions() {
 // Everything that names the current chapter: chapter row and list, mini
 // player, lock screen.
 function renderChapterIdentity() {
-  if (chapterSelect) chapterSelect.value = currentChapter;
+  if (chapterSelect) chapterSelect.value = String(chapterStartIndex(chapters, currentChapter));
   updateChapterTrigger();
   renderChapterList();
   syncMiniPlayerInfo();
@@ -2890,7 +2888,7 @@ async function loadChapterWithIntent(index, options) {
   const chapter = chapters[index];
   refreshVoicePrepPanel();
 
-  chapterSelect.value = currentChapter;
+  chapterSelect.value = String(chapterStartIndex(chapters, currentChapter));
   syncPlaybackProgressScope();
   updateChapterTrigger();
   // Chapter identity changes before the replacement media emits timeupdate.
@@ -3654,6 +3652,10 @@ async function changeTrack(direction, { remote = false } = {}) {
     return;
   }
   const restart = direction < 0 && !chapterLoadIntent && selectedChapterTime() > PREVIOUS_RESTARTS_AFTER_SECONDS;
+  const start = chapterStartIndex(chapters, currentChapter);
+  if (direction < 0 && !chapterLoadIntent && start !== currentChapter && chapterHasNarration(chapters[start], start)) {
+    return jumpFromHere(() => selectChapter(start), { direction, remote });
+  }
   await jumpFromHere(() => (restart ? seekWithinChapter(0) : changeChapter(direction)), { direction, remote });
 }
 
@@ -3854,7 +3856,15 @@ function changeChapter(direction) {
   const from = chapterLoadIntent && chapterLoadIntent.book === currentBook
     ? chapterLoadIntent.chapterIndex
     : currentChapter;
-  const newChapter = adjacentPlayableChapter(from, direction < 0 ? -1 : 1);
+  const start = chapterStartIndex(chapters, from);
+  let newChapter = adjacentPlayableChapter(direction < 0 ? start : from, direction < 0 ? -1 : 1);
+  if (direction > 0) {
+    while (newChapter !== null && chapterStartIndex(chapters, newChapter) === start) {
+      newChapter = adjacentPlayableChapter(newChapter, 1);
+    }
+  } else if (newChapter !== null) {
+    newChapter = playableChapterAt(chapterStartIndex(chapters, newChapter), 1);
+  }
   if (newChapter === null) return Promise.resolve(null);
   return selectChapter(newChapter).catch(error => console.error('Chapter change failed:', error));
 }
@@ -3874,7 +3884,7 @@ async function settleSleepTimerChapterStop(owner, stillOwnsCompletion) {
       chapterIndex: nextChapter,
       finished: false
     });
-    if (chapterSelect) chapterSelect.value = String(nextChapter);
+    if (chapterSelect) chapterSelect.value = String(chapterStartIndex(chapters, nextChapter));
     syncPlaybackProgressScope();
     updateChapterTrigger();
     renderChapterList();
