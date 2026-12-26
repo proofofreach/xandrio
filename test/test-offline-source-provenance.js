@@ -273,13 +273,15 @@ const sha = bytes => `sha256-${crypto.createHash('sha256').update(bytes).digest(
     });
 
     await test('chapters with nothing to speak are empty for offline preparation', async () => {
-      const prose = 'This chapter has ordinary narration that a listener can hear. '.repeat(3);
+      const prose = 'This chapter has ordinary narration that listeners can hear. '.repeat(3);
       const chapters = [
         { title: 'One', text: prose }, { title: 'Two', text: '* * *' },
-        { title: 'Three', text: prose.repeat(40) }, { title: 'Four', text: '', empty: true }
+        { title: 'Three', text: prose.repeat(40) }, { title: 'Four', text: '', empty: true },
+        { title: 'Notes', text: '1 (return)\n[' + prose.repeat(40) + ']' },
+        { title: 'Story', text: prose + '\n1 (return)\n[' + prose.repeat(40) + ']' }
       ];
       const marked = await __test.markUnspeakableChapters('silent-book', { language: 'en' }, chapters);
-      assert.deepStrictEqual(marked.map(chapter => Boolean(chapter.empty)), [false, true, false, true]);
+      assert.deepStrictEqual(marked.map(chapter => Boolean(chapter.empty)), [false, true, false, true, true, false]);
       assert.strictEqual(chapters[1].empty, undefined, 'the shared chapter objects are not changed');
       assert.strictEqual(marked[0], chapters[0]);
       const spoken = [chapters[0], chapters[2]];

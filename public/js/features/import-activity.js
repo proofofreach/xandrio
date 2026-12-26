@@ -93,9 +93,9 @@ function render(job) {
         : job.label || 'Connecting to source…';
   const labelNode = card.querySelector('[data-import-label]');
   if (labelNode.textContent !== label) labelNode.textContent = label;
-  card.querySelector('[data-import-detail]').textContent = card.dataset.openError || (job.status === 'cancelled' ? 'You can add this book again from Search.' : job.status === 'complete'
+  card.querySelector('[data-import-detail]').textContent = card.dataset.openError || (job.status === 'cancelled' ? 'You can add this book again from Add books.' : job.status === 'complete'
     ? job.result?.usedAlternative ? 'A different edition was imported because the selected version could not be used reliably.' : ''
-    : job.status === 'failed' ? duplicate ? 'Open the existing book to continue.' : job.error?.suggestion || job.error?.error || job.error?.message || 'Try again from Search.'
+    : job.status === 'failed' ? duplicate ? 'Open the existing book to continue.' : job.error?.suggestion || job.error?.error || job.error?.message || 'Try again from Add books.'
       : job.detail || 'You can keep browsing while this book is added.');
   card.querySelector('[data-import-open]').hidden = !(job.result?.bookId || job.error?.existingBookId);
   card.querySelector('[data-import-dismiss]').hidden = !done;

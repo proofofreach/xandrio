@@ -96,7 +96,7 @@ function staticChecks() {
   assert.strictEqual(manifest.background_color.toUpperCase(), darkBg.toUpperCase());
   const index = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
   assert.ok(index.includes(`<meta name="theme-color" content="${darkBg}" media="(prefers-color-scheme: dark)">`));
-  assert.deepStrictEqual(manifest.shortcuts.map(s => s.name), ['Continue listening', 'Find books']);
+  assert.deepStrictEqual(manifest.shortcuts.map(s => s.name), ['Continue listening', 'Add books']);
   assert.deepStrictEqual(manifest.shortcuts.map(s => s.url.split('#')[1]), ['/library', '/search']);
   const sw = fs.readFileSync(path.join(PUBLIC, 'sw.js'), 'utf8');
   for (const icon of manifest.icons) assert.ok(sw.includes(`'${icon.src}'`), `${icon.src} is in the shell cache`);

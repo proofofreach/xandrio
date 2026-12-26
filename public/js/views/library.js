@@ -13,6 +13,7 @@ import { confirmSheet } from '../ui/confirm.js';
 import { registerSheet } from '../ui/sheets.js';
 import { showToast, showUndoToast } from '../ui/toast.js';
 import { shareBook } from '../features/sharing.js';
+import { findOtherEdition, findOwnedEdition, matchesLibraryQuery, normalizeLibraryQuery } from '../util/library-search.mjs';
 import {
   cancelOfflinePreparation,
   changeDownloadIntent,
@@ -47,7 +48,7 @@ const GLYPH = {
   remove: svg('<circle cx="12" cy="12" r="9"/><path d="M8.5 12h7"/>'),
   cancel: svg('<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>'),
   bookshelf: svg('<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H9v16H5.5A1.5 1.5 0 0 1 4 18.5zM9 4h4.5v16H9z"/><path d="M14.2 5.2l3.9-1 3.6 14.6-3.9 1z"/>'),
-  search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
+  add: svg('<path d="M12 5v14M5 12h14"/>'),
   upload: svg('<path d="M12 16V4M6.5 9.5 12 4l5.5 5.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/>')
 };
 const DELETE_GLYPH = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="delete-icon"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>';
@@ -77,6 +78,10 @@ let reconnectTimer = 0;
 const OFFLINE_VIEW_DELAY_MS = 2000;
 const RECONNECT_RETRY_MS = 15000;
 let librarySearch = null;
+let librarySearchClear = null;
+let searchOnlineButton = null;
+// Every card in the chosen sort order. A search shows part of it, grouped.
+let sortedCards = [];
 let sortSelect = null;
 let continueRail = null;
 let currentViewMode = 'list';
@@ -487,6 +492,8 @@ function renderBookCard(book, onShelf = false, offlineManifest) {
         </button>
         ${tableColumnsHTML(model)}
         ${offlineStatusHTML(model)}
+        <button class="book-shelf-save" type="button" data-shelf-save="${safeAttr(id)}"
+                aria-label="Save to My Shelf: ${safeAttr(title)}">Save to My Shelf</button>
         <div class="book-card-tools">
           <div class="book-overflow">
             <button class="book-overflow-trigger" type="button" data-book-menu-toggle aria-expanded="false" aria-haspopup="menu"
@@ -664,8 +671,7 @@ function renderContinueRail(entries) {
 
 function syncContinueVisibility() {
   if (!continueRail) return;
-  const query = librarySearch?.value.trim() || '';
-  continueRail.hidden = currentTab === 'downloaded' || query.length > 0 || !continueRailHasEntries;
+  continueRail.hidden = currentTab === 'downloaded' || Boolean(libraryQuery()) || !continueRailHasEntries;
 }
 
 function refreshContinueRail() {
@@ -681,7 +687,7 @@ function firstRunHTML() {
       <div class="empty-art" aria-hidden="true">${GLYPH.bookshelf}</div>
       <h3>No books yet</h3>
       <p>Add an ebook and Xandrio narrates it on your server. You can start listening while the rest is prepared.</p>
-      <button class="btn-primary btn-wide" type="button" data-add-book-empty>${GLYPH.search}<span>Find a book</span></button>
+      <button class="btn-primary btn-wide" type="button" data-add-book-empty>${GLYPH.add}<span>Add a book</span></button>
       <button class="btn-secondary btn-wide" type="button" data-upload-book-empty>${GLYPH.upload}<span>Upload a file</span></button>
       <p class="empty-fine">EPUB, MOBI, AZW, AZW3, PRC or PDF</p>
     </div>
@@ -691,14 +697,17 @@ function firstRunHTML() {
 function setLibraryShape(state) {
   const view = document.getElementById('library-view');
   if (view) view.dataset.libraryState = state;
-  const searchToggle = document.getElementById('library-search-toggle');
-  if (searchToggle) {
-    // Search is disabled until there is something to search.
-    searchToggle.disabled = state === 'empty';
-  }
+  // Search is disabled until there is something to search.
+  if (librarySearch) librarySearch.disabled = state === 'empty';
 }
 
 export async function loadLibrary() {
+  return loadLibraryData();
+}
+
+// Reconnect already fetched the library. Keep that response internal so event
+// handlers calling loadLibrary cannot accidentally supply their Event as data.
+async function loadLibraryData(prefetchedLibraryData) {
   const libraryList = document.getElementById('library-list');
   if (!libraryList) return;
   const generation = ++libraryLoadGeneration;
@@ -718,7 +727,7 @@ export async function loadLibrary() {
     let offlineFallback = false;
     try {
       const [libraryData, posData] = await Promise.all([
-        apiGet('/api/library'),
+        prefetchedLibraryData === undefined ? apiGet('/api/library') : prefetchedLibraryData,
         apiGet('/api/positions').catch(() => ({}))
       ]);
       data = libraryData;
@@ -775,6 +784,7 @@ export async function loadLibrary() {
         `;
         libraryList.querySelector('[data-retry-library]')?.addEventListener('click', () => loadLibrary());
         filterLibrary();
+        announceHoldings();
         return;
       }
     }
@@ -790,6 +800,7 @@ export async function loadLibrary() {
     librarySnapshot = { books: data.books, positions };
     booksById = new Map(data.books.map(book => [String(book.id), book]));
     syncLibraryTabs();
+    announceHoldings();
     if (data.books.length === 0) {
       renderContinueRail([]);
       libraryList.classList.remove('offline-library-fallback');
@@ -899,9 +910,9 @@ function syncScopeCounts() {
 function filterEmptyStateHTML() {
   return `
     <div class="empty-state-modern" data-library-filter-empty role="status" aria-live="polite">
-      <h3>No matching books</h3>
-      <p>Try another title or author.</p>
-      <button class="btn-secondary" type="button" data-clear-library-filter>Clear filter</button>
+      <h3></h3>
+      <p></p>
+      <button class="btn-secondary" type="button" data-clear-library-filter>Clear search</button>
     </div>`;
 }
 
@@ -914,28 +925,133 @@ function updateFilterEmptyState(query, visibleCount) {
     libraryList.insertAdjacentHTML('beforeend', filterEmptyStateHTML());
     emptyState = libraryList.querySelector('[data-library-filter-empty]');
   }
-  if (emptyState) emptyState.hidden = !shouldShow;
+  if (!emptyState) return;
+  emptyState.hidden = !shouldShow;
+  setText(emptyState.querySelector('h3'), offlineView ? 'No matching downloads' : 'No matching books');
+  setText(emptyState.querySelector('p'), offlineView
+    ? 'Reconnect to search the rest of your library.'
+    : 'Try another title or author.');
 }
 
-// A card is visible when it matches the search query AND the active tab
-// ("My Shelf", "Downloaded", or "Shared Library"). All paths funnel through here so the two
-// filters can't fight over the hidden class.
+// ---- Search ------------------------------------------------------------------
+//
+// The field answers from the loaded library only. Matches in the open scope
+// come first, then the other books this account can open. Nothing goes to a
+// book source until the reader presses "Search online for …".
+
+function setText(element, text) {
+  if (element && element.textContent !== text) element.textContent = text;
+}
+
+function libraryQuery() {
+  return normalizeLibraryQuery(librarySearch?.value);
+}
+
+function cardInScope(card) {
+  if (currentTab === 'all') return true;
+  // A partly saved book plays offline as far as it goes. It is listed
+  // here in its own words and not counted as Downloaded.
+  return currentTab === 'downloaded' ? cardOnDevice(card) : card.dataset.onShelf === '1';
+}
+
+function cardOnDevice(card) {
+  return card.dataset.downloaded === '1' || card.dataset.partlySaved === '1';
+}
+
+function syncSearchControls(query) {
+  if (librarySearchClear) librarySearchClear.hidden = !librarySearch?.value;
+  if (librarySearch) {
+    librarySearch.placeholder = offlineView ? 'Search downloaded books' : 'Search your library';
+    librarySearch.setAttribute('aria-label', offlineView
+      ? 'Search downloaded books by title or author'
+      : 'Search your library by title or author');
+  }
+  if (!searchOnlineButton) return;
+  // Without a connection there is nothing online to search.
+  searchOnlineButton.hidden = !query || offlineView || libraryContentState !== 'ready';
+  setText(searchOnlineButton.querySelector('[data-search-online-label]'), query ? `Search online for “${librarySearch.value.trim()}”` : '');
+}
+
+function clearLibrarySearch() {
+  if (!librarySearch) return;
+  librarySearch.value = '';
+  filterLibrary();
+  librarySearch.focus();
+}
+
+/** Put the cursor in the library search, for the "/" shortcut. */
+export function focusLibrarySearch() {
+  librarySearch?.focus();
+  librarySearch?.select();
+}
+
+function createDivider(label) {
+  const divider = document.createElement('div');
+  divider.className = 'library-divider';
+  divider.textContent = label;
+  return divider;
+}
+
+// Place the cards in reading order. Rows move only when the order changes,
+// so a background status update never disturbs focus.
+function arrangeCards(primary, elsewhere, query) {
+  const list = document.getElementById('library-list');
+  if (!list) return;
+  const shown = new Set([...primary, ...elsewhere]);
+  const rest = sortedCards.filter(card => !shown.has(card));
+  const groups = [];
+  if (query) {
+    groups.push([null, primary]);
+    if (elsewhere.length) groups.push([currentTab === 'downloaded' ? 'Not downloaded' : 'In Shared Library', elsewhere]);
+  } else if (sortSelect?.value === 'last-read') {
+    const finished = primary.filter(card => card.dataset.finished === '1');
+    groups.push([null, primary.filter(card => card.dataset.finished !== '1')]);
+    if (finished.length) groups.push(['Finished', finished]);
+  } else {
+    groups.push([null, primary]);
+  }
+  const key = node => node.dataset?.bookId ?? (node.classList?.contains('library-divider') ? `:${node.dataset.group}` : null);
+  const wanted = [...groups.flatMap(([label, cards]) => [...(label ? [`:${label}`] : []), ...cards.map(key)]), ...rest.map(key)];
+  const current = [...list.children].map(key).filter(value => value !== null);
+  if (wanted.length === current.length && wanted.every((value, index) => value === current[index])) return;
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  list.querySelectorAll('.library-divider').forEach(element => element.remove());
+  for (const [label, cards] of groups) {
+    if (label) {
+      const divider = createDivider(label);
+      divider.dataset.group = label;
+      list.append(divider);
+    }
+    list.append(...cards);
+  }
+  list.append(...rest);
+  const empty = list.querySelector('[data-library-filter-empty]');
+  if (empty) list.append(empty);
+  if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
+}
+
+// Which cards show, and where. All paths funnel through here so the scope
+// and the search cannot fight over the hidden class.
 function filterLibrary() {
-  const query = librarySearch?.value.toLowerCase().trim() || '';
-  let visibleCount = 0;
-  document.querySelectorAll('.book-item:not(.skeleton)').forEach(item => {
-    const title = item.querySelector('.book-title')?.textContent.toLowerCase() || '';
-    const author = item.querySelector('.book-author')?.textContent.toLowerCase() || '';
-    const matchesQuery = !query || title.includes(query) || author.includes(query);
-    const matchesTab = currentTab === 'all' ||
-      // A partly saved book plays offline as far as it goes. It is listed
-      // here in its own words and not counted as Downloaded.
-      (currentTab === 'downloaded' ? item.dataset.downloaded === '1' || item.dataset.partlySaved === '1' : item.dataset.onShelf === '1');
-    const visible = matchesQuery && matchesTab;
-    item.classList.toggle('hidden', !visible);
-    if (visible) visibleCount++;
+  const query = libraryQuery();
+  sortedCards = sortedCards.filter(card => card.isConnected);
+  const matches = query
+    ? sortedCards.filter(card => matchesLibraryQuery(booksById.get(card.dataset.bookId), query))
+    : sortedCards;
+  // Offline, a search covers what this device can play, whatever the scope.
+  const inScope = query && offlineView ? cardOnDevice : cardInScope;
+  const primary = matches.filter(inScope);
+  const elsewhere = query && !offlineView ? matches.filter(card => !inScope(card)) : [];
+  const visible = new Set([...primary, ...elsewhere]);
+  const others = new Set(elsewhere);
+  sortedCards.forEach(card => {
+    card.classList.toggle('hidden', !visible.has(card));
+    card.classList.toggle('is-elsewhere', others.has(card));
   });
+  arrangeCards(primary, elsewhere, query);
+  const visibleCount = visible.size;
   syncContinueVisibility();
+  syncSearchControls(query);
   const emptyShelfHint = document.getElementById('shelf-empty-hint');
   if (emptyShelfHint) emptyShelfHint.hidden = !(libraryContentState === 'ready' && currentTab === 'shelf' && visibleCount === 0 && !query);
   const emptyDownloadedHint = document.getElementById('downloaded-empty-hint');
@@ -955,6 +1071,24 @@ function filterLibrary() {
   const view = document.getElementById('library-view');
   if (view) view.dataset.libraryVisible = String(visibleCount);
   scheduleFit();
+}
+
+// ---- What Add books may say about a search result ---------------------------------
+
+/**
+ * Whether the library already holds an edition, and whether it holds the same
+ * work in some other edition. Null when the server's library is not loaded:
+ * the caller then says nothing rather than guess.
+ */
+export function libraryHoldings(edition, work = edition) {
+  if (libraryNeedsServer || !['ready', 'empty'].includes(libraryContentState)) return null;
+  const describe = book => (book ? { bookId: String(book.id), onShelf: currentShelf.has(String(book.id)) } : null);
+  const exact = findOwnedEdition(librarySnapshot.books, edition);
+  return { exact: describe(exact), other: exact ? null : describe(findOtherEdition(librarySnapshot.books, work)) };
+}
+
+function announceHoldings() {
+  document.dispatchEvent(new CustomEvent('xandrio:holdingschange'));
 }
 
 function storedLibraryTab() {
@@ -995,13 +1129,14 @@ async function reloadWhenServerAnswers() {
   clearTimeout(reconnectTimer);
   if (!libraryNeedsServer || !navigator.onLine || document.hidden) return;
   const generation = libraryLoadGeneration;
+  let data;
   try {
-    await apiGet('/api/library');
+    data = await apiGet('/api/library');
   } catch {
     if (generation === libraryLoadGeneration) scheduleReconnect();
     return;
   }
-  if (libraryNeedsServer && generation === libraryLoadGeneration) await loadLibrary();
+  if (libraryNeedsServer && generation === libraryLoadGeneration) await loadLibraryData(data);
 }
 
 function scheduleReconnect() {
@@ -1122,26 +1257,36 @@ function initScopeMenu() {
 // ---- Shelf, study-guide tag --------------------------------------------------
 
 async function toggleShelfMembership(bookId, button) {
-  const onShelf = currentShelf.has(bookId);
+  return setShelfMembership(bookId, !currentShelf.has(bookId), button);
+}
+
+/** Save a book to My Shelf. Resolves to whether it is there now. */
+export function saveToShelf(bookId, button) {
+  return setShelfMembership(String(bookId), true, button);
+}
+
+async function setShelfMembership(bookId, wanted, button) {
   if (button) button.disabled = true;
   try {
-    if (onShelf) {
-      await apiSend('DELETE', `/api/shelf/${encodeURIComponent(bookId)}`);
-      currentShelf.delete(bookId);
-    } else {
-      await apiSend('POST', `/api/shelf/${encodeURIComponent(bookId)}`);
-      currentShelf.add(bookId);
-    }
+    await apiSend(wanted ? 'POST' : 'DELETE', `/api/shelf/${encodeURIComponent(bookId)}`);
+    if (wanted) currentShelf.add(bookId);
+    else currentShelf.delete(bookId);
     const card = document.querySelector(`#library-list .book-item[data-book-id="${cssEscape(bookId)}"]`);
-    if (card) card.dataset.onShelf = currentShelf.has(bookId) ? '1' : '0';
+    // The Save button leaves with the group it was in. Focus stays with the book.
+    const hadFocus = Boolean(button && card?.contains(button) && [button, document.body].includes(document.activeElement));
+    if (card) card.dataset.onShelf = wanted ? '1' : '0';
     document.querySelectorAll(`[data-shelf-toggle="${cssEscape(bookId)}"] [data-saved-label]`).forEach(label => {
-      label.textContent = currentShelf.has(bookId) ? 'Remove from My Shelf' : 'Save to My Shelf';
+      label.textContent = wanted ? 'Remove from My Shelf' : 'Save to My Shelf';
     });
     filterLibrary();
-    showToast(currentShelf.has(bookId) ? 'Saved to My Shelf' : 'Removed from My Shelf', '', { key: `shelf:${bookId}` });
+    if (hadFocus) card.querySelector('.book-card-open')?.focus({ preventScroll: true });
+    announceHoldings();
+    showToast(wanted ? 'Saved to My Shelf' : 'Removed from My Shelf', '', { key: `shelf:${bookId}` });
+    return true;
   } catch (err) {
     console.error('Shelf update failed:', err);
     showToast('Could not update My Shelf', 'error');
+    return false;
   } finally {
     if (button) button.disabled = false;
   }
@@ -1152,8 +1297,7 @@ async function toggleShelfMembership(bookId, button) {
 function sortLibrary() {
   const sortBy = sortSelect.value;
   const libraryList = document.getElementById('library-list');
-  libraryList.querySelectorAll('.library-divider').forEach(el => el.remove());
-  const bookItems = Array.from(libraryList.querySelectorAll('.book-item'));
+  const bookItems = Array.from(libraryList.querySelectorAll('.book-item:not(.skeleton)'));
   bookItems.sort((a, b) => {
     const aTitle = a.querySelector('.book-title')?.textContent || '';
     const aAuthor = a.querySelector('.book-author')?.textContent || '';
@@ -1172,22 +1316,10 @@ function sortLibrary() {
       default: return 0;
     }
   });
-  if (sortBy === 'last-read') {
-    const unfinished = bookItems.filter(item => item.dataset.finished !== '1');
-    const finished = bookItems.filter(item => item.dataset.finished === '1');
-    unfinished.forEach(item => libraryList.appendChild(item));
-    if (finished.length) {
-      const divider = document.createElement('div');
-      divider.className = 'library-divider';
-      divider.textContent = 'Finished';
-      libraryList.appendChild(divider);
-      finished.forEach(item => libraryList.appendChild(item));
-    }
-  } else {
-    bookItems.forEach(item => libraryList.appendChild(item));
-  }
-  const empty = libraryList.querySelector('[data-library-filter-empty]');
-  if (empty) libraryList.appendChild(empty);
+  // Last played keeps the finished books at the end.
+  sortedCards = sortBy === 'last-read'
+    ? [...bookItems.filter(item => item.dataset.finished !== '1'), ...bookItems.filter(item => item.dataset.finished === '1')]
+    : bookItems;
 }
 
 // The sort control reads as words ("Last played ⌄"), so it is only as
@@ -1533,6 +1665,12 @@ function handleBookAction(e) {
     showDeleteModal(deleteBtn.dataset.deleteBookId, deleteBtn.dataset.deleteBookTitle, deleteBtn.dataset.deleteBookAuthor);
     return true;
   }
+  const saveBtn = e.target.closest('[data-shelf-save]');
+  if (saveBtn) {
+    e.stopPropagation();
+    void saveToShelf(saveBtn.dataset.shelfSave, saveBtn);
+    return true;
+  }
   const shelfBtn = e.target.closest('[data-shelf-toggle]');
   if (shelfBtn) {
     e.stopPropagation();
@@ -1637,6 +1775,7 @@ async function deleteBook(id) {
       currentShelf.delete(id);
       booksById.delete(String(id));
       librarySnapshot = { ...librarySnapshot, books: librarySnapshot.books.filter(book => String(book.id) !== String(id)) };
+      announceHoldings();
       continueRailHasEntries = Boolean(continueRail?.querySelector('.rail-card'));
       if (!libraryList?.querySelector('.book-item')) await loadLibrary();
       else filterLibrary();
@@ -1757,7 +1896,7 @@ function setupLongPress(surface) {
   surface.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
     const target = targetFor(event);
-    if (!target || event.target.closest('.offline-btn, .book-overflow, .delete-btn-reveal')) return;
+    if (!target || event.target.closest('.offline-btn, .book-shelf-save, .book-overflow, .delete-btn-reveal')) return;
     fired = false;
     start = { x: event.clientX, y: event.clientY };
     clearTimeout(timer);
@@ -1821,6 +1960,8 @@ function onAudioActivity(event) {
 export function initLibrary(options = {}) {
   deps = options;
   librarySearch = document.getElementById('library-search');
+  librarySearchClear = document.getElementById('library-search-clear');
+  searchOnlineButton = document.getElementById('library-search-online');
   sortSelect = document.getElementById('sort-select');
   continueRail = document.getElementById('continue-rail');
   document.addEventListener('xandrio:offlinechange', refreshOfflineIndicators);
@@ -1847,26 +1988,26 @@ export function initLibrary(options = {}) {
   applyRowDensity();
   syncSpeedNote();
 
-  document.getElementById('library-search-toggle')?.addEventListener('click', () => {
-    const searchBar = document.getElementById('library-search-bar');
-    searchBar?.removeAttribute('inert');
-    searchBar?.setAttribute('aria-hidden', 'false');
-    searchBar?.classList.remove('collapsed');
-    librarySearch?.focus();
+  librarySearch?.addEventListener('input', event => {
+    // A half-typed Chinese or Japanese word is not a query yet.
+    if (!event.isComposing) filterLibrary();
   });
-  document.getElementById('library-search-close')?.addEventListener('click', () => {
-    librarySearch.value = '';
-    filterLibrary();
-    document.getElementById('library-search-toggle')?.focus();
-    const searchBar = document.getElementById('library-search-bar');
-    searchBar?.classList.add('collapsed');
-    searchBar?.setAttribute('aria-hidden', 'true');
-    searchBar?.setAttribute('inert', '');
+  librarySearch?.addEventListener('compositionend', filterLibrary);
+  librarySearch?.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    // Results are already on screen. Enter only puts a phone keyboard away.
+    if (event.key === 'Enter' && !isDesktop()) librarySearch.blur();
+    if (event.key === 'Escape' && librarySearch.value) {
+      event.preventDefault();
+      clearLibrarySearch();
+    }
   });
-  librarySearch?.addEventListener('input', filterLibrary);
+  librarySearchClear?.addEventListener('click', clearLibrarySearch);
+  searchOnlineButton?.addEventListener('click', () => deps.searchOnline?.(librarySearch.value.trim()));
   sortSelect?.addEventListener('change', () => {
     sizeSortSelect();
     sortLibrary();
+    filterLibrary();
   });
   sizeSortSelect();
   document.getElementById('library-tabs')?.addEventListener('click', (e) => {
@@ -1968,11 +2109,7 @@ export function initLibrary(options = {}) {
     const clearFilterBtn = e.target.closest('[data-clear-library-filter]');
     if (clearFilterBtn) {
       e.preventDefault();
-      if (librarySearch) {
-        librarySearch.value = '';
-        librarySearch.focus();
-      }
-      filterLibrary();
+      clearLibrarySearch();
       return;
     }
     const menuTrigger = e.target.closest('[data-book-menu-toggle]');

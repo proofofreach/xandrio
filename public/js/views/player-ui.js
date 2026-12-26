@@ -422,8 +422,11 @@ export function chapterRowLabels(chapters, index) {
   const title = displayChapterTitle(chapter, index);
   // One numbering rule (chapterNumbering): an unnumbered section (Prologue,
   // Copyright, a part divider) is shown by its own name alone.
-  if (!chapterNumbering(chapters).numbers[index]) return { ordinal: title, name: '' };
+  const numbering = chapterNumbering(chapters);
+  if (!numbering.numbers[index]) return { ordinal: title, name: '' };
   const ordinal = chapterPositionLabel(chapters, index);
+  const part = numbering.parts?.[index];
+  if (part) return { ordinal, name: part.name };
   let name = title;
   if (/^Chapter \d+ of \d+$/.test(ordinal)) {
     const marker = chapterMarker(title);
@@ -555,7 +558,7 @@ export function renderChapterList() {
   // player's chapter row keeps "Chapter 30 of 278".
   const numberedRows = chapters.map((chapter, index) => ({ chapter, index })).filter(({ chapter, index }) => !chapter.empty && numbering.numbers[index]);
   const hideOrdinals = numberedRows.length > 0
-    && numberedRows.every(({ chapter, index }) => titleLeadingNumber(rowTitle(chapter, index)) !== null);
+    && numberedRows.every(({ chapter, index }) => (derived[index] && numbering.parts?.[index]) || titleLeadingNumber(rowTitle(chapter, index)) !== null);
   chapterList.classList.toggle('chapter-list--no-ordinal', hideOrdinals);
   const FRONT_MATTER_TITLE = /^(front matter|back matter|dedication|epigraph|contents|table of contents|title page|copyright|acknowledg|also by|about the author|praise for|divider)\b/i;
   chapterList.innerHTML = chapters.map((chapter, index) => {
@@ -1129,8 +1132,10 @@ export function syncNarration() {
     markInlineStatus(hqPrep, hqError ? 'narration-prep-error' : null);
     const chapterNumbers = chapterNumbering(deps.getChapters?.());
     const readiness = getPremiumChapterReadiness();
-    const countedChapters = chapterNumbers.numbers.filter(Boolean).length;
-    const readyChapters = chapterNumbers.numbers.filter((number, index) => number && readiness[index]).length;
+    // A multipart chapter is ready only when every part is ready.
+    const countedChapters = new Set(chapterNumbers.numbers.filter(Boolean)).size;
+    const pending = new Set(chapterNumbers.numbers.filter((number, index) => number && !readiness[index]));
+    const readyChapters = countedChapters - pending.size;
     const counts = ahead && countedChapters ? `${readyChapters} of ${countedChapters} chapters` : '';
     const moreCount = document.getElementById('player-more-prep-count');
     if (moreCount) moreCount.textContent = counts ? `${counts} ready` : '';

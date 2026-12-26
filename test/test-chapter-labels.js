@@ -46,6 +46,22 @@ function test(name, fn) {
     ]), 1);
   });
 
+  test('Gibbon’s chapter parts keep playback indices and share one chapter number', () => {
+    const first = 'Chapter I: The Extent Of The Empire In The Age Of The Antonines';
+    const second = 'Chapter II: The Internal Prosperity In The Age Of The Antonines';
+    const chapters = ['1782 (Written), 1845 (Revised)', first + '—Part I.', first + '.—Part II.',
+      first + '.—Part III.', second + '.—Part I.', second + '.—Part II.', second + '.—Part III.',
+      second + '. Part IV.', 'Chapter III: Rome'].map(title => ({ title, type: 'chapter' }));
+    assert.deepEqual(chapterNumbering(chapters).numbers, [null, 1, 1, 1, 2, 2, 2, 2, 3]);
+    assert.equal(chapterPositionLabel(chapters, 2), 'Chapter 1 of 3 · Part II');
+    assert.equal(chapterResumeLabel(chapters, 7), 'Ch 2 · Part IV');
+    assert.deepEqual(sharedTitlePrefixes(chapters)[1], { heading: first, rest: 'Part I' });
+    assert.deepEqual(sharedTitlePrefixes(chapters)[7], { heading: second, rest: 'Part IV' });
+    for (const other of [first + '—Part I.', 'Chapter I: Another title—Part II.', first + '—Part CIVIL.']) {
+      assert.equal(chapterTotal([{ title: first + '—Part I.' }, { title: other }]), 2);
+    }
+  });
+
   test('numeric source titles are presented as chapter labels', () => {
     assert.strictEqual(expandNumericChapterTitle('1'), 'Chapter 1');
     assert.strictEqual(expandNumericChapterTitle('15'), 'Chapter 15');

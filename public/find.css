@@ -1,4 +1,4 @@
-/* Find: provider search, import and upload, in the Readable system.
+/* Add books: provider search, import and upload, in the Readable system.
    Loaded after shell.css; every rule is scoped to #search-view so it wins over
    the older search rules in style-v3.css without editing them.
 
@@ -127,6 +127,7 @@
   font: var(--weight-bold) var(--text-subhead) / var(--leading-subhead) var(--font);
   gap: var(--space-2);
 }
+#search-view .search-filter-toggle > span:first-of-type { text-align: left; }
 #search-view .search-filter-toggle:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -2px; border-radius: var(--radius); }
 #search-view .search-filter-count {
   min-width: 24px;
@@ -370,6 +371,19 @@
   line-height: var(--leading-footnote);
 }
 #search-view .result-import-status[hidden] { display: none; }
+/* What the library already holds: this edition, or another one. */
+#search-view .result-holding,
+#search-view .edition-option-copy .edition-holding {
+  margin: var(--space-1) 0 0;
+  color: var(--text);
+  font-size: var(--text-footnote);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-footnote);
+}
+#search-view .result-holding[hidden],
+#search-view .edition-option-copy .edition-holding[hidden] { display: none; }
+#search-view .result-card:is([data-import-state="added"], [data-import-state="shared"]) .result-holding::before,
+#search-view .edition-option:is([data-state="added"], [data-state="shared"]) .edition-holding::before { content: '✓ '; }
 #search-view .result-import-status[data-state="added"]::before { content: '✓ '; }
 #search-view .result-import-status[data-state="failed"]::before { content: '⚠ '; }
 #search-view .result-import-status[data-state="failed"] { color: var(--danger); }
@@ -396,6 +410,8 @@
 #search-view .result-add-btn[data-state="adding"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--border-strong); color: var(--text-secondary); cursor: progress; }
 #search-view .result-add-btn[data-state="added"] { background: var(--accent); color: var(--on-accent); }
 @media (hover: hover) { #search-view .result-add-btn[data-state="added"]:hover { background: var(--accent-strong); } }
+/* The longer words wrap to two lines, so the title keeps its room. */
+#search-view .result-add-btn[data-state="shared"] { width: 96px; padding: var(--space-1) var(--space-2); font-size: var(--text-subhead); line-height: 1.2; text-wrap: balance; }
 #search-view .result-add-btn[data-state="failed"] { box-shadow: inset 0 0 0 1.5px var(--danger); }
 
 /* Versions: the disclosure spans the row under the copy. */
@@ -479,6 +495,16 @@
 #search-view .search-results .empty-state-modern .btn-secondary { min-height: 44px; padding: 0 var(--space-4); font-size: var(--text-body); }
 #search-view .search-recovery-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 
+#search-view .search-incomplete {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  max-width: 760px;
+  margin: var(--space-3) 0 0;
+}
+#search-view .search-incomplete p { min-width: 0; margin: 0; color: var(--text); font-size: var(--text-subhead); line-height: var(--leading-subhead); overflow-wrap: anywhere; }
+#search-view .search-incomplete .btn-secondary { flex: none; min-height: 44px; padding: 0 var(--space-4); background: var(--surface-2); }
 #search-view .catalog-recovery { margin: var(--space-3) 0; }
 #search-view .catalog-recovery p { margin: 0; color: var(--text-secondary); font-size: var(--text-subhead); }
 #search-view .catalog-actions .btn-secondary {
@@ -532,7 +558,17 @@
   #search-view .result-card-copy,
   #search-view .skeleton-result .skeleton-result-lines { min-height: 84px; padding: 0; }
 }
+/* Below 480px the field and its named button each need the full width. */
+@media (max-width: 479px) {
+  #search-view .search-box { grid-template-columns: minmax(0, 1fr); }
+  #search-view .search-box .btn-primary { width: 100%; }
+  #search-view .search-toolbar { column-gap: var(--space-1); }
+  #search-view .search-filter-toggle { gap: var(--space-1); padding: 0; }
+  #search-view .search-filter-toggle > svg { flex: none; }
+  #search-view .search-sort-wrap select { max-width: 124px; padding-left: 0; text-overflow: ellipsis; }
+}
 @media (max-width: 370px) {
+  #search-view .search-header h2 { font-size: var(--text-title1); line-height: var(--leading-title1, 1.2); }
   #search-view .result-card,
   #search-view .result-card.skeleton-result { grid-template-columns: 48px minmax(0, 1fr) auto; column-gap: var(--space-2); }
   #search-view .result-card .result-cover-shell,

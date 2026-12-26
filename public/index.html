@@ -13,15 +13,15 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Xandrio - Audiobook Library</title>
   <!-- ?v= values must match ASSET_VERSIONS in sw.js (single source of truth) -->
-  <link rel="stylesheet" href="style-v3.css?v=176">
-  <link rel="stylesheet" href="composition.css?v=57">
-  <link rel="stylesheet" href="library-composition.css?v=56">
-  <link rel="stylesheet" href="shell.css?v=52">
-  <link rel="stylesheet" href="sheets.css?v=50">
-  <link rel="stylesheet" href="settings.css?v=50">
-  <link rel="stylesheet" href="player.css?v=50">
-  <link rel="stylesheet" href="find.css?v=51">
-  <script src="/js/ios-focus-zoom.js?v=49" defer></script>
+  <link rel="stylesheet" href="style-v3.css?v=177">
+  <link rel="stylesheet" href="composition.css?v=58">
+  <link rel="stylesheet" href="library-composition.css?v=57">
+  <link rel="stylesheet" href="shell.css?v=53">
+  <link rel="stylesheet" href="sheets.css?v=51">
+  <link rel="stylesheet" href="settings.css?v=51">
+  <link rel="stylesheet" href="player.css?v=52">
+  <link rel="stylesheet" href="find.css?v=52">
+  <script src="/js/ios-focus-zoom.js?v=50" defer></script>
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
 </head>
 <body>
@@ -106,14 +106,15 @@
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:20px;height:20px"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
             <span class="header-action-label">Settings</span>
           </button>
-          <button id="library-search-toggle" class="btn-icon" aria-label="Search library" title="Filter library">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:20px;height:20px"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"/></svg>
-            <span class="header-action-label">Filter</span>
-          </button>
-          <button id="add-book-btn" class="btn-primary btn-add-book" aria-label="Add a new book to library">
+          <button id="add-book-btn" class="btn-primary btn-add-book">
             <span class="btn-add-symbol" aria-hidden="true">+</span>
-            <span class="btn-add-label">Add Book</span>
+            <span class="btn-add-label">Add books</span>
           </button>
+        </div>
+        <div id="library-search-bar" class="library-search-bar" role="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <input type="search" id="library-search" placeholder="Search your library" aria-label="Search your library by title or author" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" />
+          <button id="library-search-clear" class="library-search-clear" type="button" aria-label="Clear search" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
         </div>
         <div id="library-scope-menu" class="library-scope-menu" role="menu" aria-label="Library scope" hidden>
           <button type="button" role="menuitemradio" aria-checked="true" data-scope-option="shelf" tabindex="-1">
@@ -131,11 +132,6 @@
           </button>
         </div>
       </header>
-
-      <div id="library-search-bar" class="library-search-bar collapsed" aria-hidden="true" inert>
-        <input type="text" id="library-search" placeholder="Filter books…" aria-label="Filter books by title or author" />
-        <button id="library-search-close" class="library-search-close" aria-label="Close search"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="icon"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
-      </div>
 
       <p id="downloaded-device-hint" class="downloaded-device-hint" hidden>
         Audio is narrated on the server, even while Xandrio is closed. Saving it to this device needs Xandrio open. An interrupted download continues where it stopped.
@@ -182,10 +178,10 @@
           <section id="shelf-empty-hint" class="shelf-empty-hint" aria-labelledby="shelf-empty-title" hidden>
           <div class="shelf-empty-copy">
             <h2 id="shelf-empty-title">Start your shelf</h2>
-            <p>Find a title to add, or save one that is already in the Shared Library.</p>
+            <p>Add a book, or save one that is already in the Shared Library.</p>
           </div>
           <div class="shelf-empty-actions">
-            <button class="btn-primary" type="button" data-add-book-shelf>Find a book</button>
+            <button class="btn-primary" type="button" data-add-book-shelf>Add a book</button>
             <button class="btn-secondary" type="button" data-browse-shared-library>Browse Shared Library</button>
           </div>
           </section>
@@ -263,6 +259,10 @@
             </div>
           </div>
           </div>
+          <button id="library-search-online" class="library-search-online" type="button" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>
+            <span data-search-online-label></span>
+          </button>
           </div>
         </div>
       </div>
@@ -271,7 +271,7 @@
     <!-- Search View -->
     <div id="search-view" class="view">
       <header class="search-header">
-        <h2>Find</h2>
+        <h2>Add books</h2>
         <div class="upload-section">
           <div id="book-drop-zone" class="book-drop-zone" role="button" tabindex="0" aria-label="Upload a file: EPUB, MOBI, AZW, AZW3, PRC or PDF">
             <svg class="book-drop-glyph" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.9" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V3.75m0 0L7.5 8.25M12 3.75l4.5 4.5M4.5 14.25v4.5A2.25 2.25 0 006.75 21h10.5a2.25 2.25 0 002.25-2.25v-4.5"/></svg>
@@ -292,20 +292,20 @@
       </header>
 
       <div class="search-content-workspace">
-      <section class="search-workspace" aria-label="Book search">
+      <section class="search-workspace" aria-label="Search sources">
         <div class="search-box">
           <div class="search-input-wrap">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
             </svg>
-            <input type="search" id="search-input" name="book-search" placeholder="Title or author…" aria-label="Search for books by title or author" autocomplete="off" />
+            <input type="search" id="search-input" name="book-search" placeholder="Title or author to add" aria-label="Title or author to add" enterkeyhint="search" autocomplete="off" />
             <button id="search-clear-btn" class="search-clear-btn" type="button" aria-label="Clear search" hidden>
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>
           </div>
-          <button id="search-btn" class="btn-primary" aria-label="Search for books">Search</button>
+          <button id="search-btn" class="btn-primary" type="button">Search sources</button>
         </div>
 
         <div class="search-toolbar">
@@ -313,7 +313,7 @@
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 5.25h16.5M6.75 12h10.5M9.75 18.75h4.5" />
             </svg>
-            <span>Filters</span>
+            <span>Language and sources</span>
             <span id="search-filter-count" class="search-filter-count">2</span>
           </button>
           <span id="search-results-count" class="search-results-count" role="status" aria-live="polite" hidden></span>
@@ -331,14 +331,13 @@
 
         <p id="search-filter-summary" class="search-filter-summary"></p>
 
-        <button id="search-filter-scrim" class="search-filter-scrim" type="button" aria-label="Close search filters" tabindex="-1" hidden></button>
+        <button id="search-filter-scrim" class="search-filter-scrim" type="button" aria-label="Close language and sources" tabindex="-1" hidden></button>
         <div id="search-filter-panel" class="search-filter-panel" hidden>
           <div class="search-filter-sheet-header">
             <div>
-              <h3 id="search-filter-title">Filter books</h3>
-              <p>Choose a language and the sources to search.</p>
+              <h3 id="search-filter-title">Language and sources</h3>
             </div>
-            <button id="search-filter-close" class="search-filter-close" type="button" aria-label="Close search filters">
+            <button id="search-filter-close" class="search-filter-close" type="button" aria-label="Close language and sources">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
               </svg>
@@ -370,7 +369,7 @@
             <p id="search-source-message" class="search-source-message" aria-live="polite"></p>
           </fieldset>
           <div class="search-filter-sheet-actions">
-            <button id="search-filter-apply" class="btn-primary" type="button">Apply filters</button>
+            <button id="search-filter-apply" class="btn-primary" type="button">Apply</button>
           </div>
         </div>
       </section>
@@ -1575,7 +1574,7 @@
           </tbody>
           <tbody>
             <tr><th colspan="2" scope="rowgroup">Everywhere</th></tr>
-            <tr><td><kbd>/</kbd></td><td>Filter library</td></tr>
+            <tr><td><kbd>/</kbd></td><td>Search your library</td></tr>
             <tr><td><kbd>Esc</kbd></td><td>Close sheet / modal</td></tr>
             <tr><td><kbd>?</kbd></td><td>This help</td></tr>
           </tbody>
@@ -1733,7 +1732,7 @@
   <!-- Phone navigation: three tabs. Hash links keep deep links and history. -->
   <nav id="app-tabbar" class="app-tabbar" aria-label="Main" hidden>
     <a class="app-tab" href="#/library" data-shell-tab="library"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 5.5A1.5 1.5 0 0 1 5.5 4H8.5v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path fill="currentColor" d="M9.5 4h4v16h-4z"/><path fill="currentColor" d="M14.2 5.2l3.9-1 3.6 14.6-3.9 1z"/></svg><span>Library</span></a>
-    <a class="app-tab" href="#/search" data-shell-tab="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span>Find</span></a>
+    <a class="app-tab" href="#/search" data-shell-tab="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add</span></a>
     <a class="app-tab" href="#/settings" data-shell-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></a>
   </nav>
 
@@ -1748,7 +1747,7 @@
     </ul>
     <h2 class="app-sidebar-heading" id="app-sidebar-add">Add</h2>
     <ul class="app-sidebar-list" aria-labelledby="app-sidebar-add">
-      <li><a class="app-sidebar-link" href="#/search" data-shell-nav="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span>Find books</span></a></li>
+      <li><a class="app-sidebar-link" href="#/search" data-shell-nav="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add books</span></a></li>
       <li><a class="app-sidebar-link" href="#/search" data-shell-action="upload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M6.5 9.5 12 4l5.5 5.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></svg><span>Upload a file</span></a></li>
     </ul>
     <h2 class="app-sidebar-heading" id="app-sidebar-more">More</h2>
@@ -1775,7 +1774,7 @@
     </section>
   </div>
 
-  <script src="/js/lifecycle.js?v=49"></script>
-  <script type="module" src="app.js?v=246"></script>
+  <script src="/js/lifecycle.js?v=50"></script>
+  <script type="module" src="app.js?v=248"></script>
 </body>
 </html>

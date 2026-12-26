@@ -180,7 +180,7 @@ async function box(locator) {
       await page.route('**/api/search', route => route.fulfill({ json: { works: [] } }));
       await page.goto(`${environment.origin}/#/search`);
       await page.waitForFunction(() => document.getElementById('search-filter-summary')?.textContent.includes('Gutenberg'));
-      assert.equal(await page.locator('.search-header h2').textContent(), 'Find');
+      assert.equal(await page.locator('.search-header h2').textContent(), 'Add books');
       await page.locator('#search-input').fill('No matching title');
       await page.locator('#search-btn').click();
       await page.locator('[data-search-edit]').waitFor();

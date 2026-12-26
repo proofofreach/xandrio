@@ -91,7 +91,9 @@ const NON_NARRATIVE_TYPES = new Set([
 ]);
 
 export function isNarrativeChapter(chapter) {
-  return Boolean(chapter && !chapter.empty && !NON_NARRATIVE_TYPES.has(chapter.type));
+  // Publication history on a title page can itself be a numbered-looking TOC entry.
+  return Boolean(chapter && !chapter.empty && !NON_NARRATIVE_TYPES.has(chapter.type) &&
+    !/^\s*\d{4}\s*\((?:written|revised|published)\)/i.test(chapter.title));
 }
 
 const CARDINAL_CHAPTER_NUMBERS = new Map(Object.entries({
@@ -210,7 +212,8 @@ export function chapterListItemState(index, currentIndex) {
 //
 //   1. Authored numbers win when they are trustworthy: an explicit marker or
 //      multiple numbered titles ("Chapter Two", "12", "XX ...")
-//      and those numbers strictly increase through the book. The number is
+//      and those numbers strictly increase between chapters. Consecutive
+//      parts of the same chapter share its number. The number is
 //      the authored one and the total is the highest authored number.
 //      Unnumbered narrative pieces (Prologue, Interlude) keep their own name.
 //   2. Otherwise (no authored numbers, or numbering that restarts per part,
@@ -224,6 +227,20 @@ export function chapterListItemState(index, currentIndex) {
 // is the displayed number for index i, or null.
 const numberingCache = new WeakMap();
 
+// Some TOCs split one authored chapter into independently playable parts.
+// Keep the original indices for audio, bookmarks and offline storage.
+function chapterPart(title, marker) {
+  if (!marker?.explicit) return null;
+  const raw = title.replace(/\s+/g, ' ').trim();
+  const suffix = raw.match(/(?:\.? *[—–-] *|\. +)Part +(\d+|[IVXLCDM]+)\.?$/i);
+  if (!suffix) return null;
+  const order = Number(suffix[1]) || romanChapterNumber(suffix[1]);
+  if (!order || !Number.isSafeInteger(order)) return null;
+  const heading = raw.slice(0, suffix.index).trim();
+  const name = heading.slice(marker.label.length).replace(/^\s*[:.—–-]?\s*/, '');
+  return { heading, name, order, rest: `Part ${suffix[1].toUpperCase()}` };
+}
+
 export function chapterNumbering(chapters) {
   const list = Array.isArray(chapters) ? chapters : [];
   const cached = numberingCache.get(list);
@@ -232,20 +249,39 @@ export function chapterNumbering(chapters) {
   const narrative = [];
   list.forEach((chapter, index) => { if (isNarrativeChapter(chapter)) narrative.push(index); });
 
-  const authored = narrative
-    .map(index => ({ index, number: chapterNumberFromTitle(list[index]?.title) }))
-    .filter(entry => Number.isFinite(entry.number) && entry.number > 0);
+  const authored = [];
+  const parts = [];
+  let previous;
+  for (const index of narrative) {
+    const title = String(list[index].title || '').trim();
+    const marker = chapterMarker(title);
+    if (!marker?.number) {
+      previous = null;
+      continue;
+    }
+    const part = chapterPart(title, marker);
+    const continuation = part && previous?.part?.heading === part.heading &&
+      part.order === previous.part.order + 1 &&
+      list[previous.index].groupHeading === list[index].groupHeading &&
+      list.slice(previous.index + 1, index).every(item => item?.empty);
+    if (continuation) {
+      parts[previous.index] = previous.part;
+      parts[index] = part;
+    }
+    authored.push({ index, number: marker.number, continuation });
+    previous = { index, part };
+  }
   // A single number in a title such as "24 Hours in Tulsa" cannot
   // establish numbering for an otherwise unnumbered collection.
   const isolated = authored.length === 1 && narrative.length > 1 &&
     !chapterMarker(list[authored[0].index].title).explicit;
   const increasing = !isolated && authored.length > 0 &&
-    authored.every((entry, position) => position === 0 || entry.number > authored[position - 1].number);
+    authored.every((entry, position) => position === 0 || entry.continuation || entry.number > authored[position - 1].number);
 
   let result;
   if (increasing) {
     authored.forEach(entry => { numbers[entry.index] = entry.number; });
-    result = { mode: 'authored', total: authored[authored.length - 1].number, numbers };
+    result = { mode: 'authored', total: authored[authored.length - 1].number, numbers, parts };
   } else {
     const typed = narrative.filter(index => list[index]?.type === 'chapter');
     const counted = typed.length && !isolated ? typed : narrative;
@@ -271,11 +307,12 @@ export function chapterPositionLabel(chapters, currentIndex, { short = false, wi
   const list = Array.isArray(chapters) ? chapters : [];
   if (!list.length) return '';
   const index = Math.max(0, Math.min(list.length - 1, Number(currentIndex) || 0));
-  const { numbers, total } = chapterNumbering(list);
+  const { numbers, total, parts } = chapterNumbering(list);
   const number = numbers[index];
   if (number) {
     const word = short ? 'Ch' : 'Chapter';
-    return withTotal ? `${word} ${number} of ${total}` : `${word} ${number}`;
+    const label = withTotal ? `${word} ${number} of ${total}` : `${word} ${number}`;
+    return parts?.[index] ? `${label} · ${parts[index].rest}` : label;
   }
   return expandNumericChapterTitle(list[index]?.title) || `Section ${index + 1}`;
 }
@@ -336,7 +373,11 @@ export function sharedTitlePrefixes(chapters) {
   const result = new Array(list.length).fill(null);
   const listed = [];
   list.forEach((chapter, index) => { if (chapter && !chapter.empty) listed.push(index); });
-  const candidates = listed.map(index => titlePrefixCandidates(list[index]?.title));
+  const { parts } = chapterNumbering(list);
+  const candidates = listed.map(index => {
+    const part = parts?.[index];
+    return part ? [{ heading: part.heading, rest: part.rest }] : titlePrefixCandidates(list[index]?.title);
+  });
   const shares = (position, heading) => Boolean(candidates[position]?.some(candidate => candidate.heading === heading));
   const chosen = candidates.map((own, position) => own.find(candidate =>
     shares(position - 1, candidate.heading) || shares(position + 1, candidate.heading)) || null);

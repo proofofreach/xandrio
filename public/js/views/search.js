@@ -49,6 +49,12 @@ let activeSearchRequest = null;
 let searchSourcesReady = false;
 const SEARCH_COVER_RETRY_DELAY_MS = 3000;
 const MOBILE_SEARCH_MEDIA = '(max-width: 759px)';
+// A query handed over by the library's "Search online for …", until this view
+// is on screen; then, until the sources have loaded.
+let handedOverQuery = '';
+let queryAwaitingSources = '';
+// The rest of a progressive response never arrived.
+let searchCutShort = false;
 const SEARCH_URL_PARAMS = ['q', 'language', 'sources', 'sort'];
 
 const SOURCE_GROUPS = [
@@ -65,7 +71,7 @@ const RIGHTS_STATUS_GROUPS = {
   'operator-configured': 'catalogs'
 };
 
-// One name per source on every Find surface: chips, the filter summary,
+// One name per source on every Add books surface: chips, the filter summary,
 // result rows and source messages.
 const SEARCH_SOURCES = [
   { id: 'standardebooks', label: 'Standard Ebooks', group: 'open' },
@@ -116,21 +122,24 @@ const SEARCH_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox
 const ERROR_ICON = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="icon-lg"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"/></svg>';
 const CHECK_ICON = '<svg class="chip-check" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m4.5 10.5 3.5 3.5 7.5-8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const STAR_ICON = '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="m10 2.5 2.3 4.9 5.2.7-3.8 3.7.9 5.3L10 14.6l-4.6 2.5.9-5.3L2.5 8.1l5.2-.7z"/></svg>';
+const OPEN_ICON = '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m7.5 4.5 5.5 5.5-5.5 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const ADD_TO_LIBRARY_ICON = '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
 // Renders an .empty-state-modern block into the results area. When `retry` is
 // true a Retry button is shown and wired to re-run the current search.
-function renderSearchState({ icon, title, message, retry, empty }) {
+function renderSearchState({ icon, title, message, retry, empty, sources }) {
   const retryBtn = retry ? '<button class="btn-primary" data-search-retry>Retry</button>' : '';
   searchResults.innerHTML = `
     <div class="empty-state-modern">
       <div class="empty-icon">${icon}</div>
       <h3>${escapeHTML(title)}</h3>
       <p>${escapeHTML(message)}</p>
-      ${retryBtn}
+      ${sources ? `<div class="search-recovery-actions">${retryBtn}
+        <button type="button" class="btn-secondary" data-search-filters>Language and sources</button>
+      </div>` : retryBtn}
       ${empty ? `<div class="search-recovery-actions">
         <button type="button" class="btn-primary" data-search-edit>Edit search</button>
-        <button type="button" class="btn-secondary" data-search-filters>Change filters</button>
+        <button type="button" class="btn-secondary" data-search-filters>Language and sources</button>
       </div>` : ''}
     </div>`;
   if (retry) {
@@ -197,7 +206,7 @@ function updateFilterSummary() {
   const languageCount = languageFilter?.value && languageFilter.value !== 'en' ? 1 : 0;
   const count = configuredSourceIds().length + languageCount;
   filterCount.textContent = String(count);
-  filterToggle?.setAttribute('aria-label', `${count} active search ${count === 1 ? 'filter' : 'filters'}`);
+  filterToggle?.setAttribute('aria-label', `Language and sources, ${count} selected`);
   const summary = document.getElementById('search-filter-summary');
   if (summary) {
     const language = languageFilter?.selectedOptions[0]?.textContent || 'English';
@@ -412,7 +421,7 @@ function buildResultCard(work, eagerCover = false) {
             const accessibleVersion = [editionTitle, ...metadata].join(', ');
             return `<li>
               <button type="button" class="edition-option${index === 0 ? ' is-default' : ''}" data-edition-choice="${index}" data-work-id="${safeAttr(work.id)}" aria-label="Add ${safeAttr(work.title || result.title || 'book')} to library, ${safeAttr(accessibleVersion)}">
-                <span class="edition-option-copy"><strong>${escapeHTML(editionTitle)}</strong><span>${escapeHTML(metadata.join(' · ') || 'Available version')}</span></span>
+                <span class="edition-option-copy"><strong>${escapeHTML(editionTitle)}</strong><span>${escapeHTML(metadata.join(' · ') || 'Available version')}</span><span class="edition-holding" data-edition-holding hidden></span></span>
                 <span class="edition-choice-icon" aria-hidden="true">${ADD_TO_LIBRARY_ICON}</span>
               </button>
             </li>`;
@@ -450,6 +459,7 @@ function buildResultCard(work, eagerCover = false) {
         <h3 class="result-card-title">${escapeHTML(title)}</h3>
         <p class="result-card-author">${escapeHTML(author)}</p>
         ${metaLine ? `<p class="result-card-edition-meta">${metaLine}</p>` : ''}
+        <p class="result-holding" data-result-holding hidden></p>
         <p class="result-import-status" data-result-import-status role="status" hidden></p>
       </div>
       <div class="result-card-action">
@@ -557,64 +567,121 @@ function observeSearchLoadMore() {
   searchLoadObserver.observe(searchLoadMore);
 }
 
-// What a result row says about its version's import. Adding, Added and
-// failure are all words; the trailing button carries the next action.
-function importRowState(edition) {
+// What a result row says about its version: its import first, then whether
+// the library already holds exactly this edition. Every state is in words;
+// the trailing button carries the next action.
+function importRowState(edition, work = edition) {
   if (activeImport(edition?.hash)) return { state: 'adding' };
   const job = latestImport(edition?.hash);
-  if (!job) return { state: 'idle' };
-  if (job.status === 'complete') {
+  const holdings = deps.libraryHoldings?.(edition, work) || null;
+  if (job?.status === 'complete') {
     const bookId = job.result?.bookId || job.result?.book?.id;
     return { state: 'added', bookId, text: 'Added to your library' };
   }
-  if (job.status === 'failed') {
-    if (job.error?.existingBookId) return { state: 'added', bookId: job.error.existingBookId, text: 'Already in your library' };
-    const reason = job.error?.suggestion || job.error?.error || job.error?.message || '';
-    return { state: 'failed', text: `Could not add this version${reason ? `. ${reason}` : '.'}` };
+  const reported = job?.status === 'failed' ? job.error?.existingBookId : null;
+  const owned = holdings?.exact;
+  if (owned) {
+    return owned.onShelf
+      ? { state: 'added', bookId: owned.bookId, holding: 'On My Shelf' }
+      : { state: 'shared', bookId: owned.bookId, holding: 'In Shared Library' };
   }
-  return { state: 'idle' };
+  if (reported) return { state: 'added', bookId: reported, text: 'Already in your library' };
+  // Another edition is a hint. It never stands in the way of adding this one.
+  const other = holdings?.other;
+  const holding = other ? (other.onShelf ? 'Another edition is on My Shelf' : 'Another edition is in Shared Library') : '';
+  if (job?.status === 'failed') {
+    const reason = job.error?.suggestion || job.error?.error || job.error?.message || '';
+    return { state: 'failed', holding, text: `Could not add this version${reason ? `. ${reason}` : '.'}` };
+  }
+  return { state: 'idle', holding };
+}
+
+function editionForAction(button) {
+  const work = workById.get(button.dataset.workId);
+  const choice = button.dataset.editionChoice;
+  const edition = choice === undefined ? work?.bestEdition : work?.editions?.[Number(choice)] || work?.bestEdition;
+  return { work, edition };
+}
+
+function describeAction(button, row, name) {
+  if (!button.dataset.addLabel) button.dataset.addLabel = button.getAttribute('aria-label');
+  const label = {
+    idle: button.dataset.addLabel,
+    adding: `Adding ${name} to library`,
+    added: `Open ${name}`,
+    shared: `Save to My Shelf: ${name}`,
+    failed: `Retry adding ${name} to library`
+  }[row.state];
+  const busy = row.state === 'adding' || savingToShelf.has(row.bookId);
+  button.dataset.state = row.state;
+  button.disabled = busy;
+  button.setAttribute('aria-busy', String(busy));
+  button.setAttribute('aria-label', label);
+}
+
+function setWords(element, text) {
+  if (!element) return;
+  element.hidden = !text;
+  if (element.textContent !== text) element.textContent = text;
 }
 
 function updateImportActions() {
-  for (const button of searchResults?.querySelectorAll('[data-work-add], [data-edition-choice]') || []) {
-    const work = workById.get(button.dataset.workId);
-    const edition = button.hasAttribute('data-edition-choice')
-      ? work?.editions?.[Number(button.dataset.editionChoice)] : work?.bestEdition;
-    const busy = Boolean(activeImport(edition?.hash));
-    button.disabled = busy;
-    button.setAttribute('aria-busy', String(busy));
-    if (!button.dataset.addLabel) button.dataset.addLabel = button.getAttribute('aria-label');
-    button.setAttribute('aria-label', busy ? `Adding ${edition.title || 'book'} to library` : button.dataset.addLabel);
+  for (const button of searchResults?.querySelectorAll('[data-edition-choice]') || []) {
+    const { work, edition } = editionForAction(button);
+    if (!edition) continue;
+    // The work-level hint belongs to the card; a version names only itself.
+    const row = importRowState(edition, null);
+    describeAction(button, row, edition.title || work.title || 'book');
+    // The icon alone cannot say that this press opens or saves a book.
+    setWords(button.querySelector('[data-edition-holding]'), {
+      added: `${row.holding || row.text} · Open`,
+      shared: `${row.holding} · Save to My Shelf`,
+      failed: row.text
+    }[row.state] || '');
+    const icon = row.state === 'added' ? OPEN_ICON : ADD_TO_LIBRARY_ICON;
+    if (button.dataset.icon !== row.state) {
+      button.dataset.icon = row.state;
+      button.querySelector('.edition-choice-icon').innerHTML = icon;
+    }
   }
   for (const card of searchResults?.querySelectorAll('.result-card[data-work-id]') || []) {
     const work = workById.get(card.dataset.workId);
     const button = card.querySelector('[data-result-add]');
     if (!work || !button) continue;
-    const row = importRowState(work.bestEdition);
-    const label = button.querySelector('[data-result-add-label]');
-    const status = card.querySelector('[data-result-import-status]');
-    if (!button.dataset.addLabel) button.dataset.addLabel = button.getAttribute('aria-label');
+    const row = importRowState(work.bestEdition, work);
     const name = work.title || 'book';
-    const text = { idle: 'Add', adding: 'Adding…', added: 'Open', failed: 'Retry' }[row.state];
+    const label = button.querySelector('[data-result-add-label]');
+    const text = { idle: 'Add', adding: 'Adding…', added: 'Open', shared: 'Save to My Shelf', failed: 'Retry' }[row.state];
     if (label.textContent !== text) label.textContent = text;
-    button.dataset.state = row.state;
-    button.disabled = row.state === 'adding';
-    button.setAttribute('aria-busy', String(row.state === 'adding'));
-    button.setAttribute('aria-label', {
-      idle: button.dataset.addLabel,
-      adding: `Adding ${name} to library`,
-      added: `Open ${name}`,
-      failed: `Retry adding ${name} to library`
-    }[row.state]);
+    describeAction(button, row, name);
+    const cover = card.querySelector('[data-work-add]');
+    if (cover) describeAction(cover, row, name);
     card.dataset.importState = row.state;
-    const message = row.state === 'adding' ? 'Adding to your library…' : row.text || '';
-    if (status) {
-      status.hidden = !message;
-      status.dataset.state = row.state;
-      if (status.textContent !== message) status.textContent = message;
-    }
+    setWords(card.querySelector('[data-result-holding]'), row.holding || '');
+    const status = card.querySelector('[data-result-import-status]');
+    if (status) status.dataset.state = row.state;
+    setWords(status, row.state === 'adding' ? 'Adding to your library…' : row.text || '');
   }
 }
+
+const savingToShelf = new Set();
+
+async function saveOwnedBook(bookId) {
+  if (savingToShelf.has(bookId)) return;
+  const focused = searchResults?.contains(document.activeElement) ? document.activeElement : null;
+  savingToShelf.add(bookId);
+  updateImportActions();
+  try {
+    await deps.saveToShelf?.(bookId);
+  } finally {
+    savingToShelf.delete(bookId);
+    updateImportActions();
+    // The button was disabled while saving, which drops keyboard focus.
+    if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
+  }
+}
+
+document.addEventListener('xandrio:holdingschange', updateImportActions);
 document.addEventListener('xandrio:importchange', updateImportActions);
 
 function renderSearchResults() {
@@ -624,19 +691,48 @@ function renderSearchResults() {
   const correctionNotice = lastSearchCorrection?.correctedQuery
     ? `<p class="search-correction" role="status">Showing results for <strong>${escapeHTML(lastSearchCorrection.correctedQuery)}</strong></p>`
     : '';
-  searchResults.innerHTML = `${correctionNotice}${catalogRecovery(true)}<div class="search-load-more" data-search-load-more-wrap hidden>
+  searchResults.innerHTML = `${correctionNotice}${catalogRecovery(true)}<div data-search-incomplete></div><div class="search-load-more" data-search-load-more-wrap hidden>
     <button type="button" class="btn-secondary search-load-more-btn" data-search-load-more>Show more works</button>
     <span data-search-load-status aria-live="polite"></span>
   </div>`;
   searchLoadMore = searchResults.querySelector('[data-search-load-more-wrap]');
   appendSearchResultBatch();
   observeSearchLoadMore();
+  if (searchSortWrap) searchSortWrap.hidden = false;
+  syncResultCompleteness();
+}
+
+function failedSources() {
+  return configuredSourceIds()
+    .map(id => ({ id, source: SEARCH_SOURCES.find(item => item.id === id), status: latestSourceStatus[id] }))
+    .filter(({ status }) => status?.ok === false);
+}
+
+function namesWithReasons(failures) {
+  return failures.map(({ source, status }) => `${sourceFullName(source)} (${sourceIssueWords(status)})`).join(', ');
+}
+
+// How much of the answer is on screen: still arriving, complete, or missing
+// a source. A partial list must not pass for the whole one.
+function syncResultCompleteness() {
+  if (!lastSearchWorks.length) return;
   if (resultsCount) {
     const versionCount = lastSearchWorks.reduce((total, work) => total + (Number(work.versionCount) || Number(work.editionCount) || 0), 0);
-    resultsCount.textContent = `${lastSearchWorks.length} ${lastSearchWorks.length === 1 ? 'work' : 'works'} · ${versionCount} ${versionCount === 1 ? 'version' : 'versions'}`;
+    const count = `${lastSearchWorks.length} ${lastSearchWorks.length === 1 ? 'work' : 'works'} · ${versionCount} ${versionCount === 1 ? 'version' : 'versions'}`;
+    const text = searchInProgress ? `${count} · Searching other sources…` : count;
+    if (resultsCount.textContent !== text) resultsCount.textContent = text;
     resultsCount.hidden = false;
   }
-  if (searchSortWrap) searchSortWrap.hidden = false;
+  const notice = searchResults?.querySelector('[data-search-incomplete]');
+  if (!notice) return;
+  // Sites that need a visit have their own notice, with links to them.
+  const failures = searchInProgress ? [] : failedSources().filter(({ source }) => !source.site);
+  const message = failures.length ? `Could not search ${namesWithReasons(failures)}. Other sources answered.`
+    : searchCutShort && !searchInProgress ? 'The search stopped early. Some results may be missing.' : '';
+  if (notice.dataset.message === message) return;
+  notice.dataset.message = message;
+  notice.innerHTML = message ? `<div class="search-incomplete" role="status"><p>${escapeHTML(message)}</p>
+    <button type="button" class="btn-secondary" data-search-again>Retry</button></div>` : '';
 }
 
 function sameSources(a, b) {
@@ -770,6 +866,18 @@ function renderSourceFailure(sourceIds) {
     return true;
   }
   const failure = soleSourceFailure(sourceIds);
+  const failures = failedSources();
+  if (failures.length && (!failure || failures.length > 1)) {
+    const answered = SEARCH_SOURCES.filter(source => sourceIds.includes(source.id) && latestSourceStatus[source.id]?.ok).map(sourceFullName);
+    renderSearchState({
+      icon: ERROR_ICON,
+      title: answered.length ? 'Search incomplete' : 'Sources unavailable',
+      message: `${answered.length ? `No matches in ${answered.join(', ')}. ` : ''}Could not search ${namesWithReasons(failures)}.`,
+      retry: true,
+      sources: true
+    });
+    return true;
+  }
   if (!failure) return false;
   const source = SEARCH_SOURCES.find(item => item.id === failure.id);
   const label = sourceIssueLabel(failure.status);
@@ -781,10 +889,10 @@ function renderSourceFailure(sourceIds) {
       icon: ERROR_ICON,
       title: failure.status.errorCode === 'ZLIB_AUTH_EXPIRED' ? 'Reconnect Z-Library' : 'Sign in to search Z-Library',
       message: canConnect
-        ? 'Connect your account or choose a different catalog in Filters.'
-        : 'Ask your administrator to connect Z-Library or choose a different catalog.',
+        ? 'Connect your account or choose another source in Language and sources.'
+        : 'Ask your administrator to connect Z-Library or choose another source.',
       action: canConnect ? 'zlibrary' : 'filters',
-      actionLabel: canConnect ? 'Open Z-Library account' : 'Open Filters'
+      actionLabel: canConnect ? 'Open Z-Library account' : 'Language and sources'
     });
     return true;
   }
@@ -805,7 +913,7 @@ function renderSourceFailure(sourceIds) {
     'GUTENBERG_SEARCH_UNAVAILABLE', 'INTERNET_ARCHIVE_SEARCH_UNAVAILABLE',
     'SEARCH_PROVIDER_UNAVAILABLE'].includes(failure.status.errorCode)) {
     renderSearchState({ icon: ERROR_ICON, title: `${sourceLabel}: ${label}`,
-      message: 'Try again or choose a different source in Filters.', retry: true });
+      message: 'Try again or choose another source in Language and sources.', retry: true });
     return true;
   }
   renderSearchActionState({
@@ -813,7 +921,7 @@ function renderSourceFailure(sourceIds) {
     title: `${sourceLabel}: ${label}`,
     message: 'Choose another available source, then try again.',
     action: 'filters',
-    actionLabel: 'Review filters'
+    actionLabel: 'Language and sources'
   });
   return true;
 }
@@ -1011,6 +1119,12 @@ async function searchBooks() {
     renderSourceShelf();
     return;
   }
+  if (navigator.onLine === false) {
+    clearRenderedSearchResults();
+    renderSearchState({ icon: ERROR_ICON, title: "You're offline",
+      message: 'Reconnect to search sources. Downloaded books are in your library.', retry: true });
+    return;
+  }
   const requestKey = JSON.stringify({ query, language: selectedLanguage, sources });
   if (activeSearchRequest?.key === requestKey) return;
   activeSearchRequest?.controller.abort();
@@ -1033,10 +1147,12 @@ async function searchBooks() {
   searchLoadObserver = null;
   searchLoadMore = null;
   searchInProgress = true;
+  searchCutShort = false;
   searchBtn.disabled = true;
   renderSourceShelf();
 
   let displayed = false;
+  let awaitingRest = false;
   try {
     const data = await apiSend('POST', '/api/search', { query, language: selectedLanguage, sources }, {
       headers: { 'X-Search-Progress': 'sources' },
@@ -1048,15 +1164,18 @@ async function searchBooks() {
           if (Array.isArray(frame.updates)) applySearchMetadata(frame.updates);
           if (frame.works?.length && !frame.partial) {
             latestSourceStatus = frame.sourceStatus || {};
+            searchInProgress = false;
+            awaitingRest = false;
             finishSourceSearch(frame);
           }
           return;
         }
         if (!Array.isArray(frame.works) || !frame.works.length) throw new Error('Missing initial search results');
         latestSourceStatus = frame.sourceStatus || {};
+        searchInProgress = Boolean(frame.partial);
+        awaitingRest = searchInProgress;
         presentSearchWorks(frame);
         displayed = true;
-        searchInProgress = Boolean(frame.partial);
         searchBtn.disabled = false;
         renderSourceShelf();
       }
@@ -1082,6 +1201,7 @@ async function searchBooks() {
       return;
     }
 
+    searchInProgress = false;
     presentSearchWorks(data);
   } catch (err) {
     // Optional metadata can fail or be cancelled after the reader starts using results.
@@ -1104,10 +1224,37 @@ async function searchBooks() {
     if (requestVersion === searchRequestVersion) {
       activeSearchRequest = null;
       searchInProgress = false;
+      searchCutShort = awaitingRest;
       searchBtn.disabled = false;
       renderSourceShelf();
+      syncResultCompleteness();
     }
   }
+}
+
+/** Open Add books with this query and search the sources for it. */
+export function searchOnline(query) {
+  handedOverQuery = String(query || '').trim();
+  if (handedOverQuery) deps.navigateTo?.('search');
+}
+
+function takeHandedOverQuery() {
+  if (!handedOverQuery) return false;
+  searchInput.value = handedOverQuery;
+  handedOverQuery = '';
+  syncSearchClearButton();
+  invalidateSubmittedSearch();
+  updateSearchUrl();
+  // The results are the point now: keep the phone keyboard down.
+  searchResults.tabIndex = -1;
+  searchResults.setAttribute('data-programmatic-focus', '');
+  searchResults.focus({ preventScroll: true });
+  if (searchSourcesReady) searchBooks();
+  else {
+    queryAwaitingSources = searchInput.value;
+    searchResults.innerHTML = skeletonResultsHTML();
+  }
+  return true;
 }
 
 function downloadBookFromEncodedResult(encodedResult) {
@@ -1501,9 +1648,9 @@ export function initSearch(options = {}) {
   const initialUrlQuery = hydrateSearchWorkspaceFromUrl();
 
   loadSearchSources().then(() => {
-    if (initialUrlQuery && isSearchRoute() && searchInput?.value.trim() === initialUrlQuery) {
-      searchBooks();
-    }
+    const waiting = queryAwaitingSources || initialUrlQuery;
+    queryAwaitingSources = '';
+    if (waiting && isSearchRoute() && searchInput?.value.trim() === waiting) searchBooks();
   });
 
   searchBtn?.addEventListener('click', searchBooks);
@@ -1580,6 +1727,7 @@ export function initSearch(options = {}) {
   });
   document.addEventListener('xandrio:viewchange', (e) => {
     if (e.detail.view === 'search') {
+      if (takeHandedOverQuery()) return;
       const previousWorkspace = searchWorkspaceKey();
       const query = hasSearchUrlState() ? hydrateSearchWorkspaceFromUrl() : '';
       const changed = previousWorkspace !== searchWorkspaceKey();
@@ -1590,6 +1738,7 @@ export function initSearch(options = {}) {
       }
       updateSearchUrl();
     } else {
+      handedOverQuery = '';
       setFilterPanelExpanded(false);
       clearSearchUrl();
     }
@@ -1607,6 +1756,10 @@ export function initSearch(options = {}) {
   document.addEventListener('click', (e) => {
     if (e.target.closest('[data-catalog-upload]')) {
       fileInput?.click();
+      return;
+    }
+    if (e.target.closest('[data-search-again]')) {
+      searchBooks();
       return;
     }
     const loadMore = e.target.closest('[data-search-load-more]');
@@ -1639,9 +1792,14 @@ export function initSearch(options = {}) {
       const editionIndex = Number(workAction.dataset.editionChoice || 0);
       const edition = work?.editions?.[editionIndex] || work?.bestEdition;
       if (!edition) return;
-      // A finished import turns Add into Open (from the button or the cover).
-      const row = workAction.hasAttribute('data-edition-choice') ? null : importRowState(edition);
-      if (row?.state === 'added' && row.bookId && typeof deps.openBook === 'function') {
+      // A book that is already here opens or goes on the shelf. It is never
+      // imported a second time.
+      const row = importRowState(edition, null);
+      if (row.state === 'shared') {
+        void saveOwnedBook(row.bookId);
+        return;
+      }
+      if (row.state === 'added' && row.bookId && typeof deps.openBook === 'function') {
         deps.openBook(row.bookId).catch(error => console.warn('Opening imported book failed:', error));
         return;
       }
