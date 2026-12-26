@@ -4188,7 +4188,7 @@ async function getOfflineBookChapters(bookId) {
   return { book, chapters: await markUnspeakableChapters(bookId, book, await getChaptersCached(book.path)) };
 }
 
-// Long text with this many words always yields speech, so it needs no check.
+// Only skip planning for long prose when note removal cannot silence it.
 const SPEAKABLE_WITHOUT_CHECK_CHARS = 2000;
 const TWENTY_WORDS = /(?:\p{L}{2,}\P{L}+){20}/u;
 const unspeakableChapterIndexes = new WeakMap();
@@ -4203,7 +4203,8 @@ async function markUnspeakableChapters(bookId, book, chapters) {
   const candidates = chapters.flatMap((chapter, index) => {
     const text = String(chapter?.text || '');
     if (chapter?.empty) return [];
-    if (text.length >= SPEAKABLE_WITHOUT_CHECK_CHARS && TWENTY_WORDS.test(text)) return [];
+    const hasNotes = chapter?.narrationNotes || /\( *return *\)/i.test(text);
+    if (!hasNotes && text.length >= SPEAKABLE_WITHOUT_CHECK_CHARS && TWENTY_WORDS.test(text)) return [];
     return [index];
   });
   if (candidates.length === 0) return chapters;

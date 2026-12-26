@@ -71,7 +71,7 @@ const code = [
     skeletonCardsHTML: () => '', readText: () => 'shelf', libraryTabStorageKey: () => '', SCOPES: ['shelf'],
     syncLibraryTabs: noop, renderContinueRail: noop, firstRunHTML: () => '', getRecentInProgress: () => [],
     continueEntries: () => [], syncSpeedNote: noop, sortLibrary: noop, setupSwipeDelete: noop,
-    loadResumeChapterStructures: noop, syncBookActionsHeader: noop,
+    loadResumeChapterStructures: noop, syncBookActionsHeader: noop, announceHoldings: noop,
     libraryLoadGeneration: 0, libraryContentState: '', librarySnapshot: {}, booksById: new Map(),
     currentShelf: new Set(), currentTab: '', bookActionsBookId: null,
     offlineView: false, libraryNeedsServer: false, storedLibraryTab: () => 'shelf'

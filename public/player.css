@@ -834,6 +834,7 @@ strong.pl-card-title,
    title instead of sharing the title row. */
 @media (min-width: 1200px) {
   body.has-shell[data-view="player"] #library-view .library-controls { position: static; min-height: 44px; }
+  body.has-shell[data-view="player"] #library-view .library-header { padding-right: 0; }
 }
 
 /* Docked pane: Up Next under the tools (player-ui.js renderPaneUpNext).

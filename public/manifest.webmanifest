@@ -44,9 +44,9 @@
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "Find books",
-      "short_name": "Find",
-      "description": "Search the sources you have enabled.",
+      "name": "Add books",
+      "short_name": "Add",
+      "description": "Search the sources you have enabled, or upload a file.",
       "url": "/?source=shortcut#/search",
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }

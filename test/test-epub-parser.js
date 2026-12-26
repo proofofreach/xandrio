@@ -204,7 +204,7 @@ async function createNonLinearFootnoteFixture() {
   await fs.writeFile(path.join(oebps, 'toc.ncx'), `<?xml version="1.0" encoding="UTF-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint id="nav-introduction" playOrder="1"><navLabel><text>Introduction</text></navLabel><content src="introduction.xhtml"/></navPoint><navPoint id="nav-chapter-1" playOrder="2"><navLabel><text>1. Opening</text></navLabel><content src="chapter-bundle.xhtml#opening"/></navPoint><navPoint id="nav-chapter-2" playOrder="3"><navLabel><text>2. Continuation</text></navLabel><content src="chapter-bundle.xhtml#continuation"/></navPoint><navPoint id="nav-chapter-3" playOrder="4"><navLabel><text>3. Conclusion</text></navLabel><content src="chapter-bundle.xhtml#conclusion"/></navPoint><navPoint id="nav-photographs" playOrder="5"><navLabel><text>Photographs</text></navLabel><content src="photographs.xhtml"/></navPoint><navPoint id="nav-notes" playOrder="6"><navLabel><text>Notes</text></navLabel><content src="notes.xhtml"/></navPoint><navPoint id="nav-bibliography" playOrder="7"><navLabel><text>Bibliography</text></navLabel><content src="bibliography.xhtml"/></navPoint><navPoint id="nav-index" playOrder="8"><navLabel><text>Index</text></navLabel><content src="index.xhtml"/></navPoint></navMap></ncx>`);
   await fs.writeFile(path.join(oebps, 'introduction.xhtml'), `<html><body><h1>Introduction</h1><p>${'Introductory prose. '.repeat(80)}</p></body></html>`);
-  await fs.writeFile(path.join(oebps, 'chapter-bundle.xhtml'), `<html><body><section id="opening"><h1>1. Opening</h1><p>${'Opening chapter prose. '.repeat(120)}</p></section><section id="continuation"><h1>2. Continuation</h1><p>${'Continuation chapter prose. '.repeat(120)}</p></section><section id="conclusion"><h1>3. Conclusion</h1><p>${'Conclusion chapter prose. '.repeat(120)}</p></section></body></html>`);
+  await fs.writeFile(path.join(oebps, 'chapter-bundle.xhtml'), `<html><body><section id="opening"><h1>1. Opening</h1><p>Rome<a href="#n1">[1]</a> fell.<sup><a epub:type="noteref" href="#n2">12</a></sup> Then<a role="doc-noteref" href="#n3">3</a> came peace.<sup><a href="#fn4">4</a></sup> Keep x<sup>2</sup>.</p><aside epub:type="footnote" id="n1"><p>Hidden annotation.</p></aside><p>${'Opening chapter prose. '.repeat(120)}</p></section><section id="continuation"><h1>2. Continuation</h1><p>${'Continuation chapter prose. '.repeat(120)}</p></section><section id="conclusion"><h1>3. Conclusion</h1><p>${'Conclusion chapter prose. '.repeat(120)}</p></section></body></html>`);
   await fs.writeFile(path.join(oebps, 'photographs.xhtml'), `<html><body><p>1. First authored plate caption</p><p>2. Second authored plate caption</p><p>3. Third authored plate caption</p><p>${'Additional plate description. '.repeat(40)}</p></body></html>`);
   await fs.writeFile(path.join(oebps, 'notes.xhtml'), `<html><body><h1>Notes</h1><p>${'Authored source note. '.repeat(120)}</p></body></html>`);
   await fs.writeFile(path.join(oebps, 'bibliography.xhtml'), `<html><body><h1>Bibliography</h1><p>${'Bibliographic entry. '.repeat(80)}</p></body></html>`);
@@ -741,6 +741,36 @@ const fixtureProse = label => `${label} prose continues for narration. `.repeat(
     await fs.rm(emptyAnchorFixture.directory, { recursive: true, force: true });
   }
 
+  const mergedNotes = await writeEpubFixture('xandrio-merged-notes-', {
+    spine: ['a.xhtml', 'b.xhtml', 'c.xhtml', 'd.xhtml'],
+    navPoints: [['Chapter 1', 'a.xhtml'], ['Chapter 2', 'c.xhtml'], ['Chapter 3', 'd.xhtml']],
+    files: {
+      'OEBPS/a.xhtml': '<html><body><p>Rome<a href="#Footnote_6_6">[6]</a> fell. See <a href="#n12">[12]</a> for details. ' + fixtureProse('First') + '</p><div class="footnote"><p>Omit first note.</p></div></body></html>',
+      'OEBPS/b.xhtml': '<html><body><p>Peace<a href="#ch1fn12"><sup>[12]</sup></a> returned. ' + fixtureProse('Second') + '</p><p class="footnote">Omit second note.</p></body></html>',
+      'OEBPS/d.xhtml': '<html><body><p>' + fixtureProse('Last') + '</p></body></html>',
+      'OEBPS/c.xhtml': '<html><body><p>' + fixtureProse('Final') + '</p></body></html>'
+    }
+  });
+  try {
+    const chapters = await extractChapters(mergedNotes.epubPath);
+    const { applyPronunciationRules } = require('../lib/pronunciation-repair');
+    const { prepareTtsText } = require('../lib/tts-text');
+    const spoken = prepareTtsText(applyPronunciationRules(chapters[0].text, [], { chapters, chapterIndex: 0 }));
+    assert.match(chapters[0].text, /Omit second note/);
+    assert.match(spoken, /Rome fell\. See \[12\] for details/);
+    assert.match(spoken, /Peace returned/);
+    assert.doesNotMatch(spoken, /Omit/);
+    const document = createBookDocument({ log: { log() {}, error() {} } });
+    const legacy = chapters.map(({ narrationNotes, ...chapter }) => chapter);
+    await fs.writeFile(document.getChapterCachePath(mergedNotes.epubPath),
+      JSON.stringify({ _cacheVersion: 31, chapters: legacy }));
+    const cached = await document.getChaptersCached(mergedNotes.epubPath);
+    assert.deepEqual(cached.map(c => c.text), legacy.map(c => c.text));
+    assert.deepEqual(cached[0].narrationNotes, chapters[0].narrationNotes);
+    const { sourceTextRevision } = require('../lib/offline-ready-packages');
+    assert.notEqual(sourceTextRevision({ chapters: legacy }), sourceTextRevision({ chapters: cached }));
+  } finally { await fs.rm(mergedNotes.directory, { recursive: true, force: true }); }
+
   const nonLinearFixture = await createNonLinearFootnoteFixture();
   try {
     const epub = await parseEpub(nonLinearFixture.epubPath);
@@ -754,6 +784,12 @@ const fixtureProse = label => `${label} prose continues for narration. `.repeat(
       ['Introduction', '1. Opening', '2. Continuation', '3. Conclusion', 'Photographs', 'Notes', 'Bibliography', 'Index'],
       'interleaved non-linear popup documents do not leak into anchor-based chapter ranges'
     );
+    const { applyPronunciationRules } = require('../lib/pronunciation-repair');
+    const { prepareTtsText } = require('../lib/tts-text');
+    const spoken = prepareTtsText(applyPronunciationRules(chapters[1].text, [], { chapters, chapterIndex: 1 }));
+    assert.match(chapters[1].text, /Hidden annotation/);
+    assert.match(spoken, /Rome fell\. Then came peace\. Keep x2\./);
+    assert.doesNotMatch(spoken, /Hidden annotation/);
     assert.equal(chapters[4].type, 'content', 'a trusted Photographs title is not rewritten as Contents');
     assert.equal(chapters.find(chapter => chapter.title === 'Notes').type, 'backmatter');
     assert.equal(
@@ -761,7 +797,7 @@ const fixtureProse = label => `${label} prose continues for narration. `.repeat(
       false,
       'terminal TOC ranges exclude non-linear spine text'
     );
-    console.log('Non-linear EPUB spine regression: 6 passed, 0 failed');
+    console.log('Non-linear EPUB spine regression: 9 passed, 0 failed');
   } finally {
     await fs.rm(nonLinearFixture.directory, { recursive: true, force: true });
   }

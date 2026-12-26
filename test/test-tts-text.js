@@ -17,6 +17,41 @@ function test(name, fn) {
   }
 }
 
+test('keeps narrative across nested Gutenberg notes and removes only matched calls', () => {
+  const source = 'He had 3 ships. 1a His men, 2c too, sailed. 3\n\n 1 (return)\n [ Cassius [28, 29,] wrote.\n Another line.]\n 2c (return)\n [ Editor.]\n 3 (return)\n [ Source.] They returned.';
+  for (const policy of ['legacy-v1', 'ramp-v1', 'hybrid-v1', 'paragraph-v1']) {
+    const plan = planNarrationForPolicy(source, { policy, firstMaxChars: 40, maxChars: 40 });
+    assert.equal(plan.chunks.map(chunk => chunk.text).join(' ').replace(/\s+/g, ' '),
+      'He had 3 ships. His men, too, sailed. They returned.');
+  }
+  assert.equal(prepareTtsText('He sailed. 1 He had 1 ship.\n1 (return) [A source.]'), 'He sailed. He had 1 ship.');
+  assert.equal(prepareTtsText('He paused. 3 ships sailed.\n3 (return) [Source.]'), 'He paused. 3 ships sailed.');
+  assert.equal(prepareTtsText('He bought, 3 ships in all.\n3 (return) [Source.]'), 'He bought, 3 ships in all.');
+  assert.match(prepareTtsText('The story. 1\n1 (return)\n[Incomplete. The story continues.'), /Incomplete.*continues/);
+});
+
+test('citation cleanup keeps prose, math, legal pinpoints and substantive parentheses', () => {
+  assert.equal(prepareTtsText('Rome fell.[12] It changed.[3–5, 8] The claim stands.'),
+    'Rome fell. It changed. The claim stands.');
+  assert.equal(prepareTtsText('The court at [10].'), 'The court at paragraph ten.');
+  for (const text of ['He paused (for a moment).', 'He paused. 3 ships sailed.', 'Use array[2] and x².', 'See [12].', 'The interval [0, 1] is closed.',
+    'Define the closed interval as follows. [1, 5] contains three.', 'The vector [1, 2].', 'Choose a value in [1, 5].']) {
+    assert.equal(prepareTtsText(text), text);
+  }
+});
+
+test('Gibbon’s ordered note series does not interrupt a sentence mid-clause', () => {
+  const prose = 'He arrived. 5 Their avarice; 6 and their pride. Undertaken by the most stupid, 7 maintained by the most dissolute, and terminated by the most timid. 8 The various tribes fought. 9';
+  const notes = [5, 6, 7, 8, 9].map(n => '\n' + n + ' (return)\n [Source.]').join('');
+  assert.equal(prepareTtsText(prose + notes), 'He arrived. Their avarice; and their pride. Undertaken by the most stupid, maintained by the most dissolute, and terminated by the most timid. The various tribes fought.');
+});
+
+test('recognizes a series of attached references, retaining isolated array indexes', () => {
+  assert.equal(prepareTtsText('Rome[1] fell,[2] and “rose.”[3] He agreed.[4][5] Then came peace.'),
+    'Rome fell, and “rose.” He agreed. Then came peace.');
+  assert.equal(prepareTtsText('Use array[1] and array[2] with array[3].'), 'Use array[1] and array[2] with array[3].');
+});
+
 test('expands numeric ordinals before narration reaches a TTS engine', () => {
   assert.equal(
     prepareTtsText('The hearing was held on the 22nd of May.'),

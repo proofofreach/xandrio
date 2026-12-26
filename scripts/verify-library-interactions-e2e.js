@@ -35,7 +35,10 @@ const book = id => ({ id, title: id === 'a' ? 'A Long Walk Through the Library a
     if (res.destroyed) return;
     res.status(plan?.status || 200).json(plan?.data || { books, shelf });
   });
-  app.get('/api/positions', (_req, res) => res.json({ positions }));
+  app.get('/api/positions', (_req, res) => {
+    requests.push({ path: '/api/positions' });
+    res.json({ positions });
+  });
   app.delete('/api/book/:id', (req, res) => {
     books = books.filter(candidate => candidate.id !== req.params.id);
     shelf = shelf.filter(id => id !== req.params.id);
@@ -91,6 +94,18 @@ const book = id => ({ id, title: id === 'a' ? 'A Long Walk Through the Library a
       const busy = await page.locator('#library-list').getAttribute('aria-busy');
       fresh.release.resolve(); await page.evaluate(() => window.newLoad);
       assert.equal(busy, 'true'); return { busyUntilLatestCompletes: busy };
+    });
+    await check('loadLibrary ignores event handler arguments', async page => {
+      const start = requests.length;
+      books = [book('event')]; shelf = ['event'];
+      await page.evaluate(async () => {
+        const button = document.createElement('button');
+        button.addEventListener('click', window.loadLibrary);
+        button.dispatchEvent(new MouseEvent('click'));
+      });
+      await page.waitForFunction(() => document.querySelector('.book-item[data-book-id="event"]') &&
+        document.querySelector('#library-list').getAttribute('aria-busy') === 'false');
+      assert.equal(requests.slice(start).filter(request => request.path === '/api/library').length, 1);
     });
     await check('empty and failed loads do not claim an empty downloaded shelf', async page => {
       await page.locator('[data-library-tab="downloaded"]').click();
@@ -253,9 +268,23 @@ const book = id => ({ id, title: id === 'a' ? 'A Long Walk Through the Library a
       await online(page, true); await down.hit.promise;
       await page.waitForTimeout(300);
       assert.deepEqual(await shown(page), ['b'], 'what is on screen stays until the server answers');
+      const start = requests.length;
+      // Only the reconnect response contains c: rendering it proves that the
+      // probe supplied the data, rather than a second library request.
+      const answered = gate({ books: [book('a'), book('b'), book('c')], shelf: ['c'] });
+      positions = { c: { chapterIndex: 1, updatedAt: '2026-10-03' } };
       await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-      await page.waitForFunction(() => document.querySelector('[data-library-tab="all"]').getAttribute('aria-selected') === 'true');
-      assert.deepEqual(await shown(page), ['a', 'b']);
+      await answered.hit.promise; answered.release.resolve();
+      await page.waitForFunction(() => document.querySelector('[data-library-tab="all"]').getAttribute('aria-selected') === 'true' &&
+        document.querySelector('#library-list').getAttribute('aria-busy') === 'false');
+      const reconnect = requests.slice(start);
+      const libraryGets = reconnect.filter(request => request.path === '/api/library').length;
+      const positionGets = reconnect.filter(request => request.path === '/api/positions').length;
+      assert.equal(libraryGets, 1, 'a successful reconnect reuses its library response');
+      assert.equal(positionGets, 1, 'reconnect still fetches fresh positions');
+      assert.deepEqual(await shown(page), ['a', 'b', 'c']);
+      assert.equal(await page.locator('.rail-card[data-book-id="c"]').count(), 1);
+      return { libraryGets, positionGets, visibleBooks: await shown(page) };
     });
     await offlineCheck('with nothing saved, no connection is not reported as a fault', async page => {
       await online(page, false);

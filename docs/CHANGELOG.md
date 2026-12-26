@@ -24,6 +24,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Library search is always on the page. It looks through every book you can
+  open, lists the current scope first, and offers Save to My Shelf on shared
+  books. "Search online for …" carries the words to Add books.
+- Find is now Add books. A result you already have offers Open or Save to My
+  Shelf instead of a second import, another edition is pointed out, and a
+  source that did not answer is named beside the results.
 - The narrator row shows at the start of a book, where the choice is made, or
   when another narrator stands in. After that it is the first row of ••• and
   the cover is larger.

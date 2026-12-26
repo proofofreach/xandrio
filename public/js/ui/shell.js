@@ -146,7 +146,7 @@ function onSidebarClick(event) {
   }
 }
 
-// Find › Upload a file: the sidebar, and the library's first-run state.
+// Add books › Upload a file: the sidebar, and the library's first-run state.
 export function openUploadSection() {
   const focusUpload = () => {
     const target = document.querySelector('#search-view .upload-section');

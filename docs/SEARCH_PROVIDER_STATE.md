@@ -13,8 +13,8 @@ the server environment. Neither action revokes a key at the provider.
 
 ## Ocean of PDF and WeLib
 
-After an operator enables unverified sources, select either site in **Find →
-Filters → Libraries**. To include it in future searches, turn on **Search by
+After an operator enables unverified sources, select either site in **Add
+books → Language and sources**. To include it in future searches, turn on **Search by
 default** in **Settings → Sources**. Removing that selection stops default
 searches. Disabling unverified sources blocks server searches and downloads.
 The API also requires an explicit source ID, `oceanofpdf` or `welib`.
@@ -26,10 +26,11 @@ that omit the language. An import uses the selected site's own download link
 or form and the normal book validation pipeline. WeLib downloads also have
 to match the selected file's MD5.
 
-Sites can require an interactive check or refuse the server request. Find
+Sites can require an interactive check or refuse the server request. Add books
 keeps results from other sources and offers links that open the same search
 in a new tab. A browser check applies only in that browser. To import a file
-you have permission to use, save it there and choose **Add file** in Find.
+you have permission to use, save it there and choose **Upload a file** in
+Add books.
 Xandrio records this as a file upload. No reader session returns to the server.
 
 Run `node scripts/verify-web-catalogs-e2e.js` to exercise the real app against

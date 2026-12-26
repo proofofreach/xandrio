@@ -15,9 +15,9 @@ import { initPronunciationRepair } from './js/features/pronunciations.js';
 import { initQueueStatus } from './js/features/queue-status.js';
 import { loadClientSettings, getSkipInterval, isSmartRewindEnabled, isRollingOfflineEnabled, isPauseKeepAwakeEnabled } from './js/client-settings.js';
 import { initSystemLanguage } from './js/system-language.js';
-import { initLibrary, loadLibrary, cacheBookMeta, getRecentInProgress, getLibraryBook, listeningPlaceFor, bookDownloadAction, runBookDownloadAction } from './js/views/library.js';
+import { initLibrary, loadLibrary, focusLibrarySearch, libraryHoldings, saveToShelf, cacheBookMeta, getRecentInProgress, getLibraryBook, listeningPlaceFor, bookDownloadAction, runBookDownloadAction } from './js/views/library.js';
 import { initShell, openUploadSection } from './js/ui/shell.js';
-import { initSearch } from './js/views/search.js';
+import { initSearch, searchOnline } from './js/views/search.js';
 import { initImportActivity } from './js/features/import-activity.js';
 import { createWarmStart } from './js/features/warm-start.js';
 import { initSettings } from './js/views/settings.js';
@@ -1397,6 +1397,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     resumeBook,
     navigateTo,
     openUpload: () => openUploadSection(),
+    searchOnline,
     // The open book's live resume point, so the library describes where
     // the listener is rather than the last server save.
     getCurrentPlayback: () => {
@@ -1417,7 +1418,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   initListeningQueue({ openBook: resumeBook });
-  initSearch({ openBook, navigateTo });
+  initSearch({ openBook, navigateTo, libraryHoldings, saveToShelf });
   initSleepTimer({
     pausePlayback: () => pausePlaybackForUser({ keepAwake: false }),
     getCurrentBook: () => currentBook,
@@ -1576,7 +1577,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     chapters: () => { if (currentBook) openChapterSheet(); },
     voices: () => { if (currentBook) document.getElementById('voice-btn')?.click(); },
     bookmark: () => { if (currentBook) addBookmarkAtCurrentPosition(); },
-    search: () => document.getElementById('library-search-toggle')?.click(),
+    search: focusVisibleSearch,
     help: () => openShortcutOverlay(),
   });
   telemetryMark('boot:ready', { hash: String(location.hash || '').slice(0, 80), urgent: true });
@@ -2032,6 +2033,23 @@ function setupEventListeners() {
   shortcutOverlay?.addEventListener('click', (e) => {
     if (e.target === shortcutOverlay) closeShortcutOverlay();
   });
+}
+
+// "/" goes to the search on screen. Views without one lead to the library's.
+function focusVisibleSearch() {
+  if (searchView.classList.contains('active')) {
+    document.getElementById('search-input')?.focus();
+    return;
+  }
+  // The docked desktop player keeps the library beside it.
+  if (libraryView.offsetParent !== null) {
+    focusLibrarySearch();
+    return;
+  }
+  document.addEventListener('xandrio:viewchange', event => {
+    if (event.detail.view === 'library') focusLibrarySearch();
+  }, { once: true });
+  navigateTo('library');
 }
 
 // View Management

@@ -67,7 +67,6 @@ async function verifyViewport(browser, environment, viewport) {
     const initialCount = await visibleBookCount(page);
     assert(initialCount > 1, `${viewport.name}: expected fixture books`);
 
-    await page.locator('#library-search-toggle').click();
     await page.locator('#library-search').fill('no title or author has this text');
     assert.strictEqual(await visibleBookCount(page), 0, `${viewport.name}: unmatched cards stay visible`);
     const emptyState = page.locator('[data-library-filter-empty]');

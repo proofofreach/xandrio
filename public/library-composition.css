@@ -19,8 +19,9 @@
 #library-view .library-header {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 0 4px;
   min-height: 52px;
   margin: 0;
 }
@@ -80,7 +81,6 @@
 #library-view .header-actions > .btn-icon:hover,
 #library-view .header-actions > .btn-icon:focus-visible { background: var(--surface-2); }
 #library-view .header-actions > .btn-icon:disabled { color: var(--text-muted); cursor: default; background: transparent; }
-#library-view #library-search-toggle { order: -1; }
 #library-view .header-action-label { display: none; }
 /* Listening stats lives in the scope menu (phone) and the sidebar. */
 body.has-shell #library-view #stats-btn { display: none; }
@@ -88,7 +88,7 @@ body.has-shell #library-view #stats-btn { display: none; }
 /* Scope menu: a native-style popover under the large title. */
 .library-scope-menu {
   position: absolute;
-  top: calc(100% - 2px);
+  top: 50px;
   left: 0;
   z-index: 45;
   width: max-content;
@@ -135,7 +135,113 @@ body.has-shell #library-view #stats-btn { display: none; }
   line-height: var(--leading-footnote);
 }
 
-#library-view .library-search-bar:not(.collapsed) { margin: 4px 0 8px; }
+/* Library search: always there. Its own row under the large title on phones,
+   in the title row on desktop. */
+#library-view .library-search-bar {
+  position: relative;
+  flex: 1 0 100%;
+  min-width: 0;
+  margin: 2px 0 8px;
+}
+#library-view .library-search-bar > svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+#library-view #library-search {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 44px 8px 40px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: var(--weight-regular) var(--text-body) / var(--leading-body) var(--font);
+  text-overflow: ellipsis;
+  -webkit-appearance: none;
+  appearance: none;
+}
+#library-view #library-search::placeholder { color: var(--text-secondary); opacity: 1; }
+#library-view #library-search::-webkit-search-cancel-button { display: none; }
+#library-view #library-search:focus { border-color: var(--accent); outline: 3px solid var(--focus-ring); outline-offset: 1px; }
+#library-view #library-search:disabled { border-color: var(--border); background: transparent; }
+#library-view .library-search-clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+#library-view .library-search-clear[hidden] { display: none; }
+#library-view .library-search-clear svg { width: 20px; height: 20px; }
+@media (hover: hover) { #library-view .library-search-clear:hover { color: var(--text); } }
+#library-view .library-search-clear:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; }
+
+/* The way out to the book sources, after everything the library has. */
+#library-view .library-search-online {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: var(--weight-semibold) var(--text-subhead) / var(--leading-subhead) var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+#library-view .library-search-online[hidden] { display: none; }
+#library-view .library-search-online svg { flex: none; width: 22px; height: 22px; color: var(--accent-text); }
+#library-view .library-search-online span { min-width: 0; overflow-wrap: anywhere; }
+@media (hover: hover) { #library-view .library-search-online:hover { background: var(--surface-2); } }
+#library-view .library-search-online:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+#library-view .empty-state-modern[data-library-filter-empty] { grid-column: 1 / -1; padding: 24px 16px 16px; }
+
+/* A search hit outside the open scope: Save takes the place of the offline
+   control, which belongs to books the listener keeps. */
+#library-view .book-shelf-save {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 92px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font: var(--weight-semibold) var(--text-subhead) / 1.2 var(--font);
+  text-align: center;
+  text-wrap: balance;
+  cursor: pointer;
+}
+@media (hover: hover) { #library-view .book-shelf-save:hover { background: var(--border-strong); } }
+#library-view .book-shelf-save:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; }
+#library-view .book-shelf-save:disabled { color: var(--text-secondary); cursor: progress; }
+#library-view .book-item.is-elsewhere[data-on-shelf="0"] .book-shelf-save { display: inline-flex; }
+#library-view .book-item.is-elsewhere[data-on-shelf="0"] .book-local-control { display: none; }
+#library-view .book-list:not(.grid-view) .book-item.is-elsewhere[data-on-shelf="0"] .book-card-tools { right: 96px; }
+#library-view .grid-view .book-shelf-save { width: 100%; margin-top: 6px; }
 
 /* ==================== CONTINUE STRIP ==================== */
 
@@ -258,7 +364,15 @@ body.has-shell #library-view #stats-btn { display: none; }
   gap: 0;
   min-height: 44px;
 }
-#library-view .library-count { display: none; }
+/* Out of sight on phones, where the rows say it; still announced. */
+#library-view .library-count {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 #library-view .library-sort {
   position: relative;
   display: inline-flex;
@@ -971,7 +1085,7 @@ body.has-shell #library-view #stats-btn { display: none; }
     margin: 0;
     padding: 0;
   }
-  #library-view .library-count { display: inline; margin-right: 6px; color: var(--text-secondary); font-size: var(--text-subhead); }
+  #library-view .library-count { position: static; width: auto; height: auto; overflow: visible; clip-path: none; margin-right: 6px; color: var(--text-secondary); font-size: var(--text-subhead); }
   #library-view .library-count:not(:empty)::after { content: " ·"; }
 
   #library-view .library-table-head {
@@ -1055,7 +1169,11 @@ body.has-shell #library-view #stats-btn { display: none; }
   }
   #library-view .book-list:not(.grid-view) .book-local-control--ready-to-prepare .offline-btn { color: var(--text-secondary); }
   #library-view .book-list:not(.grid-view) .book-local-control--ready-to-prepare .offline-btn-label { color: var(--text-secondary); }
-  #library-view .book-list:not(.grid-view) .book-card-tools { position: static; }
+  #library-view .book-list:not(.grid-view) .book-card-tools,
+  #library-view .book-list:not(.grid-view) .book-item.is-elsewhere[data-on-shelf="0"] .book-card-tools { position: static; }
+  /* The Status and Offline columns together hold the words on one line. */
+  #library-view .book-list:not(.grid-view) .book-item.is-elsewhere[data-on-shelf="0"] .book-col-status { display: none; }
+  #library-view .book-list:not(.grid-view) .book-shelf-save { grid-column: 3 / 5; justify-self: start; width: auto; padding: 0 14px; }
   #library-view .book-list:not(.grid-view) .book-overflow-trigger {
     opacity: 1;
     pointer-events: auto;
@@ -1082,6 +1200,8 @@ body.has-shell #library-view #stats-btn { display: none; }
    its count. A phone in landscape keeps the tab bar, so both stay. */
 @media (min-width: 760px) and (min-height: 500px) {
   body.has-shell #library-view #queue-status { display: none; }
+  body.has-shell #library-view .library-header { flex-wrap: nowrap; gap: 16px; }
+  body.has-shell #library-view .library-search-bar { flex: 1 1 auto; margin: 4px 0; }
   body.has-shell:has(.app-sidebar:not([hidden])) #library-view .library-tabs { display: none; }
 }
 
@@ -1105,6 +1225,9 @@ body.has-shell #library-view #stats-btn { display: none; }
    at 900px. */
 @media (min-width: 1200px) {
   #library-view { position: relative; }
+  /* The search field stops short of the sort line, which is out of flow. */
+  #library-view .library-header { padding-right: 300px; }
+  #library-view:has(.grid-view) .library-header { padding-right: 440px; }
   #library-view .library-workspace,
   #library-view .library-workspace:has(.library-context-rail > :not([hidden])) { display: block; }
   #library-view .library-context-rail,
@@ -1112,7 +1235,7 @@ body.has-shell #library-view #stats-btn { display: none; }
   #library-view .library-controls {
     position: absolute;
     top: max(16px, var(--safe-top));
-    right: calc(var(--view-pad-right) + 52px);
+    right: var(--view-pad-right);
     min-height: 52px;
     display: flex;
     align-items: center;

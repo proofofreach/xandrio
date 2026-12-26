@@ -350,50 +350,6 @@ summary:focus-visible,
 .btn-icon:active { transform: scale(0.96); }
 .btn-icon:focus-visible { outline-color: var(--focus-ring); }
 
-/* Library Search Bar */
-.library-search-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-  max-height: 56px;
-  opacity: 1;
-  overflow: hidden;
-  transition: max-height 300ms ease, opacity 200ms ease, margin 300ms ease;
-}
-.library-search-bar.collapsed {
-  max-height: 0;
-  opacity: 0;
-  margin-bottom: 0;
-  pointer-events: none;
-}
-.library-search-bar #library-search {
-  flex: 1;
-  padding: 10px 16px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  color: var(--text);
-  font-size: var(--text-body);
-  font-family: var(--font);
-  min-height: var(--touch-min);
-}
-.library-search-bar #library-search:focus {
-  border-color: var(--accent);
-}
-.library-search-close {
-  width: 44px;
-  height: 44px;
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* Library Controls */
 .library-controls { margin-bottom: 12px; }
 .control-row {
   display: flex;

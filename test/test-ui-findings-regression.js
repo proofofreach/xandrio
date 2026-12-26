@@ -29,18 +29,19 @@ async function main() {
       await page.goto(`${environment.origin}/#/library`);
       await page.waitForSelector('#library-list .book-item:not(.skeleton)');
 
-      const collapsed = await page.locator('#library-search-bar').evaluate(element => ({
-        inert: element.hasAttribute('inert'),
-        ariaHidden: element.getAttribute('aria-hidden')
-      }));
-      assert.deepStrictEqual(collapsed, { inert: true, ariaHidden: 'true' });
+      // Search is part of the page: nothing opens it and nothing closes it.
+      const search = page.getByRole('searchbox', { name: 'Search your library' });
+      const searchBox = await search.boundingBox();
+      assert(searchBox && searchBox.height >= 44, `library search is ${JSON.stringify(searchBox)}`);
+      assert.strictEqual(await page.evaluate(() => document.activeElement?.id === 'library-search'), false);
       passed++;
 
-      await page.locator('#library-search-toggle').click();
+      await search.fill('meridian');
+      const clearBox = await page.locator('#library-search-clear').boundingBox();
+      assert(clearBox && clearBox.width >= 44 && clearBox.height >= 44, `library search clear is ${JSON.stringify(clearBox)}`);
+      await page.locator('#library-search-clear').click();
+      assert.strictEqual(await search.inputValue(), '');
       assert.strictEqual(await page.evaluate(() => document.activeElement?.id), 'library-search');
-      assert.strictEqual(await page.locator('#library-search-bar').getAttribute('inert'), null);
-      await page.locator('#library-search-close').click();
-      assert.strictEqual(await page.evaluate(() => document.activeElement?.id), 'library-search-toggle');
       passed++;
 
       // Continue cards are whole 44px+ targets; removing one from Continue
@@ -75,7 +76,7 @@ async function main() {
       const firstBook = await page.locator('#library-list .book-item:not(.skeleton)').first().boundingBox();
       assert(controls && firstBook);
       assert(firstBook.y < 160, `library shelf starts too low on desktop: ${JSON.stringify({ controls, firstBook })}`);
-      const actions = await page.locator('.library-header .header-actions > button').evaluateAll(buttons => buttons
+      const actions = await page.locator('.library-header button, .library-header input').evaluateAll(buttons => buttons
         .filter(button => button.getBoundingClientRect().width > 0)
         .map(button => ({ name: button.getAttribute('aria-label') || button.textContent.trim(), width: button.getBoundingClientRect().width })));
       assert(actions.length >= 1 && actions.every(action => action.name && action.width >= 44), `header actions: ${JSON.stringify(actions)}`);
