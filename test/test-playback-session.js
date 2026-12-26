@@ -413,6 +413,7 @@ function fakeAudio() {
       setActiveTelemetry() {},
       sendAdminTelemetry: async () => false,
       ...chapterPlayability,
+      ...await import('../public/js/util/chapter-labels.mjs'),
       ...playerStatusModule,
       navigateChapterSelection,
       apiGet: (...args) => appImports.apiGetImpl(...args),

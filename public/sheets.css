@@ -283,6 +283,10 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.chapter-sheet-panel .chapter-list-item.is-multipart .chapter-list-title {
+  display: block;
+  overflow: visible;
+}
 /* Titles that already start with their number drop the number column. */
 .chapter-sheet-panel .chapter-list--no-ordinal .chapter-list-item {
   grid-template-columns: minmax(0, 1fr) auto 28px;

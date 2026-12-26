@@ -31,12 +31,15 @@ const functionSource = name => {
 (async () => {
   const { createTrackJumpMemory, createPauseKeepAwake } = await import(pathToFileURL(publicFile('js/lock-screen.mjs')).href);
 
+  const { chapterStartIndex } = await import('../public/js/util/chapter-labels.mjs');
+
   // The app's own media-session functions, with the player calls recorded.
   function mediaSession({ seconds = 300, chapter = 4, visibility = 'hidden' } = {}) {
     const clock = { ms: 1_000_000 };
     const calls = [];
     const handlers = {};
     const context = {
+      chapterStartIndex, chapters: [],
       currentBook: { id: 'book' }, currentChapter: chapter, chapterLoadIntent: null,
       chunkPlayer: { getCurrentTime: () => context.seconds }, seconds,
       selectedChapterTime: () => context.seconds,
