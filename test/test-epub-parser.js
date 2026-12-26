@@ -741,6 +741,26 @@ const fixtureProse = label => `${label} prose continues for narration. `.repeat(
     await fs.rm(emptyAnchorFixture.directory, { recursive: true, force: true });
   }
 
+  const anchoredNotes = await writeEpubFixture('xandrio-anchor-notes-', {
+    spine: ['a.xhtml', 'b.xhtml', 'c.xhtml'],
+    navPoints: [['Prelude', 'a.xhtml#prelude'], ['Alpha', 'a.xhtml#alpha'], ['Beta', 'a.xhtml#beta'], ['Gamma', 'c.xhtml']],
+    files: {
+      'OEBPS/a.xhtml': `<html><body><div id="prelude"><p>${fixtureProse('Prelude')}</p></div><div id="alpha"><p>${fixtureProse('Alpha')}</p></div>
+        <div id="beta"><p>Rome<a role="doc-noteref">1</a> fell. ${fixtureProse('Beta')}</p></div></body></html>`,
+      'OEBPS/b.xhtml': '<html><body><p>Peace returned.</p><aside role="doc-footnote">Omit this note.</aside></body></html>',
+      'OEBPS/c.xhtml': `<html><body><p>${fixtureProse('Gamma')}</p></body></html>`
+    }
+  });
+  try {
+    const chapters = await extractChapters(anchoredNotes.epubPath);
+    const { applyPronunciationRules } = require('../lib/pronunciation-repair');
+    assert.match(chapters[2].text, /Omit this note/);
+    const spoken = applyPronunciationRules(chapters[2].text, [], { chapters, chapterIndex: 2 });
+    assert.match(spoken, /Rome +fell/);
+    assert.match(spoken, /Peace returned/);
+    assert.doesNotMatch(spoken, /Omit/);
+  } finally { await fs.rm(anchoredNotes.directory, { recursive: true, force: true }); }
+
   const mergedNotes = await writeEpubFixture('xandrio-merged-notes-', {
     spine: ['a.xhtml', 'b.xhtml', 'c.xhtml', 'd.xhtml'],
     navPoints: [['Chapter 1', 'a.xhtml'], ['Chapter 2', 'c.xhtml'], ['Chapter 3', 'd.xhtml']],
