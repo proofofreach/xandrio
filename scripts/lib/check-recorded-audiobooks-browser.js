@@ -57,6 +57,16 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     console.log('PASS connection, setup and redaction');
     await page.setViewportSize({ width: 1190, height: 850 });
     await show('search', '#search-input');
+    await page.locator('#search-filter-toggle').click();
+    await page.locator('#search-format').waitFor();
+    await page.locator('.search-source-group').first().waitFor();
+    const alignment = await page.evaluate(() => {
+      const top = selector => document.querySelector(selector).getBoundingClientRect().top;
+      return Math.abs(top('#language-filter') - top('.search-source-group'));
+    });
+    assert(alignment <= 1, 'Language and sources should line up with recording filters visible: ' + alignment);
+    await shot('filters-desktop');
+    await page.locator('#search-filter-toggle').click();
     const submit = async query => {
       await page.locator('#search-input').fill(query);
       await page.locator('#search-input').press('Enter');

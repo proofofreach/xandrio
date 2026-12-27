@@ -646,9 +646,12 @@
     padding-top: var(--space-3);
   }
   #search-view .search-language-filter { width: auto; }
+  #search-view .search-language-filter > span,
+  #search-view .search-source-shelf-header { min-height: var(--touch-min); }
   #search-view .search-source-controls {
     display: grid;
     gap: var(--space-4);
+    padding-top: 0;
     overflow: visible;
     align-items: start;
   }
