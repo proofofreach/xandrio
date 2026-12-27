@@ -225,6 +225,36 @@ async function main() {
     await json(config, 'PUT', credentials, 409);
     assert.equal(await trace(), '');
     await policy(true);
+    if (process.argv.includes('--benchmark-request')) {
+      // Use real timers, including the old two-minute polling ceiling. The
+      // same simulated release becomes ready at the same time on both builds.
+      await json(config, 'PUT', { ...credentials, catalog: 'audiobookbay' });
+      await mode('request-wait');
+      const { requests } = await look({ query: 'Jack Kerouac' });
+      const { selection } = requests.find(row => row.title === 'Big Sur');
+      const job = await json(add, 'POST', { selection, confirmRequest: true }, 202);
+      await until(async () => (await trace()).includes('torrents/myitem'), 'first download check');
+      const started = performance.now();
+      await delay(135000);
+      await mode('request-near');
+      await delay(10000);
+      await mode('request-done');
+      const ready = performance.now();
+      while (!(await trace()).includes('torrents/requestdl')) {
+        assert(performance.now() - ready < 125000, 'a ready download should be picked up');
+        await delay(50);
+      }
+      const pickedUp = performance.now();
+      const id = await finish(job);
+      const audio = await request('/api/audio/' + id + '/0', 'GET', undefined, { ...headers, Range: 'bytes=0-511' });
+      assert.equal(audio.status, 206);
+      assert.equal((await audio.arrayBuffer()).byteLength, 512);
+      assert.equal((await trace()).match(/createtorrent/g)?.length, 1);
+      console.log(JSON.stringify({ simulatedTransferMs: Math.round(ready - started),
+        pickupMs: Math.round(pickedUp - ready), playableAfterReadyMs: Math.round(performance.now() - ready),
+        providerChecks: (await trace()).match(/torrents\/myitem/g)?.length }));
+      return;
+    }
     if (process.argv.includes('--benchmark')) {
       await require('./lib/benchmark-recordings')({ dir, request, headers, json, mode, trace, credentials });
       return;

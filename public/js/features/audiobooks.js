@@ -262,9 +262,6 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
   }
 
   function row(item, picker) {
-    const job = latestImport(item.selection);
-    const id = item.recordingId || job?.result?.bookId;
-    const progress = job && !['failed', 'cancelled', 'complete'].includes(job.status);
     const row = picker ? text('div', '', 'recording-result') : text('article', '', 'recording-result result-card');
     const copy = text('div', '', picker ? 'recording-copy' : 'result-card-copy');
     if (picker) {
@@ -278,17 +275,37 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     }
     if (item.narrator) copy.append(text('p', 'Read by ' + item.narrator, 'recording-label'));
     copy.append(text('p', details(item), picker ? 'num' : 'result-card-edition-meta'));
+    row.append(copy);
+    updateAction(row, item, picker);
+    return row;
+  }
+
+  // Keep loaded jackets, focused controls and open ebook editions in place
+  // when the server reports a new percentage for one recording.
+  const actionStates = new WeakMap();
+  function updateAction(row, item, picker) {
+    const job = latestImport(item.selection);
+    const id = item.recordingId || job?.result?.bookId;
+    const progress = job && !['failed', 'cancelled', 'complete'].includes(job.status);
+    const state = JSON.stringify([id, job?.status, job?.label, job?.step, job?.transferPercent, job?.error?.error]);
+    if (state === actionStates.get(row)) return false;
+    actionStates.set(row, state);
+    const copy = row.querySelector(picker ? '.recording-copy' : '.result-card-copy');
+    copy.querySelector('.result-import-status, .recording-error')?.remove();
     if (job?.status === 'failed') copy.append(text('span', job.error?.error || 'Could not add this audiobook.', 'recording-error'));
     const waiting = progress && item.needsRequest && (!job.step || job.step === 1);
+    if (waiting && job.label) copy.append(text('p', job.label, 'recording-label result-import-status'));
     const label = id ? 'Open' : waiting ? job.transferPercent || 'Pending' : progress ? 'Adding…'
       : item.needsRequest ? 'Request' : job?.status === 'failed' ? 'Retry' : 'Add';
     const action = button(label, () => id ? openBook(id) : addRecording(item), !progress);
     action.disabled = Boolean(progress);
     if (!picker) action.classList.add('result-card-action');
-    const verb = waiting && job.transferPercent ? job.label + ' ' + job.transferPercent : label;
+    const verb = waiting && job.label ? [job.label, job.transferPercent].filter(Boolean).join(' ') : label;
     action.setAttribute('aria-label', verb + ' ' + item.title + (picker ? '' : ' audiobook'));
-    row.append(copy, action);
-    return row;
+    const previous = row.querySelector(':scope > .result-card-action');
+    if (previous) previous.replaceWith(action);
+    else row.append(action);
+    return true;
   }
 
   function present(container, state, picker, keepRows = false) {
@@ -413,7 +430,13 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
   window.addEventListener('offline', renderOffer);
   window.addEventListener('xandrio:authscopechange', () => configure(null));
   document.addEventListener('xandrio:importchange', () => {
-    if (query?.results?.some(item => latestImport(item.selection))) renderResults();
+    if (query?.results?.length) {
+      let changed = false;
+      results.querySelectorAll('.recording-result').forEach((row, i) => {
+        if (updateAction(row, query.results[i], false)) changed = true;
+      });
+      if (changed) renderResults(true);
+    }
     if (currentSuggestion()?.results?.some(item => latestImport(item.selection))) renderOffer();
   });
   return {

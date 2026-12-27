@@ -18,6 +18,10 @@ const fountainhead = 'e'.repeat(40);
 const requestTitles = ['Desolation Angels', 'Tristessa', 'The Subterraneans', 'Big Sur',
   'Doctor Sax', 'On the Road', 'The Sea Is My Brother', 'Visions of Cody', 'The Town and the City', 'The Dharma Bums'];
 const requestHash = index => (index + 8).toString(16).padStart(40, '0');
+const listingId = page => 'abb:' + Buffer.from(page).toString('base64');
+const selectedPage = 'https://audiobookbay.lu/abss/kerouac-bigsur/';
+const streamTracker = 'udp://first.example:6969/announce';
+const pageTracker = 'https://backup.example/announce';
 const authorTitles = ['The Fountainhead', 'Atlas Shrugged', 'Anthem', 'We the Living',
   'The Romantic Manifesto', 'The Virtue of Selfishness', 'Capitalism', 'For the New Intellectual'];
 const names = ['The Quiet City - Mira Reed', 'The Quiet City - Other Author', 'The Quiet City 2 - Mira Reed',
@@ -103,6 +107,18 @@ async function reply(url, { headers, method, body, signal }) {
   if (url.hostname !== 'api.torbox.app' && (auth || (decodeURIComponent(url.href).includes(key) && url.href !== delivery))) {
     trace('LEAK'); throw new Error('TorBox credential forwarded');
   }
+  if (url.href === selectedPage) {
+    if (mode === 'request-listing-outage') return new Response('unavailable', { status: 503 });
+    if (mode === 'request-redirect') return Response.redirect('https://other.example/announce');
+    const current = mode === 'request-wrong-page' ? miss : requestHash(3);
+    const row = (k, v) => '<tr><td>' + k + ':</td><td>' + v + '</td></tr>';
+    const trackers = [pageTracker, streamTracker, 'https://localhost/announce', 'http://127.0.0.1/announce',
+      'https://mixed.example/announce', 'udp://bad.example/announce?secret=yes', 'https://u:p@bad.example/announce'];
+    return new Response('<div>https://unrelated.example/announce</div><table>' +
+      trackers.map((t, i) => row(i ? 'Tracker' : 'Announce URL', t)).join('') +
+      row('Info Hash', current.toUpperCase()) + '</table><table>' +
+      row('Tracker', 'https://unrelated.example/announce') + '</table>', { headers: { 'Content-Type': 'text/html' } });
+  }
   if (url.href === delivery) {
     if (mode === 'cdn-redirect') return Response.redirect(delivery.replace('tb-cdn.earth', 'other.example'));
     if (mode.startsWith('range-')) return rangedAudio(path.join(dir, 'voice.m4b'), headers, signal, mode);
@@ -141,7 +157,8 @@ async function reply(url, { headers, method, body, signal }) {
       if (route.includes('Jack%20Kerouac')) {
         const names = route.includes('&skip=9') ? [0, 9, -1] : Array.from({ length: 9 }, (_, i) => i);
         if (mode === 'request-page-down' && route.includes('&skip=')) return new Response('private body', { status: 503 });
-        return Response.json({ metas: names.map(i => ({ id: 'road-' + i,
+        const release = mode === 'request-offsite' ? 'https://other.example/abss/offsite/' : selectedPage;
+        return Response.json({ metas: names.map(i => ({ id: i === 3 ? listingId(release) : 'road-' + i,
           name: i < 0 ? 'Kerouac in Context - Someone Else' : requestTitles[i] + ' - Jack Kerouac',
           poster: 'https://jackets.example/atlas.png?signature=topsecret' })) });
       }
@@ -188,6 +205,11 @@ async function reply(url, { headers, method, body, signal }) {
       })) });
     }
     if (route.startsWith('/private/stream/audiobook/')) {
+      if (decodeURIComponent(route).startsWith('/private/stream/audiobook/abb:aHR0cHM6')) {
+        const sources = ['tracker:' + streamTracker, 'dht:bad.example:1', 'tracker:http://10.0.0.1/announce',
+          'tracker:https://private.example/secret/announce', 'tracker:https://example.test/announce?passkey=' + key];
+        return Response.json({ streams: [{ infoHash: requestHash(3) }, { infoHash: requestHash(3), sources }] });
+      }
       if (route.includes('/road-')) {
         const index = Number(route.split('/road-')[1].split('.')[0]);
         if (mode === 'request-bad' && index === 0) return Response.json({ streams: [{ url: 'https://other.example/direct' }] });
@@ -290,11 +312,18 @@ async function reply(url, { headers, method, body, signal }) {
     }
     if (route === 'torrents/createtorrent') {
       if (mode.startsWith('request-')) {
-        if (String(body.get('add_only_if_cached')) === 'true' || body.get('magnet') !== 'magnet:?xt=urn:btih:' + requestHash(3) ||
+        const magnet = new URL(body.get('magnet'));
+        const trackers = magnet.searchParams.getAll('tr');
+        const full = !['request-offsite', 'request-listing-outage', 'request-redirect', 'request-wrong-page'].includes(mode);
+        if (JSON.stringify(trackers) !== JSON.stringify(full ? [streamTracker, pageTracker] : [streamTracker])) {
+          trace('wrong tracker count ' + trackers.length);
+          return Response.json({ success: false, error: 'BAD_TRACKERS' }, { status: 400 });
+        }
+        if (String(body.get('add_only_if_cached')) === 'true' || magnet.searchParams.get('xt') !== 'urn:btih:' + requestHash(3) ||
             body.get('allow_zip') !== 'false' || body.get('seed') !== '3') throw new Error('Wrong request');
         trace('requested Big Sur');
         if (mode === 'request-limit') return Response.json({ success: false, error: 'ACTIVE_LIMIT', detail: key }, { status: 400 });
-        if (mode === 'request-duplicate') return Response.json({ success: false, error: 'DUPLICATE_ITEM' }, { status: 400 });
+        if (mode.startsWith('request-duplicate')) return Response.json({ success: false, error: 'DUPLICATE_ITEM' }, { status: 400 });
         if (mode === 'request-lost' || mode === 'request-missing') throw new Error('Connection closed after submission');
         return json({ torrent_id: 84, hash: requestHash(3) });
       }
@@ -303,8 +332,14 @@ async function reply(url, { headers, method, body, signal }) {
       return json({ torrent_id: 42, hash });
     }
     if (route === 'torrents/mylist' && mode.startsWith('request-')) {
-      return json(mode === 'request-duplicate' || mode === 'request-lost'
+      return json(mode.startsWith('request-duplicate') || mode === 'request-lost'
         ? [{ id: 83, hash: miss }, { id: 84, hash: requestHash(3) }] : [{ id: 83, hash: miss }]);
+    }
+    if (route === 'torrents/controltorrent' && mode === 'request-peers' && method === 'POST') {
+      const control = JSON.parse(body);
+      if (control.torrent_id !== 84 || control.operation !== 'reannounce' || control.all !== undefined) throw new Error('Wrong transfer');
+      trace('asked for peers');
+      return json({});
     }
     if (route === 'torrents/myitem' && url.searchParams.get('id') === '84') {
       const item = { ...single(), id: 84, hash: requestHash(3), name: 'Big Sur - Jack Kerouac' };
@@ -312,8 +347,13 @@ async function reply(url, { headers, method, body, signal }) {
       if (mode === 'request-hash') item.hash = miss;
       if (mode === 'request-mismatch') item.name = 'Big Sur - Someone Else';
       if (mode === 'request-archive') item.files[0].name = 'Big Sur.zip';
-      if (mode === 'request-wait') return json({ ...item, download_present: false, download_finished: false,
-        download_state: 'downloading', progress: 0.34, files: [] });
+      if (mode === 'request-peers' || mode === 'request-duplicate-peers') return json({ ...item, download_present: false, download_finished: false,
+        active: true, download_state: 'checking', progress: 0, size: -1, total_downloaded: 0, download_speed: 0, peers: 0, seeds: 0, files: null });
+      if (mode === 'request-stalled') return json({ ...item, download_present: false, download_finished: false,
+        active: true, download_state: 'stalled (no seeds)', progress: 0, size: 382577298, total_downloaded: 0, download_speed: 0, peers: 0, seeds: 0, files: null });
+      if (mode === 'request-wait' || mode === 'request-near') return json({ ...item, download_present: false,
+        download_finished: false, download_state: 'downloading', progress: mode === 'request-near' ? 0.97 : 0.34,
+        download_speed: 196608, seeds: 1, files: [] });
       return json(item);
     }
     if (route === 'torrents/myitem' && url.searchParams.get('id') === '42') {
@@ -351,13 +391,15 @@ async function reply(url, { headers, method, body, signal }) {
 }
 // Exercise the production dispatcher selection and DNS pin. Only replace the
 // last hop, so a rejected hostname can never reach even the simulated server.
+const lookupImpl = async hostname => {
+  const records = [{ family: 4, address: '1.1.1.1' }];
+  if (hostname === 'mixed.example') records.push({ family: 4, address: '127.0.0.1' });
+  return records;
+};
+const assertPublicTarget = remote.assertPublicTarget;
+remote.assertPublicTarget = (url, _, timeout, signal) => assertPublicTarget(url, lookupImpl, timeout, signal);
 remote.requestRemote = (url, options) => original(url, {
-  ...options,
-  lookupImpl: async hostname => {
-    const records = [{ family: 4, address: '1.1.1.1' }];
-    if (hostname === 'mixed.example') records.push({ family: 4, address: '127.0.0.1' });
-    return records;
-  },
+  ...options, lookupImpl,
   dispatcherFactory: ({ connect }) => ({ lookup: connect.lookup }),
   directFetchImpl: async (target, init) => {
     const address = await new Promise((resolve, reject) => {

@@ -29,6 +29,7 @@ const SUITES = [
   'test-download-background.js',
   '../scripts/verify-recorded-audiobooks-e2e.js',
   'test-audiobook-selection.js',
+  'test-audiobook-progress.js',
   'test-import-job-sse.js',
   'test-offline-audio-package.js',
   'test-offline-ready-packages.js',
