@@ -13,12 +13,12 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Xandrio - Audiobook Library</title>
   <!-- ?v= values must match ASSET_VERSIONS in sw.js (single source of truth) -->
-  <link rel="stylesheet" href="style-v3.css?v=179">
+  <link rel="stylesheet" href="style-v3.css?v=180">
   <link rel="stylesheet" href="composition.css?v=58">
-  <link rel="stylesheet" href="library-composition.css?v=57">
-  <link rel="stylesheet" href="shell.css?v=54">
+  <link rel="stylesheet" href="library-composition.css?v=58">
+  <link rel="stylesheet" href="shell.css?v=55">
   <link rel="stylesheet" href="sheets.css?v=53">
-  <link rel="stylesheet" href="settings.css?v=51">
+  <link rel="stylesheet" href="settings.css?v=52">
   <link rel="stylesheet" href="player.css?v=52">
   <link rel="stylesheet" href="find.css?v=53">
   <script src="/js/ios-focus-zoom.js?v=50" defer></script>
@@ -73,6 +73,9 @@
           <button id="library-scope-button" class="library-scope-button" type="button"
                   aria-haspopup="menu" aria-expanded="false" aria-controls="library-scope-menu"
                   aria-label="My Shelf. Change library scope">
+            <svg class="xandrio-mark" width="32" height="32" viewBox="0 0 240 240" aria-hidden="true">
+              <use href="/icon-xandrio-ankh.svg#cadence"></use>
+            </svg>
             <span id="library-scope-label">My Shelf</span>
             <svg class="scope-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/></svg>
           </button>
@@ -505,7 +508,12 @@
           <footer class="settings-hub-footer">
             <button id="account-logout-btn" class="btn-ghost btn-ghost-danger settings-signout" type="button" hidden>Sign out</button>
             <div class="settings-version">
-              <p class="settings-version-text"><span id="app-version"></span> · <span id="app-version-status" role="status">Not checked yet</span></p>
+              <div class="settings-version-info">
+                <svg class="xandrio-mark" width="32" height="32" viewBox="0 0 240 240" aria-hidden="true">
+                  <use href="/icon-xandrio-ankh.svg#cadence"></use>
+                </svg>
+                <p class="settings-version-text"><strong>Xandrio</strong> <span id="app-version"></span><br><span id="app-version-status" role="status">Not checked yet</span></p>
+              </div>
               <button id="app-version-check" type="button" class="settings-text-btn">Check for updates</button>
               <button id="app-version-reload" type="button" class="settings-text-btn" hidden>Reload to update</button>
             </div>
@@ -1818,7 +1826,12 @@
 
   <div id="operator-notice-dialog" class="modal operator-notice-dialog" role="dialog" aria-modal="true" aria-hidden="true" inert aria-labelledby="operator-notice-title">
     <section class="modal-content operator-notice-content">
-      <p class="operator-notice-eyebrow">Operator acknowledgement</p>
+      <p class="operator-notice-eyebrow">
+        <svg class="xandrio-mark" width="32" height="32" viewBox="0 0 240 240" aria-hidden="true">
+          <use href="/icon-xandrio-ankh.svg#cadence"></use>
+        </svg>
+        Operator acknowledgement
+      </p>
       <h3 id="operator-notice-title">This is your self-hosted instance</h3>
       <p>You control its books, sources, credentials, generated playback cache, and network connections. Xandrio is not a content provider or hosted TTS service.</p>
       <p>Before using a source, narration engine, or voice reference, confirm that you have the authority required by applicable law and provider agreements. Source labels do not determine rights status.</p>

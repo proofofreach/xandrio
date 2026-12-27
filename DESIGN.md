@@ -193,9 +193,11 @@ Book covers identify the work. Platform type, plain status words and a few large
 
 ## Xandrio mark
 
-Use the [Cadence Ankh](public/icon-xandrio-ankh.svg) beside the desktop name and above the sign-in title. Its three bars on each side run medium, tall, short from the crossbar outward. The mark uses amber on dark surfaces and graphite on light surfaces.
+Use the [Cadence Ankh](public/icon-xandrio-ankh.svg) in amber on dark surfaces and graphite on light surfaces. Its three bars on each side run medium, tall, short from the crossbar outward. The repository uses the outlined Xandrio wordmark on [dark](docs/brand/xandrio-on-dark.svg) and [light](docs/brand/xandrio-on-light.svg) backgrounds. Keep the app name in system type inside the app.
 
-Home screen icons use amber on solid graphite. Leave corner rounding to the device. Keep all six bars at 32px and above. The 16px favicon uses the Ankh alone with a two-pixel stem. Run `node scripts/build-icons.mjs` to render the icons with Playwright Chromium. Refresh the asset inventory and bump the offline shell after changing them.
+Show the mark above sign-in and beside the operator acknowledgement, version information and return link on the legal page. In the library, use a single 32px mark in the desktop sidebar or beside the phone scope name. Give the scope name and audio controls priority when space is tight. Keep the player and book covers free of branding.
+
+Home screen icons use amber on solid graphite. Leave corner rounding to the device. Keep all six bars at 32px and above. The 16px favicon uses the Ankh alone with a two-pixel stem. Run `node scripts/build-icons.mjs` to render the icons with Playwright Chromium, then `node scripts/build-calibre-plugin.mjs` to package the 192px icon for Calibre. Refresh the [asset inventory](docs/ASSET_PROVENANCE.md) and bump the offline shell after changing them.
 
 ## Typography
 

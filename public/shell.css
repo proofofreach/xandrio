@@ -127,11 +127,6 @@ body[data-view="guide"] .app-tabbar { display: none; }
   body.has-shell[data-view="guide"] { --shell-left: 0px; }
 }
 
-.xandrio-mark { fill: var(--accent); }
-@media (prefers-color-scheme: light) {
-  .xandrio-mark { fill: var(--text); }
-}
-
 .app-sidebar-brand {
   display: flex;
   align-items: center;

@@ -14,7 +14,8 @@ const required = [
   'network.py',
   'README.md',
   'plugin-import-name-xandrio.txt',
-  'LICENSE'
+  'LICENSE',
+  'xandrio.png'
 ];
 
 execFileSync(process.execPath, [path.join(root, 'scripts', 'build-calibre-plugin.mjs')], { cwd: root });
@@ -25,6 +26,10 @@ assert.strictEqual(crypto.createHash('sha256').update(fs.readFileSync(archive)).
 
 const entries = execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8' }).trim().split('\n');
 assert.deepStrictEqual(entries.sort(), required.sort());
+assert.deepStrictEqual(
+  execFileSync('unzip', ['-p', archive, 'xandrio.png']),
+  fs.readFileSync(path.join(root, 'public', 'icon-192.png'))
+);
 assert.strictEqual(
   execFileSync('unzip', ['-p', archive, 'plugin-import-name-xandrio.txt']).length,
   0
@@ -49,4 +54,4 @@ assert(network.includes("_write_file_header(payload, boundary, 'cover'"));
 assert(network.includes('SpooledTemporaryFile'));
 assert(execFileSync('unzip', ['-p', archive, 'LICENSE'], { encoding: 'utf8' }).startsWith('MIT License'));
 
-console.log('18 passed, 0 failed');
+console.log('19 passed, 0 failed');

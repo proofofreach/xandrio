@@ -332,6 +332,10 @@ async function verifyOpenFailureAndRetry(browser, environment) {
     await page.route(playbackBook, route => { bookRoute = route; markBookRequested(); });
     await page.goto(`${environment.origin}/#/library`, { waitUntil: 'domcontentloaded' });
     const card = page.locator('[data-import-job="job-retry"]');
+    await card.waitFor();
+    // Freeze before the click so real time spent scheduling the request or
+    // reading the button cannot consume the final 100 ms of its timeout.
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)));
     await card.getByRole('button', { name: 'Open book' }).click();
     await bookRequested;
     // Playback metadata now times out at 6 seconds, so inspect the in-flight
@@ -339,7 +343,11 @@ async function verifyOpenFailureAndRetry(browser, environment) {
     await page.clock.fastForward(5900);
     assert.equal(await card.isVisible(), true, 'an in-flight Open book must not expire');
     assert.equal(await card.getByRole('button', { name: 'Opening…' }).isDisabled(), true);
+    const failedResponse = page.waitForResponse(response =>
+      playbackBook(new URL(response.url())) && response.status() === 503);
     await bookRoute.fulfill({ status: 503, json: { error: 'Temporarily unavailable' } });
+    await failedResponse;
+    await page.clock.resume();
     await card.locator('[data-import-detail]').filter({ hasText: 'Could not open this book. Try again.' }).waitFor();
     await page.clock.fastForward(7000);
     assert.equal(await card.isVisible(), true, 'a failed open must remain available for retry');

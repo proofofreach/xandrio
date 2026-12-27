@@ -537,6 +537,7 @@ async function verifyPlayback(page, fixtureState) {
   await page.waitForSelector('#player-view.active');
   await page.waitForFunction(() => document.getElementById('audio-loading')?.style.display === 'none');
   await page.waitForSelector('#operator-notice-dialog.active');
+  await page.waitForFunction(() => document.querySelector('#operator-notice-dialog .xandrio-mark use')?.getBBox().width > 0);
   await page.check('#operator-notice-ack');
   await page.click('#operator-notice-continue');
   await page.waitForSelector('#operator-notice-dialog', { state: 'hidden' });
@@ -974,6 +975,10 @@ async function verifyLibraryActions(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/#/library`, { waitUntil: 'networkidle' });
   await page.waitForSelector('#shelf-empty-hint:not([hidden])');
+  await page.waitForFunction(() => document.querySelector('#library-scope-button .xandrio-mark use')?.getBBox().width > 0);
+  if (await page.locator('.xandrio-mark:visible').count() !== 1) {
+    throw new Error('Expected one visible Xandrio mark on the phone library');
+  }
   const libraryOrder = await page.locator('#library-panel').evaluate(panel => {
     const workspace = panel.querySelector('.library-workspace') || panel;
     const contextRail = workspace.querySelector('.library-context-rail');
@@ -1036,6 +1041,15 @@ async function verifyLibraryActions(page) {
   if (await page.isVisible('#downloaded-device-hint')) {
     throw new Error('Empty Downloaded scope shows the device-transfer paragraph before any download exists');
   }
+  // A long one-word label gets the space before the decorative mark.
+  await page.setViewportSize({ width: 320, height: 640 });
+  const largeText = await page.addStyleTag({ content: 'html { font-size: 24px; }' });
+  const scopeFits = await page.locator('#library-scope-button').evaluate(button =>
+    button.scrollWidth <= button.clientWidth + 1 && !button.querySelector('.xandrio-mark').getClientRects().length
+  );
+  if (!scopeFits) throw new Error('Downloaded scope overflows the narrow phone header at large text sizes');
+  await largeText.evaluate(style => style.remove());
+  await page.setViewportSize({ width: 390, height: 844 });
   // "Shared Library" is never shortened: the large title fits a 390px phone.
   await page.click('[data-browse-shelf]');
   await page.waitForSelector('#shelf-empty-hint:not([hidden])');
@@ -1426,7 +1440,9 @@ async function verifySearchWorkspace(page, fixtureState) {
     }
   }
 
-  await page.click('[data-search-load-more]');
+  // Scrolling the button into view triggers automatic pagination before
+  // Playwright can click it. Exercise that path and the manual fallback separately.
+  await page.locator('[data-search-load-more]').scrollIntoViewIfNeeded();
   await page.waitForFunction(() => document.querySelectorAll('.result-card:not(.skeleton-result)').length === 26);
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const miniPlayerClearance = await page.evaluate(() => {
@@ -1443,7 +1459,21 @@ async function verifySearchWorkspace(page, fixtureState) {
   }
   await page.evaluate(() => window.scrollTo(0, 0));
 
-  await page.selectOption('#search-sort', 'title');
+  // Sorting rebuilds the list. Emulate a browser without IntersectionObserver
+  // for this one render so a real click must load the second batch.
+  const observer = await page.evaluateHandle(() => window.IntersectionObserver);
+  try {
+    await page.evaluate(() => { delete window.IntersectionObserver; });
+    await page.selectOption('#search-sort', 'title');
+    if (await page.locator('.result-card:not(.skeleton-result)').count() !== 20) {
+      throw new Error('Title sort did not reset search to the first batch');
+    }
+    await page.click('[data-search-load-more]');
+    await page.waitForFunction(() => document.querySelectorAll('.result-card:not(.skeleton-result)').length === 26);
+  } finally {
+    await page.evaluate(original => { window.IntersectionObserver = original; }, observer);
+    await observer.dispose();
+  }
   if (await page.textContent('.result-card:first-child .result-card-title') !== 'Alpha Book') {
     throw new Error('Search title sort did not reorder the result grid');
   }
@@ -1870,6 +1900,9 @@ async function verifyRealServiceWorkerOffline(browser) {
     await page.waitForFunction(() => document.getElementById('library-list')?.getAttribute('aria-busy') === 'false');
     // Exercise the exact URLs an offline client sees, including version queries.
     await page.waitForFunction(() => document.querySelector('.app-sidebar-brand use')?.getBBox().width > 0);
+    if (await page.locator('.xandrio-mark:visible').count() !== 1) {
+      throw new Error('Expected only the sidebar mark on the offline desktop library');
+    }
     await page.evaluate(async () => {
       for (const rel of ['icon', 'apple-touch-icon']) {
         const image = new Image();

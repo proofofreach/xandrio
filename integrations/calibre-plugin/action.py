@@ -25,6 +25,8 @@ class XandrioAction(InterfaceAction):
     action_type = 'current'
 
     def genesis(self):
+        # Calibre supplies get_icons for resources bundled in the plugin ZIP.
+        self.qaction.setIcon(get_icons('xandrio.png'))
         menu = QMenu(self.gui)
         self.send_selected_action = QAction('Send selected books', self.gui)
         self.send_selected_action.triggered.connect(self.send_selected)

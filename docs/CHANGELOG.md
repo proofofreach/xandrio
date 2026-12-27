@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Xandrio now uses the Cadence Amber Ankh in the app, home screen icons, notifications and Calibre toolbar. The smallest browser tab icon keeps just the Ankh.
 - Library search is always on the page. It looks through every book you can
   open, lists the current scope first, and offers Save to My Shelf on shared
   books. "Search online for …" carries the words to Add books.

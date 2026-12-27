@@ -20,9 +20,9 @@ const corpus = require('../test/fixtures/import-corpus');
   try {
     // This published pre-correction revision is available to public CI. The
     // operator's private release benchmark keeps its original approved baseline.
-    const baselineCommit = '559007ae73f2a8fcd3574e19d42732e18aac8e88';
+    const baselineCommit = 'b66df42c14d5fda67cc5fe88e6abdd69c7e8ddd0';
     const baselineRoot = await benchmark.snapshotRevision(baselineCommit, temp, 'baseline');
-    const referenceCommit = '1ce734f4f8944382304e69d5625054a6415422a5';
+    const referenceCommit = '1e1de25cd0b38457d22b9bb645661dcf141609d1';
     const referenceRoot = await benchmark.snapshotRevision(referenceCommit, temp, 'reference');
     const options = { policyCases: corpus, evaluateUx: async () => ({ cleanImportManualActions: 0,
       warningImportManualActions: 0, emptyWarningMessage: false }) };

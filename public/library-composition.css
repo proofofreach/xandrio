@@ -57,6 +57,20 @@
   -webkit-tap-highlight-color: transparent;
 }
 .library-scope-button:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.library-scope-button .xandrio-mark { margin-right: 4px; }
+#library-scope-label { hyphens: auto; overflow-wrap: anywhere; }
+/* Leave room for the full scope name and chevron when text is enlarged
+   or the audio activity button takes part of the row. The mark, gaps,
+   chevron and padding take 70px. My Shelf needs less room for its name. */
+@media (width < 760px) {
+  #library-view .library-title { container-type: inline-size; }
+}
+@container (width < calc(7em + 70px)) {
+  #library-view:has(#library-tab-shelf[aria-selected="false"]) .library-scope-button .xandrio-mark { display: none; }
+}
+@container (width < calc(4.6em + 70px)) {
+  .library-scope-button .xandrio-mark { display: none; }
+}
 .library-scope-button .scope-chevron {
   flex: none;
   width: 22px;

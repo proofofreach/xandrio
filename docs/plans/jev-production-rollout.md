@@ -51,10 +51,11 @@ independent review requirements. This resolution supersedes the earlier
 repository-control blocker; all test, benchmark, scan, protected-merge,
 source/tree-equality, and deployment evidence gates remain mandatory.
 
-Public CI correction: the historical correction E2E referenced the private-only
-approved baseline, unavailable in the public repository. It now uses published
-pre-correction commit 559007ae73f2a8fcd3574e19d42732e18aac8e88 to test correction
-gates against immutable reference 1ce734f4f8944382304e69d5625054a6415422a5.
+The historical correction E2E in public CI uses published pre-correction commit
+b66df42c14d5fda67cc5fe88e6abdd69c7e8ddd0 and immutable reference
+1e1de25cd0b38457d22b9bb645661dcf141609d1. The public history rewrite changed
+one line in `docs/JEV_EXPANDED_ASSESSMENT.md` in each snapshot. All other files
+are identical.
 The local production benchmark keeps its original approved baseline and still
 must pass every gate. The correction E2E checks both correction gates directly,
 so unrelated import-improvement results cannot hide a broken correction check.
