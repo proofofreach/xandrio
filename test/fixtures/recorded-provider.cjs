@@ -15,6 +15,9 @@ const hash = 'a'.repeat(40);
 const miss = 'b'.repeat(40);
 const atlas = 'd'.repeat(40);
 const fountainhead = 'e'.repeat(40);
+const requestTitles = ['Desolation Angels', 'Tristessa', 'The Subterraneans', 'Big Sur',
+  'Doctor Sax', 'On the Road', 'The Sea Is My Brother', 'Visions of Cody', 'The Town and the City', 'The Dharma Bums'];
+const requestHash = index => (index + 8).toString(16).padStart(40, '0');
 const authorTitles = ['The Fountainhead', 'Atlas Shrugged', 'Anthem', 'We the Living',
   'The Romantic Manifesto', 'The Virtue of Selfishness', 'Capitalism', 'For the New Intellectual'];
 const names = ['The Quiet City - Mira Reed', 'The Quiet City - Other Author', 'The Quiet City 2 - Mira Reed',
@@ -107,7 +110,7 @@ async function reply(url, { headers, method, body, signal }) {
   }
   if (url.hostname === 'jackets.example') {
     if (url.pathname === '/missing.jpg') return new Response('not an image');
-    if (url.pathname === '/atlas.png' || url.pathname === '/quiet.png') {
+    if (['/atlas.png', '/quiet.png', '/request.png'].includes(url.pathname)) {
       return new Response(fs.readFileSync(path.resolve(__dirname, '../../public/icon-512.png')), {
         headers: { 'Content-Type': 'image/png' }
       });
@@ -135,6 +138,13 @@ async function reply(url, { headers, method, body, signal }) {
       catalogs: [{ id: 'latest', type: 'audiobook', extra: [{ name: 'search' }] }]
     });
     if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
+      if (route.includes('Jack%20Kerouac')) {
+        const names = route.includes('&skip=9') ? [0, 9, -1] : Array.from({ length: 9 }, (_, i) => i);
+        if (mode === 'request-page-down' && route.includes('&skip=')) return new Response('private body', { status: 503 });
+        return Response.json({ metas: names.map(i => ({ id: 'road-' + i,
+          name: i < 0 ? 'Kerouac in Context - Someone Else' : requestTitles[i] + ' - Jack Kerouac',
+          poster: 'https://jackets.example/atlas.png?signature=topsecret' })) });
+      }
       if (mode.startsWith('series')) {
         const short = route.endsWith('search=Quiet%20City.json');
         if (mode === 'series-prefix' && !short) return Response.json({ metas: [] });
@@ -162,7 +172,7 @@ async function reply(url, { headers, method, body, signal }) {
             : 'https://jackets.example/atlas.png?signature=topsecret';
         return Response.json({
           metas: authorTitles.map((title, i) => ({ id: 'author:' + i, type: 'audiobook', name: title + ' - Ayn Rand',
-            poster: i === 1 ? jacket : i === 0 ? 'https://mixed.example/unsafe.png' : 'https://jackets.example/disabled.png' }))
+            poster: i === 1 ? jacket : i === 0 ? 'https://mixed.example/unsafe.png' : 'https://jackets.example/request.png' }))
         });
       }
       if (mode === 'slow-search') {
@@ -178,6 +188,12 @@ async function reply(url, { headers, method, body, signal }) {
       })) });
     }
     if (route.startsWith('/private/stream/audiobook/')) {
+      if (route.includes('/road-')) {
+        const index = Number(route.split('/road-')[1].split('.')[0]);
+        if (mode === 'request-bad' && index === 0) return Response.json({ streams: [{ url: 'https://other.example/direct' }] });
+        if (mode === 'request-bad' && index === 1) return Response.json({ streams: [{ infoHash: hash }, { infoHash: miss }] });
+        return Response.json({ streams: [{ infoHash: requestHash(index) }, { infoHash: requestHash(index), fileIdx: 1 }] });
+      }
       if (mode.startsWith('series')) return Response.json({ streams: [{ infoHash: hash }] });
       if (route.includes('author')) {
         const index = Number(decodeURIComponent(route).split(':')[1].split('.')[0]);
@@ -231,7 +247,7 @@ async function reply(url, { headers, method, body, signal }) {
       if (mode.startsWith('series')) {
         return json(mode === 'series-account' && query === 'Quiet City' ? [{ ...series(), download_type: 'torrent' }] : []);
       }
-      if (query === 'Ayn Rand') return json([]);
+      if (query === 'Ayn Rand' || query === 'Jack Kerouac') return json([]);
       if (mode === 'web') return json([{ download_type: 'webdl', id: 44 }]);
       if (mode === 'account-match') {
         return json([{ ...single(), name: 'Mira Reed - The Quiet City (Unabridged).m4b', download_type: 'torrent' }]);
@@ -273,9 +289,32 @@ async function reply(url, { headers, method, body, signal }) {
       return json(mode === 'miss' || !hashes.includes(hash) ? [] : [single()]);
     }
     if (route === 'torrents/createtorrent') {
+      if (mode.startsWith('request-')) {
+        if (String(body.get('add_only_if_cached')) === 'true' || body.get('magnet') !== 'magnet:?xt=urn:btih:' + requestHash(3) ||
+            body.get('allow_zip') !== 'false' || body.get('seed') !== '3') throw new Error('Wrong request');
+        trace('requested Big Sur');
+        if (mode === 'request-limit') return Response.json({ success: false, error: 'ACTIVE_LIMIT', detail: key }, { status: 400 });
+        if (mode === 'request-duplicate') return Response.json({ success: false, error: 'DUPLICATE_ITEM' }, { status: 400 });
+        if (mode === 'request-lost' || mode === 'request-missing') throw new Error('Connection closed after submission');
+        return json({ torrent_id: 84, hash: requestHash(3) });
+      }
       if (String(body.get('add_only_if_cached')) !== 'true' || body.get('magnet') !== 'magnet:?xt=urn:btih:' + hash ||
           String(body.get('allow_zip')) !== 'false' || String(body.get('seed')) !== '3') throw new Error('Unsafe torrent creation');
       return json({ torrent_id: 42, hash });
+    }
+    if (route === 'torrents/mylist' && mode.startsWith('request-')) {
+      return json(mode === 'request-duplicate' || mode === 'request-lost'
+        ? [{ id: 83, hash: miss }, { id: 84, hash: requestHash(3) }] : [{ id: 83, hash: miss }]);
+    }
+    if (route === 'torrents/myitem' && url.searchParams.get('id') === '84') {
+      const item = { ...single(), id: 84, hash: requestHash(3), name: 'Big Sur - Jack Kerouac' };
+      item.files[0].name = 'Big Sur.m4b';
+      if (mode === 'request-hash') item.hash = miss;
+      if (mode === 'request-mismatch') item.name = 'Big Sur - Someone Else';
+      if (mode === 'request-archive') item.files[0].name = 'Big Sur.zip';
+      if (mode === 'request-wait') return json({ ...item, download_present: false, download_finished: false,
+        download_state: 'downloading', progress: 0.34, files: [] });
+      return json(item);
     }
     if (route === 'torrents/myitem' && url.searchParams.get('id') === '42') {
       if (mode.startsWith('series')) {

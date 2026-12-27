@@ -1,6 +1,6 @@
 # Recorded audiobooks
 
-Search **Add books** once for a title or author. With TorBox connected, admins see ready audiobooks first. A matching ebook appears under **Ebook version**. Open **Language and sources** to narrow the format or tap **All sources** to include every enabled ebook source and your configured audiobook sources for this search.
+Search **Add books** once for a title or author. With TorBox connected, admins see ready audiobooks first, followed by recordings they can request. A matching ebook appears under **Ebook version**. Open **Language and sources** to narrow the format or tap **All sources** to include every enabled ebook source and your configured audiobook sources for this search.
 
 TorBox searches downloads in your account and checks which catalog results it can deliver from cache. AudioBookBay is the built-in catalog and uses the Stremio add-on protocol. You do not need to run the Stremio app. A different add-on may have a different collection. Supplying the same AudioBookBay manifest a second time does not expand the search.
 
@@ -24,13 +24,19 @@ Search and import require an admin. Everyone with library access can play an imp
 
 Xandrio recommends strong title and author matches with no known language conflict. A title-only result can appear as **Possible match**. Incomplete or misleading metadata can hide a recording or identify it incorrectly. The app cannot verify the speaker or whether every word is present. Check the release before adding it. If no recording is available, the ebook and its chosen TTS voice continue to work.
 
-You can choose **Add** as soon as a recording appears. The other sources keep searching. Repeating a successful search within 90 seconds can reuse the results. An exact title from a recent author search can appear while the full title search runs. **Search again** checks the sources afresh.
+**Search never starts a download.** You can choose **Add** or **Request** while the other sources keep searching. Repeating a successful search within 90 seconds can reuse the results. An exact title from a recent author search can appear while the full title search runs. **Search again** checks the sources afresh.
+
+## Request a recording
+
+1. Choose **Request** beside one book. Check the title and author, then confirm. The [TorBox request](https://api-docs.torbox.app/operations/create_torrent) can use a download slot. If nobody is sharing the recording, it may never finish.
+2. Keep reading or close the app. Xandrio shows a percentage when TorBox reports progress. Once the download finishes, Xandrio checks the chosen release, title and audio files before adding it to the shared library. Choose **Open** when it’s ready.
+3. **Cancel** stops the library import. Manage or remove the remote download in TorBox. Xandrio checks for up to seven days and can track up to twelve pending requests at a time. Search again if a download finishes later.
 
 ## When a recording is missing
 
-- Search shows only recordings you can add or open. It skips unconfirmed listings, cache misses, incompatible audio and ambiguous editions. A search never queues a download.
+- A single identifiable release offers **Request** even if TorBox cannot check its cache. Xandrio skips ambiguous releases, unverified sets and known incompatible files. The size and format may only become known after TorBox finishes.
 - If an availability check fails, **Search again** rechecks recordings and leaves your ebook results in place. After an audiobook-only search with no matches, **Search ebooks** uses the same words and language with your selected ebook sources.
-- Search checks up to ten matching titles per catalog and up to fifty distinct hashes from each. Exact author or title matches get priority. Searching by a particular title can uncover a release omitted from a broad author search.
+- Search checks up to ten matching titles per catalog and up to fifty distinct hashes from each. Exact author or title matches get priority. For a full nine-result author page on AudioBookBay, Xandrio also checks the next page within those limits. Searching by a particular title can uncover a release omitted from a broad author search.
 - For a title like *Quiet City and the Sea*, Xandrio also checks the selected sources for *Quiet City*. This uses up to two of the ten catalog slots for complete sets. Only a numbered book matching the full title can appear from that shorter search.
 
 ## How imports work
@@ -48,6 +54,8 @@ Some complete series have a named author and a separate, numbered M4B for each b
 Ambiguous sets, archives, unsupported formats and releases labeled as samples, abridgments or synthetic readings are filtered out. Per-book limits are 512 tracks or chapters, 60 hours, and 2 GiB each for input and stored audio. Leave enough space for the source files and processed audio during import.
 
 ## Storage and removal
+
+Xandrio saves accepted requests in the owner-only `DATA_DIR/audiobook-requests.json` while the import is pending. After a restart it checks the same TorBox transfer without submitting it again. If the request reply is lost, Xandrio looks for the exact release in your recent TorBox downloads once. Check TorBox before retrying if Xandrio cannot confirm the request. Changing the TorBox connection or disabling unverified sources stops pending imports. These actions leave existing TorBox downloads in place.
 
 The key and selected manifest URLs are stored in plaintext in `DATA_DIR/audiobooks.json` with owner-only permissions. The settings API never returns them. Protect the data directory and its backups. The server stores playable chapter files and metadata in `CACHE_DIR/recording-<id>.recording/`. Include these directories when backing up the library. They are original library content and are excluded from generated narration eviction.
 

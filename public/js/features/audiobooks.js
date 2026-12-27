@@ -105,7 +105,7 @@ function button(label, action, primary = false) {
 }
 
 function details(item) {
-  const size = item.bytes >= 1e6 ? Math.ceil(item.bytes / 1e6) + ' MB' : Math.ceil(item.bytes / 1000) + ' KB';
+  const size = !item.bytes ? '' : item.bytes >= 1e6 ? Math.ceil(item.bytes / 1e6) + ' MB' : Math.ceil(item.bytes / 1000) + ' KB';
   const source = item.source === 'torbox' ? 'TorBox' : item.catalog === 'audiobookbay' ? 'AudioBookBay' : 'Custom catalog';
   let language = item.language;
   if (language && Intl.DisplayNames) {
@@ -128,6 +128,14 @@ function recordingCover() {
 
 async function addRecording(item) {
   const body = { selection: item.selection };
+  if (item.needsRequest) {
+    body.confirmRequest = await confirmSheet({
+      title: [item.title, item.author].filter(Boolean).join(' · '),
+      message: 'This can use a TorBox download slot and may never finish. Xandrio will add the book to the shared library after checking the audio.',
+      confirmLabel: 'Request', danger: false
+    });
+    if (!body.confirmRequest) return;
+  }
   if (item.volume && item.source === 'stremio') {
     body.confirmSet = await confirmSheet({
       title: item.title,
@@ -216,7 +224,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     const matches = item => !language || language === 'all' || !item.language || item.language === language;
     const accept = frame => {
       if (signal.aborted) return;
-      const items = (frame.results || []).filter(matches);
+      const items = [...(frame.results || []), ...(frame.requests || []).map(item => ({ ...item, needsRequest: true }))].filter(matches);
       const unchanged = items.length && JSON.stringify(items) === JSON.stringify(state.results);
       Object.assign(state, frame, { results: items, pending: Boolean(frame.partial) });
       if (!state.pending || !unchanged) render(unchanged);
@@ -260,22 +268,25 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     const row = picker ? text('div', '', 'recording-result') : text('article', '', 'recording-result result-card');
     const copy = text('div', '', picker ? 'recording-copy' : 'result-card-copy');
     if (picker) {
-      copy.append(text('strong', item.recommended ? 'Recommended audiobook' : 'Possible match', 'recording-label'));
+      copy.append(text('strong', item.needsRequest ? 'Audiobook by request' : item.recommended ? 'Recommended audiobook' : 'Possible match', 'recording-label'));
       if (!item.recommended || !item.narrator) copy.append(text('span', item.name));
     } else {
       row.append(recordingCover());
       copy.append(text('p', item.volume ? 'Audiobook · Book ' + item.volume : 'Audiobook', 'result-best-match recording-label'));
-      copy.append(text('h3', item.title, item.volume ? 'result-card-title series-title' : 'result-card-title'));
+      copy.append(text('h3', item.title, 'result-card-title'));
       if (item.author) copy.append(text('p', item.author, 'result-card-author'));
     }
     if (item.narrator) copy.append(text('p', 'Read by ' + item.narrator, 'recording-label'));
     copy.append(text('p', details(item), picker ? 'num' : 'result-card-edition-meta'));
     if (job?.status === 'failed') copy.append(text('span', job.error?.error || 'Could not add this audiobook.', 'recording-error'));
-    const action = button(id ? 'Open' : progress ? 'Adding…' : job?.status === 'failed' ? 'Retry' : 'Add',
-      () => id ? openBook(id) : addRecording(item), !progress);
+    const waiting = progress && item.needsRequest && (!job.step || job.step === 1);
+    const label = id ? 'Open' : waiting ? job.transferPercent || 'Pending' : progress ? 'Adding…'
+      : item.needsRequest ? 'Request' : job?.status === 'failed' ? 'Retry' : 'Add';
+    const action = button(label, () => id ? openBook(id) : addRecording(item), !progress);
     action.disabled = Boolean(progress);
     if (!picker) action.classList.add('result-card-action');
-    action.setAttribute('aria-label', action.textContent + ' ' + item.title + (picker ? '' : ' audiobook'));
+    const verb = waiting && job.transferPercent ? job.label + ' ' + job.transferPercent : label;
+    action.setAttribute('aria-label', verb + ' ' + item.title + (picker ? '' : ' audiobook'));
     row.append(copy, action);
     return row;
   }
@@ -291,7 +302,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
         container.append(rest);
       }
       if (!keepRows) for (const item of items.slice(1)) rest.append(row(item, picker));
-      const available = items.filter(item => !item.recordingId && !latestImport(item.selection)?.result?.bookId);
+      const available = items.filter(item => !item.needsRequest && !item.recordingId && !latestImport(item.selection)?.result?.bookId);
       if (available.length) {
         const note = available.every(item => item.source === 'stremio')
           ? 'Add saves a copy to TorBox and the shared library.'
