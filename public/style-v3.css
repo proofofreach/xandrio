@@ -1953,21 +1953,6 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
   grid-template-columns: 1fr minmax(max-content, 1.4fr) 1fr;
 }
 #search-format button { min-height: var(--touch-min); padding-inline: var(--space-1); }
-.recording-unavailable { font-size: var(--text-subhead); }
-.recording-unavailable summary {
-  min-height: var(--touch-min);
-  padding-block: var(--space-3);
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-.recording-unavailable ul { list-style: none; padding: 0; }
-.recording-unavailable li {
-  padding-block: var(--space-2);
-  color: var(--text);
-  border-top: 1px solid var(--border);
-  overflow-wrap: anywhere;
-}
-.recording-unavailable li span { display: block; margin-top: var(--space-1); color: var(--text-secondary); }
 #audiobook-offer { margin-bottom: var(--space-3); flex-shrink: 0; }
 #audiobook-offer > button, #audiobook-offer summary {
   width: 100%;

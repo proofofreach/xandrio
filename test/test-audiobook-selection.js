@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { describeRelease, matchBook, audioFiles } = require('../lib/audiobook-selection');
+const { describeRelease, matchBook, audioFiles, seriesVolumes } = require('../lib/audiobook-selection');
 const book = { title: 'The Quiet City', author: 'Mira Reed', language: 'en' };
 const match = (name, metadata = {}) => matchBook(book, describeRelease({ name, ...metadata }));
 for (const name of ['The Quiet City - Mira Reed', 'Mira Reed - The Quiet City [MP3]', 'The_Quiet_City by Mira Reed (Unabridged).m4b',
@@ -29,6 +29,29 @@ for (const bad of [['A.m4b', 'B.m4b'], ['A.m4b', 'A.mp3'], ['A/01.mp3', 'B/02.mp
 }
 for (const invalid of [{ infected: true }, { zipped: true }, { size: 0 }, { size: 50 * 1024 ** 3 }]) {
   assert.deepEqual(audioFiles([{ ...track('1.mp3'), ...invalid }]), []);
+}
+const series = 'The Complete Quiet City - Mira Reed';
+const first = 'Set/1. Quiet City and the River.m4b';
+const second = 'Set/2. Quiet City and the Sea.m4b';
+const volumes = (names, name = series) => seriesVolumes({ name, files: names.map(track) });
+const parts = ['Set/2. Quiet City and the Sea Pt 2.m4b', 'Set/2. Quiet City and the Sea Pt 1.m4b'];
+assert.deepEqual(volumes([...parts, first]).map(v => [v.volume, v.title, v.files.map(f => f.id)]),
+  [[1, 'Quiet City and the River', [2]], [2, 'Quiet City and the Sea', [1, 0]]]);
+assert.deepEqual(tracks([first, second]), [], 'never treat a series as one book');
+for (const names of [
+  [first], [first, first], [first, second, second], [first, second.replace('2.', '3.')],
+  [first, second.replace('Sea', 'River')], [first, second.replace('Quiet City', 'Another Town')],
+  [first, second.replace('Set/', 'Elsewhere/')], [first, second.replace('m4b', 'mp3')],
+  [first, second, 'Set/bonus.zip'], [first, second, 'Set/preview.m4b'], [first, second, 'Set/other.exe'],
+  [first, parts[0]], [first, parts[1]], [first, parts[1], parts[0].replace('Pt 2', 'Pt 3')],
+  [first, second, ...parts], [first, second.replace('Sea', 'Sea (Abridged)')],
+  ['1. Quiet City Chapter One.m4b', '2. Quiet City Chapter Two.m4b'],
+  ['1. Quiet City Part 1.m4b', '2. Quiet City Part 2.m4b']
+]) assert.deepEqual(volumes(names), [], names.join(', '));
+for (const name of ['Quiet City - Mira Reed', 'The Complete Quiet City', 'The Complete Other Story - Mira Reed',
+  'The Complete Quiet City [TTS] - Mira Reed']) assert.deepEqual(volumes([first, second], name), [], name);
+for (const invalid of [{ infected: true }, { zipped: true }, { size: 0 }]) {
+  assert.deepEqual(seriesVolumes({ name: series, files: [track(first), { ...track(second, 1), ...invalid }] }), []);
 }
 console.log('PASS conservative recorded edition identity and complete audio sets');
 console.log('1 passed, 0 failed');

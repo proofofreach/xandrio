@@ -25,10 +25,12 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
   page.setDefaultTimeout(10000);
   const searches = [];
   const ebookSearches = [];
+  const imports = [];
   let deliveryLinkExposed = false;
   page.on('request', request => {
     if (request.url().includes(credentials.apiKey) || request.url().includes('tb-cdn.earth')) deliveryLinkExposed = true;
     if (request.url().endsWith('/api/audiobooks/search')) searches.push(request.postDataJSON());
+    if (request.url().endsWith('/api/audiobooks/import')) imports.push(request.postDataJSON());
     if (request.url().endsWith('/api/search')) ebookSearches.push(request.postDataJSON());
   });
   const show = async (url, selector) => {
@@ -103,6 +105,11 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     assert(await recordings.getByRole('button', { name: 'Add Atlas Shrugged audiobook', exact: true }).isEnabled());
     await releaseDetail();
     await recordings.getByText('Checking for recorded audiobooks…').waitFor({ state: 'hidden' });
+    const noDeadEnds = async () => {
+      assert.equal(await recordings.locator('.recording-unavailable').count(), 0);
+      assert.doesNotMatch(await recordings.textContent(), /Availability unknown|Unavailable recordings|Not cached on TorBox/);
+    };
+    await noDeadEnds();
     assert(await recordings.locator('[data-edition-choice]').isVisible(), 'finishing search must not close an open ebook alternative');
     assert.match(await recordings.locator('[data-edition-choice]').innerText(), /EPUB/);
     await shot('author-desktop');
@@ -127,13 +134,19 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await mode('cache-down');
     await submit('Ayn Rand');
     await recordings.getByRole('button', { name: 'Search again' }).waitFor();
+    await noDeadEnds();
+    assert.equal(await recordings.locator('button').count(), 1);
+    assert.equal(await recordings.locator('p').count(), 1);
     await ebooks.getByText('Atlas Shrugged', { exact: true }).waitFor();
     assert.doesNotMatch(await recordings.innerText(), /No playable|No results/);
     await shot('partial');
     await mode('miss');
     await recordings.getByRole('button', { name: 'Search again' }).click();
-    await recordings.getByText('Not cached on TorBox', { exact: true }).first().waitFor({ state: 'attached' });
+    await recordings.waitFor({ state: 'hidden' });
+    await noDeadEnds();
     assert.equal(await recordings.locator('.recording-result button').count(), 0);
+    assert(await ebooks.getByText('Atlas Shrugged', { exact: true }).isVisible());
+    await shot('ebook-fallback');
     assert.equal(ebookSearches.length, 3, 'recording retry must leave the ebook list intact');
     await mode('');
     await format('ebook');
@@ -141,7 +154,7 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await submit('Ayn Rand');
     await ebooks.locator('.result-card').first().waitFor();
     assert.equal(searches.length, previous);
-    console.log('PASS partial results, cache explanation, targeted retry and ebook-only search');
+    console.log('PASS one retry for a failed check, no unavailable rows and ebook-only fallback');
     await show('library', '#library-search');
     await page.locator('#library-search').fill('Ayn Rand');
     await page.locator('#library-search-online').waitFor();
@@ -172,8 +185,51 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await page.locator('#search-input').fill('Another book');
     assert.equal(await page.locator('#audiobook-results .recording-result').count(), 0);
     await page.locator('#search-btn').click();
-    await page.getByText('No playable recording found.').first().waitFor();
-    console.log('PASS explicit search, changing query and no recording');
+    await recordings.getByText('No audiobook found.').waitFor();
+    await noDeadEnds();
+    await recordings.getByRole('button', { name: 'Search ebooks' }).click();
+    await ebooks.getByText('No results found').waitFor();
+    assert.equal(ebookSearches.at(-1).query, 'Another book');
+    await format('all');
+    await submit('A missing title');
+    await ebooks.getByText('No results found').waitFor();
+    assert.equal(await recordings.isVisible(), false);
+    await ebooks.getByRole('button', { name: 'Edit search' }).click();
+    assert(await page.locator('#search-input').evaluate(input => input === document.activeElement));
+    console.log('PASS explicit search, changing query and ebook fallback with the same search');
+    await format('audiobook');
+    await mode('series');
+    await submit('Quiet City');
+    const second = recordings.getByRole('button', { name: 'Add Quiet City and the Sea audiobook', exact: true });
+    await second.waitFor();
+    assert.equal(await recordings.locator('.recording-result').count(), 3);
+    await waitForJacket(192);
+    await noDeadEnds();
+    await shot('series-desktop');
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert(await recordings.locator('.result-card-title').evaluateAll(titles =>
+      titles.every(title => title.scrollHeight <= title.clientHeight + 1)), 'show the distinguishing words of each series title');
+    assert(await recordings.locator('.recording-result button').evaluateAll(buttons =>
+      buttons.every(button => button.offsetWidth >= 44 && button.offsetHeight >= 44)));
+    await shot('series-phone');
+    await second.click();
+    const confirmation = page.getByRole('dialog', { name: /Quiet City and the Sea/ });
+    await confirmation.waitFor();
+    assert.match(await confirmation.innerText(), /TorBox saves the full set/);
+    await shot('series-confirm');
+    await confirmation.getByRole('button', { name: 'Cancel' }).click();
+    await confirmation.waitFor({ state: 'hidden' });
+    assert.equal(imports.length, 0);
+    assert(await second.isEnabled());
+    await second.click();
+    await confirmation.getByRole('button', { name: 'Add book' }).click();
+    await recordings.getByRole('button', { name: 'Open Quiet City and the Sea audiobook', exact: true }).waitFor();
+    assert.equal(imports.length, 1);
+    assert.equal(imports[0].confirmSet, true);
+    const volume = (await json('/api/library')).books.find(book => book.title === 'Quiet City and the Sea');
+    assert(volume);
+    await json('/api/book/' + volume.id, 'DELETE');
+    console.log('PASS only a confirmed series choice imports the selected book and changes Add to Open');
     await page.setViewportSize({ width: 390, height: 844 });
     await mode('addon-down');
     await show('player/quiet', '#play-pause-btn');
@@ -191,7 +247,9 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await offer.getByText('Find a recorded audiobook').waitFor();
     assert.equal(searches.some(search => search.bookId), false);
     await offer.getByText('Find a recorded audiobook').click();
-    await offer.getByText('AudioBookBay is unavailable.').waitFor();
+    await offer.getByText('Couldn’t check all audiobook sources.').waitFor();
+    assert.equal(await offer.getByRole('button', { name: 'Search again' }).count(), 1);
+    assert.equal(await offer.locator('.recording-hint').count(), 1);
     await mode('');
     await offer.getByText('Search again').click();
     await offer.getByText('Recommended audiobook').waitFor();
@@ -257,7 +315,13 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     const card = `#library-list .book-item[data-book-id="${id}"]`;
     await show('library', card);
     assert.match(await page.locator(card).innerText(), /Audiobook/);
-    assert.equal(await page.locator(card + ' .book-item-cover').evaluate(image => getComputedStyle(image).objectFit), 'contain');
+    // Library refresh can replace the row while the jacket is loading.
+    // Measure the loaded image in the connected row in a single frame.
+    const fit = await page.waitForFunction(selector => {
+      const image = document.querySelector(selector);
+      return image?.naturalWidth && image.clientWidth && getComputedStyle(image).objectFit;
+    }, card + ' .book-item-cover');
+    assert.equal(await fit.jsonValue(), 'contain');
     await shot('library');
     assert.equal(searches.filter(search => search.bookId === 'quiet').length, 1);
     console.log('PASS narrow light layout, local recommendation, disconnect and library');

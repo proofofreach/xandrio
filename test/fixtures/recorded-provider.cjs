@@ -28,6 +28,13 @@ const single = () => download(42, names[0], [
   { id: 0, name: 'The Quiet City.m4b', size: size('voice.m4b') },
   { id: 1, name: 'cover.jpg', size: 500 }
 ]);
+const seriesName = 'The Complete Quiet City - Mira Reed';
+const series = () => download(42, seriesName, [
+  { id: 6, name: 'Set/2. Quiet City and the Sea Pt 2.m4b', size: size('voice.m4b') },
+  { id: 5, name: 'Set/1. Quiet City and the River.m4b', size: 1500 * 1024 ** 2 },
+  { id: 3, name: 'Set/2. Quiet City and the Sea Pt 1.m4b', size: size('voice.m4b') },
+  { id: 4, name: 'Set/3. Quiet City and the Mystery of the Silver Moon.m4b', size: 1300 * 1024 ** 2 }
+]);
 const multiple = () => download(13, 'Along the River - Mira Reed [MP3]', [10, 2, 1].map((n, id) =>
   ({ id, name: `River/Chapter ${n}.mp3`, size: size('voice.mp3') })));
 const json = data => Response.json({ success: true, data });
@@ -128,6 +135,9 @@ async function reply(url, { headers, method, body, signal }) {
       catalogs: [{ id: 'latest', type: 'audiobook', extra: [{ name: 'search' }] }]
     });
     if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
+      if (mode.startsWith('series')) {
+        return Response.json({ metas: [{ id: 'series', name: seriesName, type: 'audiobook', language: 'English' }] });
+      }
       if (route.includes('Atlas%20Shrugged')) {
         await held('title', signal);
         return Response.json({ metas: [{ id: 'author:1', type: 'audiobook', name: 'Atlas Shrugged - Ayn Rand',
@@ -155,6 +165,7 @@ async function reply(url, { headers, method, body, signal }) {
       })) });
     }
     if (route.startsWith('/private/stream/audiobook/')) {
+      if (mode.startsWith('series')) return Response.json({ streams: [{ infoHash: hash }] });
       if (route.includes('author')) {
         const index = Number(decodeURIComponent(route).split(':')[1].split('.')[0]);
         if (mode === 'delayed-detail' && index === 7) await held('detail', signal);
@@ -203,6 +214,7 @@ async function reply(url, { headers, method, body, signal }) {
         return new Response('Long query', { status: 422 });
       }
       if (mode === 'account-down') return new Response(key, { status: 503 });
+      if (mode.startsWith('series')) return json(mode === 'series-account' ? [{ ...series(), download_type: 'torrent' }] : []);
       if (query === 'Ayn Rand') return json([]);
       if (mode === 'web') return json([{ download_type: 'webdl', id: 44 }]);
       if (mode === 'account-match') {
@@ -224,6 +236,15 @@ async function reply(url, { headers, method, body, signal }) {
       const hashes = JSON.parse(body).hashes;
       if (url.searchParams.get('list_files') !== 'true' || hashes.length !== new Set(hashes).size) throw new Error('Invalid batch');
       if (mode === 'cache-down') return new Response('private body', { status: 503 });
+      if (mode === 'cache-blip' && !fs.existsSync(path.join(dir, 'retried'))) {
+        fs.writeFileSync(path.join(dir, 'retried'), '');
+        return new Response('private body', { status: 502 });
+      }
+      if (mode.startsWith('series') && hashes.includes(hash)) {
+        const item = series();
+        if (mode === 'series-cache-changed') item.files[2].size++;
+        return json([item]);
+      }
       if (mode !== 'miss' && (hashes.includes(atlas) || hashes.includes(fountainhead))) return json(
         [[atlas, 'Atlas Shrugged'], [fountainhead, 'The Fountainhead']].filter(([hash]) => hashes.includes(hash))
           .map(([hash, title]) => ({ hash, name: title + ' - Ayn Rand', files: [
@@ -241,6 +262,12 @@ async function reply(url, { headers, method, body, signal }) {
       return json({ torrent_id: 42, hash });
     }
     if (route === 'torrents/myitem' && url.searchParams.get('id') === '42') {
+      if (mode.startsWith('series')) {
+        const item = series();
+        if (mode === 'series-changed') item.files.shift();
+        if (mode === 'series-id-collision') item.files[1].id = item.files[2].id;
+        return json(item);
+      }
       const item = single();
       if (mode === 'changed') item.files[0].size += 1024;
       return json(item);
@@ -305,7 +332,7 @@ registryModule.createSearchProviderRegistry = options => {
 };
 Object.assign(require('../../lib/metadata-service'), {
   resolveOpenLibraryIdentity: async () => ({}),
-  resolveSearchQueryCorrection: async () => null
+  resolveSearchQueryCorrection: async () => ({ warnings: ['No bounded spelling suggestion'] })
 });
 Object.assign(require('../../lib/cover-service'), {
   fetchCoverFromGutenbergId: async (_, dest) => {
@@ -313,7 +340,7 @@ Object.assign(require('../../lib/cover-service'), {
     return true;
   },
   fetchCoverFromGoogleBooks: async (title, author, dest) => {
-    if (title !== 'The Quiet City' || author !== 'Mira Reed') return null;
+    if (author !== 'Mira Reed' || (title !== 'The Quiet City' && !title.startsWith('Quiet City and the '))) return null;
     await fs.promises.copyFile(path.resolve(__dirname, '../../public/icon-192.png'), dest);
     return true;
   }

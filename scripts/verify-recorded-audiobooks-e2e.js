@@ -29,6 +29,51 @@ async function until(check, name) {
   throw new Error('Timed out waiting for ' + name);
 }
 
+async function checkSeries({ mode, trace, look, finish, json }) {
+  const query = { query: 'Quiet City' };
+  await mode('series');
+  let offset = (await trace()).length;
+  const { results } = await look(query, true);
+  assert.deepEqual(results.map(r => [r.title, r.volume, r.fileCount]), [
+    ['Quiet City and the River', 1, 1], ['Quiet City and the Sea', 2, 2], ['Quiet City and the Mystery of the Silver Moon', 3, 1]
+  ]);
+  assert(results.every(r => r.author === 'Mira Reed' && r.selection && r.source === 'stremio' && r.format === 'M4B'));
+  assert.equal(new Set(results.map(r => r.selection)).size, 3);
+  assert.doesNotMatch(JSON.stringify(results), /Set\/|Pt [12]\.m4b/);
+  const choice = results[1];
+  const addVolume = () => json(add, 'POST', { selection: choice.selection, confirmSet: true }, 202);
+  await json(add, 'POST', { selection: choice.selection }, 409);
+  assert(choice.bytes < 1024 ** 2);
+  assert.deepEqual((await look({ query: choice.title }, true)).results.map(r => r.title), [choice.title]);
+  assert.equal((await look({ bookId: 'quiet' }, true)).results.length, 0, 'no series recommendation for the wrong title');
+  assert.doesNotMatch((await trace()).slice(offset), /createtorrent|requestdl/);
+  for (const fault of ['series-cache-changed', 'series-changed', 'series-id-collision']) {
+    await mode(fault);
+    offset = (await trace()).length;
+    await finish(await addVolume(), 'failed');
+    assert.doesNotMatch((await trace()).slice(offset), /requestdl/);
+    if (fault === 'series-cache-changed') assert.doesNotMatch((await trace()).slice(offset), /createtorrent/);
+  }
+  await mode('series');
+  offset = (await trace()).length;
+  const id = await finish(await addVolume());
+  const log = (await trace()).slice(offset);
+  assert.equal(log.match(/createtorrent/g)?.length, 1);
+  assert.deepEqual(log.match(/file \d+/g)?.sort(), ['file 3', 'file 6'], 'only the selected book transfers');
+  const { book, chapters } = await json('/api/book/' + id);
+  assert.equal(book.title, choice.title);
+  assert.deepEqual(chapters.map(ch => ch.title), ['Dawn', 'Evening', 'Dawn', 'Evening']);
+  await mode('series-account');
+  const local = (await look(query, true)).results;
+  assert.equal(local.length, 3);
+  assert(local.every(r => r.source === 'torbox'));
+  assert.equal(local[1].recordingId, id);
+  assert(local[0].selection && local[2].selection && !local[1].selection);
+  await json('/api/book/' + id, 'DELETE');
+  await mode('');
+  console.log('PASS individual books from a cached set, revalidation, ordered parts, account deduplication and reuse');
+}
+
 async function seed(dir) {
   const cache = path.join(dir, 'cache');
   await fs.mkdir(cache);
@@ -212,6 +257,13 @@ async function main() {
     await mode('cache-down');
     const outage = await look(author);
     assert(outage.warnings.length && outage.unavailable.every(item => item.reason === 'unchecked'));
+    await mode('cache-blip');
+    const beforeBlip = (await trace()).length;
+    const recovered = await look(author, true);
+    assert.deepEqual(recovered.warnings, []);
+    assert.deepEqual(recovered.results.map(r => r.title), ['Atlas Shrugged']);
+    assert.equal((await trace()).slice(beforeBlip).match(/checkcached/g)?.length, 2);
+    assert.doesNotMatch((await trace()).slice(beforeBlip), /createtorrent|requestdl/);
     console.log('PASS slow catalog details preserve a ready recording and distinguish cache misses from failures');
 
     await mode('');
@@ -440,6 +492,9 @@ async function main() {
       const added = (await json('/api/book/quiet')).book.recordingId;
       await json('/api/book/' + added, 'DELETE');
     }
+    await json(config, 'PUT', credentials);
+    await checkSeries({ mode, trace, look, finish, json });
+    await json(config, 'DELETE');
     // Add the recording independently in the account-only mode. Check
     // automatic pairing, no duplicate fetch, then delete the ebook first.
     await mode('web');
@@ -475,7 +530,7 @@ async function main() {
     assert.doesNotMatch(log, forbidden);
     assert.doesNotMatch(await trace(), /UNEXPECTED|LEAK/);
     console.log('PASS independent deletion, member access, no token or signed URL in logs');
-    console.log(process.argv.includes('--browser') ? '27 passed, 0 failed' : '16 passed, 0 failed');
+    console.log(process.argv.includes('--browser') ? '29 passed, 0 failed' : '17 passed, 0 failed');
   } catch (error) {
     if (!forbidden.test(log)) console.error(log.slice(-1600));
     throw error;

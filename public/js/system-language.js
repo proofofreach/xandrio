@@ -4,7 +4,7 @@ import chinese from './zh-CN.js';
 // Static copy belongs to the shell. After boot only translate known interface
 // controls, never arbitrary content such as a book or chapter named "Home".
 const dynamicCopy = [
-  'button', 'button > .label', '[role="menuitem"]', '.sheet-done',
+  'button', 'button > .label', '[role="menuitem"]', '.sheet-done', '#confirm-sheet-message',
   '.voice-filter > span', '.voice-filter option', '.voice-facet-label', '.voice-empty',
   '.voice-more-toggle span', '.voice-settings-filters summary span', '.voice-pill',
   '.voice-readiness', '.voice-card-meta', '.voice-section-title', '#voice-filter-count',
@@ -47,8 +47,7 @@ function translate(source) {
     .replace(/^(\d+) audiobooks? · (\d+) ebooks?$/, '$1 本有声书 · $2 本电子书')
     .replace(/^(\d+) audiobooks? · (\d+) ebooks? · Searching other sources…$/, '$1 本有声书 · $2 本电子书 · 正在搜索其他来源…')
     .replace(/^Ebook versions \((\d+)\)$/, '电子书版本（$1）')
-    .replace(/^Unavailable recordings \((\d+)\)$/, '暂不可用的录音（$1）')
-    .replace(/^Not cached on TorBox \((\d+)\)$/, 'TorBox 未缓存（$1）')
+    .replace(/^Audiobook · Book (\d+)$/, '有声书 · 第 $1 部')
     .replace(/^([^·]+) · Audiobooks(, |$)/, '$1 · 有声书$2')
     .replace(/^Search online for “([^]+)”$/, '在线搜索“$1”')
     .replace(/^Save to My Shelf: ([^]+)$/, '保存到我的书架：$1')
