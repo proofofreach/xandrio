@@ -1,4 +1,9 @@
-# Xandrio
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/xandrio-on-dark.svg">
+    <img src="docs/brand/xandrio-on-light.svg" width="248" alt="Xandrio">
+  </picture>
+</h1>
 
 Xandrio is a self-hosted personal reading server. You run it on your hardware and control its library, providers, credentials, generated narration, and playback cache. It is not a hosted content, catalog, account, or TTS service.
 

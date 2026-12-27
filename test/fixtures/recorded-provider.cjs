@@ -9,6 +9,8 @@ const remote = require('../../lib/remote-fetch');
 const original = remote.requestRemote;
 const dir = process.env.DATA_DIR;
 const key = 'only-a-test-torbox-key';
+// requestdl can return the account key itself as a TorBox CDN token.
+const delivery = 'https://node.region.tb-cdn.earth/dld/462871d9-bcf0-47f8-8336-2574199a096d?token=' + key;
 const hash = 'a'.repeat(40);
 const miss = 'b'.repeat(40);
 const atlas = 'd'.repeat(40);
@@ -88,8 +90,13 @@ async function reply(url, { headers, method, body, signal }) {
       route === 'torrents/checkcached' ? 250 : url.hostname === 'jackets.example' ? 45 : 0;
     if (ms) await delay(ms, null, { signal });
   }
-  if (url.hostname !== 'api.torbox.app' && (auth || url.href.includes(key))) {
+  if (url.hostname !== 'api.torbox.app' && (auth || (decodeURIComponent(url.href).includes(key) && url.href !== delivery))) {
     trace('LEAK'); throw new Error('TorBox credential forwarded');
+  }
+  if (url.href === delivery) {
+    if (mode === 'cdn-redirect') return Response.redirect(delivery.replace('tb-cdn.earth', 'other.example'));
+    if (mode.startsWith('range-')) return rangedAudio(path.join(dir, 'voice.m4b'), headers, signal, mode);
+    return new Response(fs.readFileSync(path.join(dir, 'voice.m4b')));
   }
   if (url.hostname === 'jackets.example') {
     if (url.pathname === '/missing.jpg') return new Response('not an image');
@@ -176,6 +183,13 @@ async function reply(url, { headers, method, body, signal }) {
       if (url.searchParams.get('token') !== key) throw new Error('Missing download token');
       const id = url.searchParams.get('file_id');
       trace('file ' + id);
+      if (mode === 'cdn-lookalike') return json(delivery.replace('.earth', '.earth.example'));
+      if (mode === 'cdn-encoded') return json(delivery.replace('tb-cdn.earth', 'other.example').replace(key, '%6f' + key.slice(1)));
+      if (mode === 'cdn-path') return json(delivery.replace('/dld/', '/unexpected/'));
+      if (mode === 'cdn-port') return json(delivery.replace('.earth/', '.earth:8443/'));
+      if (mode === 'cdn-duplicate') return json(delivery + '&token=other');
+      if (mode === 'cdn-http') return json(delivery.replace('https:', 'http:'));
+      if (mode === 'cdn-redirect' || mode === 'cdn-token' || mode.startsWith('range-')) return json(delivery);
       return json(mode === 'private' ? 'https://127.0.0.1/book' :
         `https://cdn.example/signed/${route.startsWith('usenet') ? 'voice.mp3' : 'voice.m4b'}?signature=topsecret`);
     }

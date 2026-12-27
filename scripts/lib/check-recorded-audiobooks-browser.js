@@ -25,7 +25,9 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
   page.setDefaultTimeout(10000);
   const searches = [];
   const ebookSearches = [];
+  let deliveryLinkExposed = false;
   page.on('request', request => {
+    if (request.url().includes(credentials.apiKey) || request.url().includes('tb-cdn.earth')) deliveryLinkExposed = true;
     if (request.url().endsWith('/api/audiobooks/search')) searches.push(request.postDataJSON());
     if (request.url().endsWith('/api/search')) ebookSearches.push(request.postDataJSON());
   });
@@ -213,6 +215,7 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     assert.equal(searches.filter(search => search.bookId === 'quiet').length, 1);
     assert.equal(searches.find(search => search.bookId === 'quiet').automatic, true);
     await shot('voices');
+    await mode('cdn-token');
     await offer.getByRole('button', { name: /Add The Quiet City/ }).click();
     await offer.getByRole('button', { name: 'Open', exact: true }).click();
     await page.waitForURL(/#\/player\/recording-/);
@@ -291,6 +294,7 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     });
     assert.deepEqual(covers, [[200, true], [503, false], [503, false]], 'offline jackets stay within their account');
     await shot('offline');
+    assert.equal(deliveryLinkExposed, false, 'Only the server may use a TorBox delivery link');
     assert.deepEqual(errors, []);
     console.log('PASS downloaded recording and artwork after reload with the server stopped in ' + name);
   } catch (err) {

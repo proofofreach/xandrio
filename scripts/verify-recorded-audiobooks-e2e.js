@@ -18,7 +18,7 @@ const config = '/api/audiobooks/config';
 const search = '/api/audiobooks/search';
 const add = '/api/audiobooks/import';
 const credentials = { apiKey: 'only-a-test-torbox-key', manifestUrl: 'https://addon.example/private/manifest.json', autoSearch: true };
-const forbidden = /only-a-test|addon\.example\/private|topsecret|never-public|private body|cdn\.example|jackets\.example|a{40}|b{40}|d{40}|e{40}|auth_id/;
+const forbidden = /only-a-test|addon\.example\/private|topsecret|never-public|private body|cdn\.example|tb-cdn\.earth|jackets\.example|a{40}|b{40}|d{40}|e{40}|auth_id/;
 
 async function until(check, name) {
   for (let i = 0; i < 200; i++) {
@@ -330,7 +330,8 @@ async function main() {
     await mode('miss');
     await finish(await begin(otherSide.results[0].selection), 'failed');
     assert.doesNotMatch(await trace(), /createtorrent/);
-    for (const fault of ['changed', 'private', 'truncated', 'broken', 'hold', 'disconnect']) {
+    for (const fault of ['changed', 'private', 'truncated', 'broken', 'hold', 'disconnect',
+      'cdn-lookalike', 'cdn-encoded', 'cdn-path', 'cdn-port', 'cdn-duplicate', 'cdn-http', 'cdn-redirect']) {
       await mode('');
       const { selection } = (await look()).results[0];
       await mode(fault === 'disconnect' ? 'hold' : fault);
@@ -344,6 +345,13 @@ async function main() {
         else await json(`/api/download/${job.jobId}/cancel`, 'POST', {});
       }
       await finish(job, cancel ? 'cancelled' : 'failed');
+      if (fault.startsWith('cdn-')) {
+        const calls = (await trace()).slice(before);
+        assert.match(calls, /torrents\/requestdl/);
+        assert.doesNotMatch(calls, /LEAK|other\.example|UNEXPECTED/);
+        if (fault === 'cdn-redirect') assert.match(calls, /GET node\.region\.tb-cdn\.earth \/dld\//);
+        else assert.doesNotMatch(calls, /GET node\./);
+      }
       if (fault === 'disconnect') await json(config, 'PUT', credentials);
       if (fault === 'changed') {
         assert.doesNotMatch((await trace()).slice(before), /requestdl/);
@@ -356,9 +364,12 @@ async function main() {
 
     await mode('');
     await checkTransfer({ dir, mode, trace, look, begin, finish, until, json, request, headers });
+    await mode('cdn-token');
     const choice = (await look(undefined, true)).results[0];
     assert.equal((await request(choice.coverUrl)).status, 200);
+    const beforeToken = (await trace()).length;
     const recording = await finish(await begin(choice.selection));
+    assert.match((await trace()).slice(beforeToken), /GET node\.region\.tb-cdn\.earth \/dld\//);
     const storedCover = await request('/api/cover/' + recording + '?size=original');
     assert.deepEqual(Buffer.from(await storedCover.arrayBuffer()), await fs.readFile(path.join(root, 'public/icon-512.png')));
     const { book, chapters } = await json(`/api/book/${recording}?playback=1`);

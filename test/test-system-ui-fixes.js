@@ -258,11 +258,16 @@ async function main() {
       assert.strictEqual(closed, false);
       assert.strictEqual(after.open, true);
       assert.notStrictEqual(after.chevron, 'none', 'the chevron turns when open');
-      // The browser's accessibility tree reports the summary as expanded.
+      // Voice discovery can replace the summary between two CDP calls.
+      // Query its accessible state from the persistent player filter bar.
       const cdp = await browserContext.newCDPSession(page);
       const { root } = await cdp.send('DOM.getDocument');
-      const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#player-voice-filter-bar details.voice-more-disclosure > summary' });
-      const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+      const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#player-voice-filter-bar' });
+      const { nodes } = await cdp.send('Accessibility.queryAXTree', {
+        nodeId, role: 'DisclosureTriangle', accessibleName: 'More filters'
+      });
+      assert.strictEqual(nodes.length, 1, 'the player exposes one More filters disclosure');
+      assert.strictEqual(nodes[0].ignored, false);
       const expanded = nodes[0].properties?.find(property => property.name === 'expanded')?.value?.value;
       assert.strictEqual(expanded, true, 'summary exposes expanded state');
       await page.click('#player-voice-filter-bar .voice-more-filters [data-facet-group="gender"][data-facet-value="male"]');
