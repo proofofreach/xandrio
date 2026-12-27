@@ -178,7 +178,7 @@
   font-size: var(--text-footnote);
   font-weight: var(--weight-bold);
 }
-#search-view .search-language-filter #language-filter {
+#search-view .search-language-filter select {
   background-color: var(--surface);
   border-color: var(--border-strong);
 }

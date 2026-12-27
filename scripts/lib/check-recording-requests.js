@@ -43,6 +43,10 @@ module.exports = async function checkRequests({ dir, mode, look, json, trace, st
   const [job, again] = await Promise.all([submit(choice.selection), submit(duplicate.selection)]);
   assert.equal(job.jobId, again.jobId);
   await until(() => downloading(job), 'observed TorBox progress');
+  for (const checkSeeders of [true, true, false]) {
+    await json(config, 'PUT', { checkSeeders });
+    assert(await downloading(job), 'saving the metadata setting must preserve an active import');
+  }
   assert.equal((await status(job)).canCancel, true);
   assert.doesNotMatch((await trace()).slice(offset), /requestdl/);
   const pending = path.join(dir, 'audiobook-requests.json');

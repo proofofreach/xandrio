@@ -56,6 +56,9 @@ let handedOverQuery = '';
 let queryAwaitingSources = '';
 let searchFormat = 'all';
 let recordingsEnabled = false;
+let estimatesEnabled = false;
+let minimumFilter = null;
+let appliedLocally = false;
 let recordingItems = [];
 let recordingResults = null;
 let noEbookMatches = false;
@@ -175,6 +178,7 @@ function isMobileSearchLayout() {
 
 function setFilterPanelExpanded(expanded, options = {}) {
   if (!filterPanel || !filterToggle) return;
+  if (expanded) appliedLocally = false;
   const mobile = isMobileSearchLayout();
   filterPanel.hidden = !expanded;
   filterToggle.setAttribute('aria-expanded', String(expanded));
@@ -208,12 +212,22 @@ function setFilterPanelExpanded(expanded, options = {}) {
   }
 }
 
+function minimumSeeders() {
+  return estimatesEnabled && searchFormat !== 'ebook' ? Number(minimumFilter?.value || 0) : 0;
+}
+
+function changeMinimum() {
+  appliedLocally = deps.audiobooks?.refilter() || false;
+  updateFilterSummary();
+}
+
 function updateFilterSummary() {
   if (!filterCount) return;
   const languageCount = languageFilter?.value && languageFilter.value !== 'en' ? 1 : 0;
   const audio = recordingsEnabled && searchFormat !== 'ebook';
   const ids = searchFormat === 'audiobook' ? [] : configuredSourceIds();
-  const count = ids.length + Number(audio) + languageCount;
+  const minimum = minimumSeeders();
+  const count = ids.length + Number(audio) + languageCount + Number(minimum > 0);
   filterCount.textContent = String(count);
   filterToggle?.setAttribute('aria-label', `Language and sources, ${count} selected`);
   const summary = document.getElementById('search-filter-summary');
@@ -226,7 +240,7 @@ function updateFilterSummary() {
       if (status?.ok === false) return `${label} (${sourceIssueWords(status)})`;
       return label;
     });
-    if (audio) sources.unshift('Audiobooks');
+    if (audio) sources.unshift(minimum ? `Audiobooks (${minimum}+ seeders)` : 'Audiobooks');
     summary.textContent = [language, sources.length ? sources.join(', ') : 'No available sources'].join(' · ');
   }
 }
@@ -273,6 +287,7 @@ function updateSearchUrl() {
 // old response immediately so the URL, controls, and visible results never
 // claim to be the same search.
 function invalidateSubmittedSearch() {
+  appliedLocally = false;
   clearRenderedSearchResults();
   deps.audiobooks?.clearResults();
   if (downloadError) downloadError.style.display = 'none';
@@ -1730,6 +1745,7 @@ function handleDropZoneDrop(event) {
 function renderFormat() {
   const view = document.getElementById('search-view');
   document.getElementById('search-format').hidden = !recordingsEnabled;
+  document.getElementById('seeder-filter').hidden = !estimatesEnabled || searchFormat === 'ebook';
   view.classList.toggle('searching-audiobooks', searchFormat === 'audiobook');
   view.querySelectorAll('#search-format button').forEach(button => {
     const selected = button.dataset.format === searchFormat;
@@ -1757,6 +1773,8 @@ export function initSearch(options = {}) {
   recordingResults = document.getElementById('audiobook-results');
   downloadError = document.getElementById('download-error');
   languageFilter = document.getElementById('language-filter');
+  minimumFilter = document.getElementById('minimum-seeders');
+  minimumFilter.addEventListener('change', changeMinimum);
   uploadBtn = document.getElementById('upload-btn');
   dropZone = document.getElementById('book-drop-zone');
   fileInput = document.getElementById('file-input');
@@ -1774,14 +1792,22 @@ export function initSearch(options = {}) {
   searchSort = document.getElementById('search-sort');
   searchSortWrap = document.getElementById('search-sort-wrap');
   deps.audiobooks?.bindSearch({
+    minimumSeeders,
+    clearMinimum() {
+      minimumFilter.value = '0';
+      changeMinimum();
+      recordingResults.querySelector('.result-card-action:enabled')?.focus({ preventScroll: true });
+    },
     audiobooksOnly: () => searchFormat === 'audiobook',
     canSearchEbooks: () => configuredSourceIds().length > 0,
     searchEbooks() {
       setSearchFormat('ebook');
       void searchBooks();
     },
-    onConnection(enabled) {
+    onConnection(enabled, checkSeeders) {
       recordingsEnabled = enabled;
+      estimatesEnabled = enabled && checkSeeders;
+      if (!estimatesEnabled) minimumFilter.value = '0';
       if (!enabled) searchFormat = 'all';
       renderFormat();
     },
@@ -1837,7 +1863,8 @@ export function initSearch(options = {}) {
   filterScrim?.addEventListener('click', () => setFilterPanelExpanded(false, { restoreFocus: true }));
   filterCloseBtn?.addEventListener('click', () => setFilterPanelExpanded(false, { restoreFocus: true }));
   filterApplyBtn?.addEventListener('click', () => {
-    setFilterPanelExpanded(false);
+    setFilterPanelExpanded(false, { restoreFocus: appliedLocally });
+    if (appliedLocally) return;
     if (searchInput?.value.trim()) searchBooks();
     else searchInput?.focus();
   });
@@ -1881,6 +1908,7 @@ export function initSearch(options = {}) {
     updateSearchUrl();
   });
   sourceReset?.addEventListener('click', () => {
+    minimumFilter.value = '0';
     setSearchFormat('all');
     resetSourceShelf();
     invalidateSubmittedSearch();

@@ -11,7 +11,7 @@ const dynamicCopy = [
   '#settings-voice-hint', '#settings-identity-detail', '#app-version-status', '.provider-status-badge',
   '.settings-menu-value:not(#settings-voice-summary)', '.settings-badge', '.settings-status',
   '#audiobook-settings-hint', '#audiobook-catalog-hint', '#audiobook-feedback', '.edition-count',
-  '.recording-label', '.recording-hint', '.recording-error', '#audiobook-offer summary', '#player-narration-ready',
+  '.recording-label', '.recording-hint', '.recording-error', '.recording-seeders', '#audiobook-offer summary', '#player-narration-ready',
   '[data-import-label]', '[data-import-detail]',
   '.pl-card-title', '.pl-card-sub', '#chapter-trigger-ordinal', '#chapter-sheet-title',
   '#library-scope-label', '#library-title-text', '#library-count', '#search-results-count', '#search-filter-summary',
@@ -50,6 +50,8 @@ function translate(source) {
     .replace(/^Ebook versions \((\d+)\)$/, '电子书版本（$1）')
     .replace(/^Audiobook · Book (\d+)$/, '有声书 · 第 $1 部')
     .replace(/^Request (.+) audiobook$/, '请求下载有声书《$1》')
+    .replace(/^(\d+) seeders?$/, '$1 个做种者')
+    .replace(/^([^·]+) · Audiobooks \((\d+)\+ seeders\)(, |$)/, '$1 · 有声书（至少 $2 个做种者）$3')
     .replace(/^(<?\d+% · )?TorBox hasn’t found anyone sharing a complete copy yet\. We’ll keep checking\. /, '$1TorBox 尚未找到分享完整文件的用户。我们会继续检查。')
     .replace(/Cancel stops the library import\. Manage the download in TorBox\.$/, '取消仅停止导入书库。请在 TorBox 中管理下载。')
     .replace(/^([^·]+) · Audiobooks(, |$)/, '$1 · 有声书$2')

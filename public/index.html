@@ -13,14 +13,14 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Xandrio - Audiobook Library</title>
   <!-- ?v= values must match ASSET_VERSIONS in sw.js (single source of truth) -->
-  <link rel="stylesheet" href="style-v3.css?v=181">
+  <link rel="stylesheet" href="style-v3.css?v=182">
   <link rel="stylesheet" href="composition.css?v=58">
   <link rel="stylesheet" href="library-composition.css?v=58">
   <link rel="stylesheet" href="shell.css?v=55">
   <link rel="stylesheet" href="sheets.css?v=53">
   <link rel="stylesheet" href="settings.css?v=52">
   <link rel="stylesheet" href="player.css?v=52">
-  <link rel="stylesheet" href="find.css?v=56">
+  <link rel="stylesheet" href="find.css?v=57">
   <script src="/js/ios-focus-zoom.js?v=50" defer></script>
   <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=1">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
@@ -354,21 +354,36 @@
             <button type="button" data-format="audiobook" aria-pressed="false">Audiobooks</button>
             <button type="button" data-format="ebook" aria-pressed="false">Ebooks</button>
           </div>
-          <label class="search-language-filter">
-            <span>Language</span>
-            <select id="language-filter" name="book-language" aria-label="Book language" title="Book language">
-              <option value="en" selected>English</option>
-              <option value="de">Deutsch</option>
-              <option value="es">Español</option>
-              <option value="fr">Français</option>
-              <option value="it">Italiano</option>
-              <option value="pt">Português</option>
-              <option value="ru">Русский</option>
-              <option value="zh">中文</option>
-              <option value="ja">日本語</option>
-              <option value="all">Any Language</option>
-            </select>
-          </label>
+          <div class="search-book-options">
+            <label class="search-language-filter">
+              <span>Language</span>
+              <select id="language-filter" name="book-language" aria-label="Book language" title="Book language">
+                <option value="en" selected>English</option>
+                <option value="de">Deutsch</option>
+                <option value="es">Español</option>
+                <option value="fr">Français</option>
+                <option value="it">Italiano</option>
+                <option value="pt">Português</option>
+                <option value="ru">Русский</option>
+                <option value="zh">中文</option>
+                <option value="ja">日本語</option>
+                <option value="all">Any Language</option>
+              </select>
+            </label>
+            <label id="seeder-filter" class="search-language-filter" hidden>
+              <span>Minimum seeders</span>
+              <select id="minimum-seeders" aria-describedby="seeder-filter-note">
+                <option value="0">Any</option>
+                <option value="1">1+</option>
+                <option value="2">2+</option>
+                <option value="3">3+</option>
+                <option value="5">5+</option>
+                <option value="10">10+</option>
+                <option value="20">20+</option>
+              </select>
+            </label>
+            <span id="seeder-filter-note" class="sr-only">Ready audiobooks always appear. Any includes recordings with an unknown seeder count.</span>
+          </div>
 
           <fieldset class="search-source-shelf">
             <legend class="sr-only">Search sources</legend>
@@ -678,6 +693,13 @@
                       </select>
                     </label>
                     <p id="audiobook-catalog-hint" class="settings-hint"></p>
+                    <label id="audiobook-seeders-row" class="settings-row settings-row-switch" hidden>
+                      <span class="settings-label">
+                        <span class="settings-label-text">Check audiobook seeders</span>
+                        <span class="settings-label-hint">Manual searches share public AudioBookBay release IDs and this server’s IP with three trackers. Counts are estimates. Only TorBox downloads from peers.</span>
+                      </span>
+                      <input id="audiobook-check-seeders" type="checkbox" class="switch" role="switch">
+                    </label>
                     <label id="audiobook-custom-row" class="settings-row settings-row-switch" hidden>
                       <span class="settings-label"><span class="settings-label-text">Include a custom catalog</span></span>
                       <input id="audiobook-use-custom" type="checkbox" class="switch" role="switch">
@@ -1846,6 +1868,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=50"></script>
-  <script type="module" src="app.js?v=252"></script>
+  <script type="module" src="app.js?v=253"></script>
 </body>
 </html>

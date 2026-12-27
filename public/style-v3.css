@@ -881,6 +881,11 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
   padding-top: 10px;
 }
 .search-filter-panel[hidden] { display: none; }
+.search-book-options {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
 .search-language-filter {
   display: grid;
   gap: 0;
@@ -894,8 +899,10 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
   min-height: 24px;
   margin-bottom: 5px;
 }
-.search-language-filter #language-filter {
+.search-language-filter select {
   width: 100%;
+  min-width: 0;
+  min-height: var(--touch-min);
   padding: 10px 32px 10px 12px;
   background-color: var(--surface-inset);
   border: 1px solid var(--border);
@@ -904,7 +911,7 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
   font-family: var(--font);
   cursor: pointer;
 }
-.search-language-filter #language-filter:focus { border-color: var(--accent); }
+.search-language-filter select:focus { border-color: var(--accent); }
 
 .search-source-shelf {
   position: relative;
@@ -1909,6 +1916,7 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
 /* Recorded audiobooks */
 #audiobook-settings[hidden], #audiobook-manifest-field[hidden], #audiobook-clear[hidden],
 #search-format[hidden], #audiobook-custom-row[hidden], #audiobook-results[hidden],
+#audiobook-seeders-row[hidden], #seeder-filter[hidden],
 #search-view.searching-audiobooks .search-source-shelf,
 #voice-sheet :is(#player-voice-filter-bar, #player-voice-list)[hidden] { display: none; }
 #audiobook-connection summary {
@@ -1947,6 +1955,7 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
   font-weight: var(--weight-semibold);
 }
 #audiobook-feedback:empty { display: none; }
+.recording-seeders:not(:empty)::before { content: ' · '; white-space: pre; }
 #search-format {
   width: 100%;
   grid-column: 1 / -1;
@@ -4741,6 +4750,10 @@ body.has-mini-player #stats-view { padding-bottom: calc(80px + var(--safe-bottom
 
   .search-language-filter {
     width: 100%;
+  }
+
+  .search-book-options:has(#seeder-filter:not([hidden])) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .search-source-controls {
