@@ -25,7 +25,7 @@ module.exports = async function checkRequests({ dir, mode, look, json, trace, st
   assert(first.requests.every(x => x.author === 'Jack Kerouac' && x.selection && x.coverUrl &&
     !x.recommended && !x.bytes && !x.format && !x.fileCount));
   assert(first.requests.some(x => x.title === 'The Dharma Bums'));
-  assert.doesNotMatch(JSON.stringify(first), /00000000.{32}|road-\d|magnet:/);
+  assert.doesNotMatch(JSON.stringify(first), /00000000.{32}|road-\d|magnet:|announce|abss|first\.example/);
   const choice = first.requests.find(x => x.title === 'Big Sur');
   const previous = await trace();
   const warm = await look(query);
@@ -39,7 +39,7 @@ module.exports = async function checkRequests({ dir, mode, look, json, trace, st
   await json(add, 'POST', { selection: choice.selection, confirmRequest: true }, 409, { ...headers, 'X-Xandrio-User-Id': 'elsewhere' });
   await json(add, 'POST', { hash: 'a'.repeat(40), confirmRequest: true }, 409);
   const duplicate = warm.requests.find(x => x.title === 'Big Sur');
-  assert.doesNotMatch((await trace()).slice(offset), /createtorrent|requestdl|myitem/);
+  assert.doesNotMatch((await trace()).slice(offset), /createtorrent|requestdl|myitem|audiobookbay\.lu/);
   const [job, again] = await Promise.all([submit(choice.selection), submit(duplicate.selection)]);
   assert.equal(job.jobId, again.jobId);
   await until(() => downloading(job), 'observed TorBox progress');
@@ -47,7 +47,7 @@ module.exports = async function checkRequests({ dir, mode, look, json, trace, st
   assert.doesNotMatch((await trace()).slice(offset), /requestdl/);
   const pending = path.join(dir, 'audiobook-requests.json');
   assert.equal((await fs.stat(pending)).mode & 0o077, 0);
-  assert.doesNotMatch(await fs.readFile(pending, 'utf8'), /only-a-test|https:|topsecret/);
+  assert.doesNotMatch(await fs.readFile(pending, 'utf8'), /only-a-test|https:|topsecret|announce|abss|\.example/);
   await start();
   const resumed = await until(async () => (await json('/api/imports')).jobs.find(j => j.status === 'running' &&
     j.title.includes('Big Sur') && j.detail.includes('34%')), 'resume a confirmed request after restart');
@@ -63,6 +63,7 @@ module.exports = async function checkRequests({ dir, mode, look, json, trace, st
   const calls = (await trace()).slice(offset);
   assert.equal(calls.match(/torrents\/createtorrent/g)?.length, 1);
   assert.equal(calls.match(/requested Big Sur/g)?.length, 1);
+  assert.equal(calls.match(/GET audiobookbay\.lu/g)?.length, 1);
   assert.equal(calls.match(/torrents\/requestdl/g)?.length, 1);
   await json('/api/book/' + id, 'DELETE');
   console.log('PASS selectable uncached books, bounded author pagination, explicit consent and one verified import across restart');
@@ -92,6 +93,46 @@ module.exports = async function checkRequests({ dir, mode, look, json, trace, st
   await start();
   assert.equal((await json('/api/imports')).jobs.filter(j => j.status === 'running').length, 0);
   assert.doesNotMatch((await trace()).slice(before), /requestdl|controltorrent/);
+  for (const scenario of ['request-wrong-page', 'request-listing-outage', 'request-offsite', 'request-redirect']) {
+    await mode(scenario);
+    const confirmed = await submit(await find());
+    const imported = await finish(confirmed);
+    await json('/api/book/' + imported, 'DELETE');
+  }
+  const stalledStart = (await trace()).length;
+  await mode('request-peers');
+  const stalled = await submit(await find());
+  await until(async () => (await status(stalled)).label === 'Looking for sources on TorBox', 'waiting on metadata');
+  const record = JSON.parse(await fs.readFile(pending, 'utf8'));
+  record[stalled.jobId].started -= 90_000;
+  await fs.writeFile(pending, JSON.stringify(record));
+  await start();
+  await until(async () => (await trace()).slice(stalledStart).includes('asked for peers'), 'one peer refresh for a confirmed request');
+  await start();
+  await until(async () => (await status(stalled)).label === 'Looking for sources on TorBox', 'recover the waiting transfer');
+  await mode('request-stalled');
+  await until(async () => (await status(stalled)).label === 'Waiting for someone to share', 'stalled download');
+  assert.match((await status(stalled)).detail, /nobody|sharing/i);
+  await json('/api/download/' + stalled.jobId + '/cancel', 'POST');
+  await finish(stalled, 'cancelled');
+  const stalledTrace = (await trace()).slice(stalledStart);
+  assert.equal(stalledTrace.match(/asked for peers/g)?.length, 1);
+  assert.equal(stalledTrace.match(/createtorrent/g)?.length, 1);
+  assert.doesNotMatch(stalledTrace, /requestdl/);
+  await mode('request-duplicate-peers');
+  const existing = await submit(await find());
+  await until(async () => (await status(existing)).label === 'Looking for sources on TorBox', 'existing item');
+  const previousRequest = JSON.parse(await fs.readFile(pending, 'utf8'));
+  assert.equal(previousRequest[existing.jobId].refreshPeers, false);
+  previousRequest[existing.jobId].started -= 120000;
+  await fs.writeFile(pending, JSON.stringify(previousRequest));
+  const duplicateStart = (await trace()).length;
+  await start();
+  await until(async () => (await status(existing)).label === 'Looking for sources on TorBox', 'resume existing item');
+  await mode('request-done');
+  const reusedId = await finish(existing);
+  assert.doesNotMatch((await trace()).slice(duplicateStart), /createtorrent|controltorrent/);
+  await json('/api/book/' + reusedId, 'DELETE');
   for (const scenario of ['request-duplicate', 'request-lost', 'request-missing']) {
     await mode(scenario);
     const attempt = (await trace()).length;

@@ -29,7 +29,7 @@ Xandrio recommends strong title and author matches with no known language confli
 ## Request a recording
 
 1. Choose **Request** beside one book. Check the title and author, then confirm. The [TorBox request](https://api-docs.torbox.app/operations/create_torrent) can use a download slot. If nobody is sharing the recording, it may never finish.
-2. Keep reading or close the app. Xandrio shows a percentage when TorBox reports progress. Once the download finishes, Xandrio checks the chosen release, title and audio files before adding it to the shared library. Choose **Open** when it’s ready.
+2. Keep reading or close the app. **Waiting for someone to share** means TorBox has found no complete source yet. The book row shows a percentage when TorBox reports progress. The import activity also shows the transfer speed when available. Once the download finishes, Xandrio checks the chosen release, title and audio files before adding it to the shared library. Choose **Open** when it’s ready.
 3. **Cancel** stops the library import. Manage or remove the remote download in TorBox. Xandrio checks for up to seven days and can track up to twelve pending requests at a time. Search again if a download finishes later.
 
 ## When a recording is missing
@@ -42,6 +42,10 @@ Xandrio recommends strong title and author matches with no known language confli
 ## How imports work
 
 [Account search](https://api-docs.torbox.app/operations/search_downloads) covers ready TorBox torrents, Usenet items and web downloads. An optional [Stremio add-on](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md) must expose a searchable `audiobook` catalog and [streams](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/stream.md) with torrent `infoHash` values. Movie-only add-ons and direct playback URLs do not work. Xandrio checks the hashes and file lists through the [TorBox API](https://api-docs.torbox.app/docs/torrents). Searches never add items to your account.
+
+**Request** can include up to 16 public tracker addresses for the selected release. After confirmation, Xandrio checks the add-on’s tracker hints and may read the matching AudioBookBay listing. It uses tracker addresses from that page only when the release hash matches. A missing or slow listing does not block the request. TorBox contacts the trackers. They help locate people sharing the recording and cannot guarantee a download.
+
+For a new transfer with no peers, seeds or downloaded bytes after 90 seconds, Xandrio may ask TorBox to [look for peers again](https://api-docs.torbox.app/operations/control_torrent) once. It records this attempt before sending it, including across restarts. It never resubmits the download automatically. A moving transfer normally gets a status check at least every eight seconds, and about every two seconds near completion. Idle transfers back off to conserve API calls. Heavy concurrent use and [provider limits](https://api-docs.torbox.app/docs/rate-limits) can slow polling.
 
 **Add** rechecks the selected files. For catalog results it asks TorBox to add the torrent only if still cached, with seeding disabled. An existing account download is reused. TorBox plan limits and transfer usage can apply. Cancelling stops the local import. It does not remove a download already added to TorBox. If availability or the file list changed, search again.
 
@@ -66,3 +70,5 @@ Turn off automatic checks to search manually, select **My TorBox downloads only*
 `npm run verify:recordings` runs an isolated Xandrio instance with simulated provider responses, real FFmpeg media processing and Chromium playback. It stops the server and reloads the player to verify that the recording and artwork work offline. Use `RECORDINGS_BROWSER=webkit npm run verify:recordings` for WebKit. Install the corresponding Playwright browser first. No TorBox key is required.
 
 `npm run benchmark:recordings` measures three runs of first result, first cover and completion for a fresh search, a repeat and a search with one 4.8-second detail delay. It also measures Add through the first playback bytes of a one-hour, twelve-chapter M4B. The benchmark uses real app routes and media tools with simulated sources and a 2 MiB/s limit per connection. Times are in milliseconds. A shared bandwidth limit, a server without range support or a slower provider can change the results.
+
+`node scripts/verify-recorded-audiobooks-e2e.js --benchmark-request` simulates a confirmed request with a 145-second provider wait. It measures how long Xandrio takes to start retrieval and serve the first playable bytes after the provider finishes. It also counts provider checks and verifies that the app submitted the request once.
