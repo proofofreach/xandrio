@@ -391,7 +391,10 @@ async function reply(url, { headers, method, body, signal }) {
 }
 // Exercise the production dispatcher selection and DNS pin. Only replace the
 // last hop, so a rejected hostname can never reach even the simulated server.
+const trackerDNS = require('./recorded-trackers.cjs')({ trace, mode: () => fs.readFileSync(path.join(dir, 'mode'), 'utf8') });
 const lookupImpl = async hostname => {
+  const pinned = trackerDNS(hostname);
+  if (pinned) return pinned;
   const records = [{ family: 4, address: '1.1.1.1' }];
   if (hostname === 'mixed.example') records.push({ family: 4, address: '127.0.0.1' });
   return records;

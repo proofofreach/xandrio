@@ -11,8 +11,9 @@ Search shows the recording's jacket when available. If the catalog has no usable
 1. Open **Settings → Book sources**. Review the operator notice and enable **Sources with unverified rights status** only if appropriate for your instance. That switch also permits other unverified providers.
 2. Expand **Recorded audiobooks → TorBox**. Enter your TorBox API key. **All sources** checks account downloads and the community AudioBookBay add-on. Turn on **Include a custom catalog** to add one more. To exclude AudioBookBay, choose **My TorBox downloads only** or **My downloads and a custom catalog**. Existing connections keep their current sources.
 3. For a custom catalog, enter a trusted add-on's manifest URL. Use a public domain on HTTPS port 443 with a direct path ending in `/manifest.json`. A `stremio://` link also works. Xandrio rejects IP addresses, private DNS results and redirects. Keep the TorBox key out of the URL.
-4. Choose whether to **Check when I open a book**. This instance-wide setting is off by default. When on, opening an ebook as an admin can send its title to the selected sources. Xandrio checks the local library first. It never searches the whole shelf in the background.
-5. Select **Connect TorBox**. Xandrio verifies the account and any selected manifest. To change just one setting, leave stored credentials blank and select **Save changes**.
+4. With **All sources** selected, you can enable **Check audiobook seeders**. This is off by default. Manual searches then share public AudioBookBay release IDs and the server’s IP address with three [public trackers](PRIVACY.md#outbound-services).
+5. Choose whether to **Check when I open a book**. This instance-wide setting is off by default. When on, opening an ebook as an admin can send its title to the selected sources. Xandrio checks the local library first. It never searches the whole shelf in the background.
+6. Select **Connect TorBox**. Xandrio verifies the account and any selected manifest. To change just one setting, leave stored credentials blank and select **Save changes**.
 
 Search and import require an admin. Everyone with library access can play an imported recording. Only add audio you have permission to store and share with those listeners. A cache hit says nothing about rights.
 
@@ -25,6 +26,15 @@ Search and import require an admin. Everyone with library access can play an imp
 Xandrio recommends strong title and author matches with no known language conflict. A title-only result can appear as **Possible match**. Incomplete or misleading metadata can hide a recording or identify it incorrectly. The app cannot verify the speaker or whether every word is present. Check the release before adding it. If no recording is available, the ebook and its chosen TTS voice continue to work.
 
 **Search never starts a download.** You can choose **Add** or **Request** while the other sources keep searching. Repeating a successful search within 90 seconds can reuse the results. An exact title from a recent author search can appear while the full title search runs. **Search again** checks the sources afresh.
+
+## Choose a recording
+
+Ready recordings appear first. They need no seeders. For books that need a request, a seeder is someone reporting a complete copy. When enabled, seeder estimates appear beside the source as they arrive. Among equally relevant requests, books with more reported seeders appear first.
+
+- **0 seeders** means the trackers that answered saw no complete copies. **Seeders unknown** means no usable count came back. Neither rules out a successful request. A positive count cannot guarantee that TorBox will connect.
+- In **Add books → Language and sources**, set **Minimum seeders** to **1+** to see requests with at least one reported seeder. Higher minimums narrow the list further. **Any** includes all requests, even ones without counts. **Show all recordings** clears the minimum without another search. Ready books and existing transfers stay visible.
+
+Xandrio asks for aggregate counts using [UDP tracker scrapes](https://www.bittorrent.org/beps/bep_0015.html). It uses the highest reported count for each release because the same seeder can appear on several trackers. The server never announces itself, asks for peer addresses, or downloads audio from peers. Automatic checks on book open and releases from custom catalogs skip this lookup.
 
 ## Request a recording
 

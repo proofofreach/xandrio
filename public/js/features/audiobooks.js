@@ -15,6 +15,7 @@ function connectionSettings(save) {
   const includeCustom = el('audiobook-use-custom');
   const manifest = el('audiobook-manifest');
   const auto = el('audiobook-auto');
+  const seeders = el('audiobook-check-seeders');
   const clear = el('audiobook-clear');
   const submit = el('audiobook-save');
   const feedback = el('audiobook-feedback');
@@ -24,6 +25,7 @@ function connectionSettings(save) {
     const custom = catalog.value === 'custom' || (all && includeCustom.checked);
     const saved = settings?.customConfigured;
     el('audiobook-custom-row').hidden = !all;
+    el('audiobook-seeders-row').hidden = !all;
     el('audiobook-manifest-field').hidden = !custom;
     manifest.required = custom && !saved;
     manifest.placeholder = saved ? stored : 'https://…/manifest.json';
@@ -49,16 +51,17 @@ function connectionSettings(save) {
     catalog.value = !configured || next.catalog === 'audiobookbay' ? 'all' : next.catalog;
     includeCustom.checked = next.customConfigured;
     auto.checked = next.autoSearch;
+    seeders.checked = next.checkSeeders;
     key.required = !configured;
     key.placeholder = configured ? stored : '';
     submit.textContent = configured ? 'Save changes' : 'Connect TorBox';
     clear.hidden = !configured;
-    for (const input of [key, catalog, includeCustom, auto, manifest, submit]) input.disabled = !allowed;
+    for (const input of [key, catalog, includeCustom, auto, seeders, manifest, submit]) input.disabled = !allowed;
     showCatalog();
   }
   async function change(remove) {
     if (form.hasAttribute('aria-busy')) return;
-    const body = { catalog: catalog.value, autoSearch: auto.checked };
+    const body = { catalog: catalog.value, autoSearch: auto.checked, checkSeeders: seeders.checked };
     if (key.value.trim()) body.apiKey = key.value.trim();
     if (catalog.value === 'all' && !includeCustom.checked) body.manifestUrl = '';
     else if (catalog.value !== 'none' && manifest.value.trim()) body.manifestUrl = manifest.value.trim();
@@ -161,6 +164,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
   let searchVersion = 0, searchView;
   const offer = el('audiobook-offer');
   const results = el('audiobook-results');
+  const rows = new Map();
   const renderSettings = connectionSettings(async (method, body) => {
     const version = revision;
     const next = await apiSend(method, configPath, body, { timeoutMs: 22000 });
@@ -175,7 +179,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     renderSettings(config);
     suggestion?.controller.abort();
     suggestion = null;
-    searchView?.onConnection(Boolean(config?.enabled));
+    searchView?.onConnection(Boolean(config?.enabled), Boolean(config?.checkSeeders));
     renderOffer();
   }
 
@@ -194,6 +198,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     searchVersion++;
     query?.controller.abort();
     query = null;
+    rows.clear();
     results.replaceChildren();
     results.hidden = true;
     searchView?.onResults([]);
@@ -224,9 +229,10 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     const matches = item => !language || language === 'all' || !item.language || item.language === language;
     const accept = frame => {
       if (signal.aborted) return;
-      const items = [...(frame.results || []), ...(frame.requests || []).map(item => ({ ...item, needsRequest: true }))].filter(matches);
+      const all = [...(frame.results || []), ...(frame.requests || []).map(item => ({ ...item, needsRequest: true }))].filter(matches);
+      const items = forBook ? all : filtered(all);
       const unchanged = items.length && JSON.stringify(items) === JSON.stringify(state.results);
-      Object.assign(state, frame, { results: items, pending: Boolean(frame.partial) });
+      Object.assign(state, frame, { all, results: items, pending: Boolean(frame.partial) });
       if (!state.pending || !unchanged) render(unchanged);
     };
     try {
@@ -240,6 +246,23 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       state.pending = false;
       if (!signal.aborted) render(Boolean(state.results?.length));
     }
+  }
+
+  function filtered(items) {
+    const minimum = searchView?.minimumSeeders();
+    if (!minimum) return items;
+    return items.filter(item => {
+      if (!item.needsRequest || item.seeders >= minimum) return true;
+      const job = latestImport(item.selection);
+      return job && job.status !== 'failed' && job.status !== 'cancelled';
+    });
+  }
+
+  function refilter() {
+    if (!query?.all) return false;
+    query.results = filtered(query.all);
+    renderResults();
+    return true;
   }
 
   function currentSuggestion() {
@@ -262,6 +285,21 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
   }
 
   function row(item, picker) {
+    // A count can change the order. Keep each button and loaded jacket
+    // attached to its selection, never to its position in the list.
+    const key = item.recordingId || item.selection;
+    const signature = JSON.stringify({ ...item, seeders: undefined });
+    const cached = !picker && rows.get(key);
+    const result = cached?.signature === signature ? cached.result : makeRow(item, picker);
+    if (!picker) rows.set(key, { signature, result });
+    const count = result.querySelector('.recording-seeders');
+    if (count) count.textContent = item.seeders === undefined ? '' : item.seeders === null
+      ? 'Seeders unknown' : item.seeders + (item.seeders === 1 ? ' seeder' : ' seeders');
+    updateAction(result, item, picker);
+    return result;
+  }
+
+  function makeRow(item, picker) {
     const row = picker ? text('div', '', 'recording-result') : text('article', '', 'recording-result result-card');
     const copy = text('div', '', picker ? 'recording-copy' : 'result-card-copy');
     if (picker) {
@@ -274,9 +312,10 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       if (item.author) copy.append(text('p', item.author, 'result-card-author'));
     }
     if (item.narrator) copy.append(text('p', 'Read by ' + item.narrator, 'recording-label'));
-    copy.append(text('p', details(item), picker ? 'num' : 'result-card-edition-meta'));
+    const meta = text('p', details(item), picker ? 'num' : 'result-card-edition-meta');
+    if (item.needsRequest) meta.append(text('span', '', 'recording-seeders'));
+    copy.append(meta);
     row.append(copy);
-    updateAction(row, item, picker);
     return row;
   }
 
@@ -310,6 +349,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
 
   function present(container, state, picker, keepRows = false) {
     const items = state.results || [];
+    const hidden = !picker && state.all?.length > items.length;
     if (items.length) {
       if (!keepRows) container.append(row(items[0], picker));
       let rest = container;
@@ -328,6 +368,8 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
             : 'Add saves a copy to the shared library.';
         container.append(text('p', note, 'recording-hint'));
       }
+    } else if (hidden && !state.pending) {
+      container.append(text('p', 'No recordings meet this minimum.', 'recording-hint'));
     } else if (!state.pending && !state.error && !state.warnings?.length && (picker || searchView.audiobooksOnly())) {
       container.append(text('p', 'No audiobook found.', 'recording-hint'));
       if (!picker && searchView.canSearchEbooks()) container.append(button('Search ebooks', searchView.searchEbooks));
@@ -336,6 +378,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       container.append(text('p', 'Checking for recorded audiobooks…', 'recording-hint'));
       return;
     }
+    if (hidden) container.append(button('Show all recordings', searchView.clearMinimum));
     const warning = state.error || (state.warnings?.length > 1
       ? 'Couldn’t check all audiobook sources.' : state.warnings?.[0]);
     if (warning) container.append(text('p', warning, 'recording-hint'));
@@ -354,11 +397,18 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       present(results, query, false, true);
       return;
     }
+    const active = document.activeElement;
+    const anchored = results.contains(active) && active.classList.contains('result-card-action');
+    const top = anchored && active.getBoundingClientRect().top;
     searchView?.onResults(query?.results || [], () => {
       results.replaceChildren();
       if (query) present(results, query, false);
       results.hidden = !results.childElementCount;
     });
+    if (anchored && active.isConnected && !active.disabled) {
+      active.focus({ preventScroll: true });
+      window.scrollBy(0, active.getBoundingClientRect().top - top);
+    }
   }
 
   function renderOffer() {
@@ -441,7 +491,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
   });
   return {
     bindSearch(view) { searchView = view; },
-    search,
+    search, refilter,
     clearResults, recommended,
     openPicker(switchEdition) {
       closePicker = switchEdition;

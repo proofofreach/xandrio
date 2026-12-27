@@ -263,6 +263,10 @@ async function main() {
       dir, mode, look, json, trace, start, finish, until, policy, credentials, headers
     });
     if (process.argv.includes('--requests-only')) return await checkRequests();
+    const checkSeeders = () => require('./lib/check-recording-seeders')({
+      mode, json, look, request, headers, trace, credentials, until
+    });
+    if (process.argv.includes('--seeders-only')) return await checkSeeders();
     for (const manifestUrl of [
       `https://addon.example/${credentials.apiKey}/manifest.json`,
       'http://addon.example/manifest.json', 'https://127.0.0.1/manifest.json',
@@ -573,6 +577,7 @@ async function main() {
     await json(config, 'PUT', credentials);
     await checkSeries({ mode, trace, look, finish, json, request, headers, dir });
     await json(config, 'DELETE');
+    await checkSeeders();
     await checkRequests();
     // Add the recording independently in the account-only mode. Check
     // automatic pairing, no duplicate fetch, then delete the ebook first.
