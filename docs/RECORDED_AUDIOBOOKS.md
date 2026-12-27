@@ -28,9 +28,8 @@ You can choose **Add** as soon as a recording appears. The other sources keep se
 
 ## When a recording is missing
 
-- **Not cached on TorBox** means the catalog found a release, but TorBox has no ready copy. A search never queues a download.
-- **Availability unknown** means the add-on did not supply a usable hash or the check could not finish. **Search again** retries recording sources while keeping ebook results available.
-- **No compatible audio files** means the cached item failed the file or edition checks. Unavailable entries have no Add button.
+- Search shows only recordings you can add or open. It skips unconfirmed listings, cache misses, incompatible audio and ambiguous editions. A search never queues a download.
+- If an availability check fails, **Search again** rechecks recordings and leaves your ebook results in place. After an audiobook-only search with no matches, **Search ebooks** uses the same words and language with your selected ebook sources.
 - Search checks up to ten matching titles per catalog and up to fifty distinct hashes from each. Exact author or title matches get priority. Searching by a particular title can uncover a release omitted from a broad author search.
 
 ## How imports work
@@ -43,7 +42,9 @@ Xandrio can fetch up to four small tracks at once. For files of at least 16 MiB,
 
 The server needs `ffprobe` and `ffmpeg` with the MP3 encoder. It accepts unprotected MP3, M4A and M4B files. Xandrio keeps MP3 and ordinary mono or stereo AAC-LC audio intact. It checks the AAC audio and puts the original packets into seekable M4A chapters. ALAC and other supported AAC profiles use an MP3 compatibility copy. Continuous streaming and compact offline downloads have their own encoding steps. Embedded chapter starts and natural track order are preserved. Long files without chapter markers are split for seeking.
 
-Ambiguous sets, archives, unsupported formats and releases labeled as samples, abridgments or synthetic readings are filtered out. Limits are 512 tracks or chapters, 60 hours, and 2 GiB each for input and stored audio. Leave enough space for the source files and processed audio during import.
+Some complete series have a named author and a separate, numbered M4B for each book. Xandrio can show these books individually and group explicitly numbered parts of the same book. For a catalog set, confirm **Add book** to save the set to TorBox. Xandrio transfers only the selected book to the shared library. A set already in your TorBox account needs no second addition.
+
+Ambiguous sets, archives, unsupported formats and releases labeled as samples, abridgments or synthetic readings are filtered out. Per-book limits are 512 tracks or chapters, 60 hours, and 2 GiB each for input and stored audio. Leave enough space for the source files and processed audio during import.
 
 ## Storage and removal
 

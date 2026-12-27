@@ -1,4 +1,5 @@
 import { apiGet, apiSend, getCurrentUser } from '../api.js';
+import { confirmSheet } from '../ui/confirm.js';
 import { beginImport, latestImport, dismissImportedBook } from './import-activity.js';
 
 const configPath = '/api/audiobooks/config';
@@ -126,9 +127,18 @@ function recordingCover() {
 }
 
 async function addRecording(item) {
+  const body = { selection: item.selection };
+  if (item.volume && item.source === 'stremio') {
+    body.confirmSet = await confirmSheet({
+      title: item.title,
+      message: 'TorBox saves the full set to your account. Only this book goes into the shared library.',
+      confirmLabel: 'Add book', danger: false
+    });
+    if (!body.confirmSet) return;
+  }
   const activity = beginImport({ title: item.title, hash: item.selection });
   try {
-    const { jobId } = await apiSend('POST', '/api/audiobooks/import', { selection: item.selection }, { timeoutMs: 20000 });
+    const { jobId } = await apiSend('POST', '/api/audiobooks/import', body, { timeoutMs: 20000 });
     activity.attach(jobId);
   } catch (error) {
     activity.fail({ error: error.message });
@@ -208,8 +218,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       if (signal.aborted) return;
       const items = (frame.results || []).filter(matches);
       const unchanged = items.length && JSON.stringify(items) === JSON.stringify(state.results);
-      Object.assign(state, frame, { results: items, unavailable: (frame.unavailable || []).filter(matches),
-        pending: Boolean(frame.partial) });
+      Object.assign(state, frame, { results: items, pending: Boolean(frame.partial) });
       if (!state.pending || !unchanged) render(unchanged);
     };
     try {
@@ -255,8 +264,8 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       if (!item.recommended || !item.narrator) copy.append(text('span', item.name));
     } else {
       row.append(recordingCover());
-      copy.append(text('p', 'Audiobook', 'result-best-match recording-label'));
-      copy.append(text('h3', item.title, 'result-card-title'));
+      copy.append(text('p', item.volume ? 'Audiobook · Book ' + item.volume : 'Audiobook', 'result-best-match recording-label'));
+      copy.append(text('h3', item.title, item.volume ? 'result-card-title series-title' : 'result-card-title'));
       if (item.author) copy.append(text('p', item.author, 'result-card-author'));
     }
     if (item.narrator) copy.append(text('p', 'Read by ' + item.narrator, 'recording-label'));
@@ -273,7 +282,6 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
 
   function present(container, state, picker, keepRows = false) {
     const items = state.results || [];
-    const unavailable = state.unavailable || [];
     if (items.length) {
       if (!keepRows) container.append(row(items[0], picker));
       let rest = container;
@@ -292,35 +300,19 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
             : 'Add saves a copy to the shared library.';
         container.append(text('p', note, 'recording-hint'));
       }
-    } else if (!state.pending && !state.error && !state.warnings?.length && !unavailable.length) {
-      container.append(text('p', 'No playable recording found.', 'recording-hint'));
+    } else if (!state.pending && !state.error && !state.warnings?.length && (picker || searchView.audiobooksOnly())) {
+      container.append(text('p', 'No audiobook found.', 'recording-hint'));
+      if (!picker && searchView.canSearchEbooks()) container.append(button('Search ebooks', searchView.searchEbooks));
     }
     if (state.pending) {
       container.append(text('p', 'Checking for recorded audiobooks…', 'recording-hint'));
       return;
     }
-    if (unavailable.length) {
-      const group = document.createElement('details');
-      group.className = 'recording-unavailable';
-      group.open = !items.length && unavailable.length <= 3;
-      const label = unavailable.every(item => item.reason === 'uncached') ? 'Not cached on TorBox' : 'Unavailable recordings';
-      group.append(text('summary', `${label} (${unavailable.length})`, 'recording-label'));
-      const list = document.createElement('ul');
-      for (const item of unavailable) {
-        const reason = item.reason === 'uncached' ? 'Not cached on TorBox'
-          : item.reason === 'unsupported' ? 'No compatible audio files' : 'Availability unknown';
-        const entry = text('li', [item.title, item.author].filter(Boolean).join(' · '));
-        entry.append(text('span', reason, 'recording-label'));
-        list.append(entry);
-      }
-      group.append(list);
-      container.append(group);
-    }
-    for (const warning of state.error ? [state.error] : state.warnings || []) {
-      container.append(text('p', warning, 'recording-hint'));
-    }
+    const warning = state.error || (state.warnings?.length > 1
+      ? 'Couldn’t check all audiobook sources.' : state.warnings?.[0]);
+    if (warning) container.append(text('p', warning, 'recording-hint'));
     const failedImport = items.some(item => latestImport(item.selection)?.status === 'failed');
-    if (state.error || state.warnings?.length || (picker && !items.length) || failedImport) {
+    if (warning || (picker && !items.length) || failedImport) {
       container.append(button('Search again', () => picker ? lookup({ bookId: state.bookId }, null, true)
         : search(state.query, state.language, true)));
     }
@@ -336,8 +328,8 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     }
     searchView?.onResults(query?.results || [], () => {
       results.replaceChildren();
-      results.hidden = !query;
       if (query) present(results, query, false);
+      results.hidden = !results.childElementCount;
     });
   }
 

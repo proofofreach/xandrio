@@ -58,6 +58,7 @@ let searchFormat = 'all';
 let recordingsEnabled = false;
 let recordingItems = [];
 let recordingResults = null;
+let noEbookMatches = false;
 const pairedWorks = new Set();
 // The rest of a progressive response never arrived.
 let searchCutShort = false;
@@ -326,6 +327,7 @@ function hydrateSearchWorkspaceFromUrl() {
 }
 
 function clearRenderedSearchResults() {
+  noEbookMatches = false;
   searchRequestVersion += 1;
   activeSearchRequest?.controller.abort();
   activeSearchRequest = null;
@@ -1197,6 +1199,15 @@ function presentSearchWorks(data, { reconcile = false } = {}) {
   if (!reconcile && isMobileSearchLayout()) setFilterPanelExpanded(false);
 }
 
+function renderEmptySearch() {
+  if (!noEbookMatches) return;
+  if (recordingResults && !recordingResults.hidden) {
+    searchResults.replaceChildren();
+    return;
+  }
+  renderSearchState({ icon: SEARCH_ICON, title: 'No results found', message: 'Try a different title, author, or spelling.', empty: true });
+}
+
 async function searchBooks({ fromLink = false } = {}) {
   const query = searchInput.value.trim();
   if (!query) return;
@@ -1210,6 +1221,7 @@ async function searchBooks({ fromLink = false } = {}) {
   }
   const requestKey = JSON.stringify({ query, language: selectedLanguage, sources, searchFormat });
   if (activeSearchRequest?.key === requestKey) return;
+  noEbookMatches = false;
   // Links from earlier releases can contain an ebook query and sources.
   // Only a reader's search may also send that query to the recording catalogs.
   if (fromLink) deps.audiobooks?.clearResults();
@@ -1291,11 +1303,8 @@ async function searchBooks({ fromLink = false } = {}) {
     if (!Array.isArray(data.works)) throw new Error('Incomplete search response');
     if (data.works.length === 0) {
       if (renderSourceFailure(sources)) return;
-      if (!fromLink && recordingsEnabled && searchFormat === 'all') {
-        searchResults.innerHTML = '<p class="recording-hint">No ebooks found in the selected sources.</p>';
-      } else {
-        renderSearchState({ icon: SEARCH_ICON, title: 'No results found', message: 'Try a different title, author, or spelling.', empty: true });
-      }
+      noEbookMatches = true;
+      renderEmptySearch();
       return;
     }
 
@@ -1765,6 +1774,12 @@ export function initSearch(options = {}) {
   searchSort = document.getElementById('search-sort');
   searchSortWrap = document.getElementById('search-sort-wrap');
   deps.audiobooks?.bindSearch({
+    audiobooksOnly: () => searchFormat === 'audiobook',
+    canSearchEbooks: () => configuredSourceIds().length > 0,
+    searchEbooks() {
+      setSearchFormat('ebook');
+      void searchBooks();
+    },
     onConnection(enabled) {
       recordingsEnabled = enabled;
       if (!enabled) searchFormat = 'all';
@@ -1778,6 +1793,7 @@ export function initSearch(options = {}) {
       } else {
         draw?.();
         if (items.length) syncRecordingCovers();
+        renderEmptySearch();
       }
     }
   });
