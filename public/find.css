@@ -182,6 +182,8 @@
   background-color: var(--surface);
   border-color: var(--border-strong);
 }
+#search-view .search-source-shelf-header { flex-wrap: wrap; gap: var(--space-1); }
+#search-view .search-source-shelf-header > span { margin-inline-end: auto; }
 #search-view .search-source-reset {
   min-height: 44px;
   padding: 0 var(--space-2);
@@ -307,6 +309,14 @@
 #search-view .result-cover-fallback { color: var(--text-secondary); gap: 2px; }
 #search-view .result-cover-fallback svg { width: 22px; height: 22px; }
 #search-view .result-cover-fallback span { font-size: var(--text-footnote); font-weight: var(--weight-semibold); }
+#search-view .recording-result .result-cover-shell.square-jacket {
+  height: auto;
+  aspect-ratio: 1;
+}
+#search-view .recording-result .result-cover {
+  object-fit: contain;
+  background: var(--surface-2);
+}
 
 #search-view .result-card-copy {
   grid-area: copy;
@@ -390,6 +400,19 @@
 
 /* Add: a 44px button whose words follow the import. */
 #search-view .result-card-action { grid-area: action; align-self: center; }
+#search-view .recording-result .result-card-action { min-width: 72px; font-size: var(--text-body); }
+#search-view .recording-result .result-card-author + .recording-label {
+  color: var(--text-secondary);
+  font-size: var(--text-subhead);
+  line-height: var(--leading-subhead);
+}
+#search-view #audiobook-results > button {
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-3);
+  color: var(--accent-text);
+  font-size: var(--text-subhead);
+  font-weight: var(--weight-semibold);
+}
 #search-view .result-add-btn {
   display: inline-flex;
   align-items: center;
@@ -623,9 +646,12 @@
     padding-top: var(--space-3);
   }
   #search-view .search-language-filter { width: auto; }
+  #search-view .search-language-filter > span,
+  #search-view .search-source-shelf-header { min-height: var(--touch-min); }
   #search-view .search-source-controls {
     display: grid;
     gap: var(--space-4);
+    padding-top: 0;
     overflow: visible;
     align-items: start;
   }

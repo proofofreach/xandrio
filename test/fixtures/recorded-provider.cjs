@@ -10,6 +10,10 @@ const dir = process.env.DATA_DIR;
 const key = 'only-a-test-torbox-key';
 const hash = 'a'.repeat(40);
 const miss = 'b'.repeat(40);
+const atlas = 'd'.repeat(40);
+const fountainhead = 'e'.repeat(40);
+const authorTitles = ['The Fountainhead', 'Atlas Shrugged', 'Anthem', 'We the Living',
+  'The Romantic Manifesto', 'The Virtue of Selfishness', 'Capitalism', 'For the New Intellectual'];
 const names = ['The Quiet City - Mira Reed', 'The Quiet City - Other Author', 'The Quiet City 2 - Mira Reed',
   'The Quiet City (Abridged) - Mira Reed', 'The Quiet City - Mira Reed', 'The Quiet City - Mira Reed',
   'The Quiet City [AI Narration] - Mira Reed', 'An unrelated work - John Reed'];
@@ -34,14 +38,45 @@ async function reply(url, { headers, method, body, signal }) {
   if (url.hostname !== 'api.torbox.app' && (auth || url.href.includes(key))) {
     trace('LEAK'); throw new Error('TorBox credential forwarded');
   }
+  if (url.hostname === 'jackets.example') {
+    if (url.pathname === '/missing.jpg') return new Response('not an image');
+    if (url.pathname === '/atlas.png' || url.pathname === '/quiet.png') {
+      return new Response(fs.readFileSync(path.resolve(__dirname, '../../public/icon-512.png')), {
+        headers: { 'Content-Type': 'image/png' }
+      });
+    }
+  }
   if (url.hostname === 'addon.example' || preset) {
-    if (mode === 'addon-down') return new Response('private body', { status: 503 });
+    if (mode === 'addon-down' || (mode === 'custom-down' && !preset)) return new Response('private body', { status: 503 });
     if (route === '/redirect/manifest.json') return Response.redirect('https://addon.example/private/manifest.json');
+    if (route === '/films/manifest.json') return Response.json({
+      resources: ['catalog', 'stream'], catalogs: [{ type: 'movie', id: 'films', extraSupported: ['search'] }]
+    });
+    if (route === '/books/v1/manifest.json') return Response.json({
+      resources: ['catalog', { name: 'stream', types: ['audiobook'] }],
+      catalogs: [{ id: 'works:all', type: 'audiobook', extraSupported: ['search'] }]
+    });
+    if (route === '/books/v1/catalog/audiobook/works%3Aall/search=Ayn%20Rand.json') {
+      return Response.json({ metas: [{ id: 'book:part/1+2', name: 'Atlas Shrugged', author: 'Ayn Rand' }] });
+    }
+    if (route === '/books/v1/stream/audiobook/book%3Apart%2F1%2B2.json') {
+      return Response.json({ streams: mode === 'direct-only' ? [{ url: 'https://other.example/unsafe.mp3' }]
+        : [{ infoHash: atlas.toUpperCase() }] });
+    }
     if (route === '/private/manifest.json') return Response.json({
       resources: ['catalog', 'meta', 'stream'], types: ['audiobook', 'series'],
       catalogs: [{ id: 'latest', type: 'audiobook', extra: [{ name: 'search' }] }]
     });
     if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
+      if (route.includes('Ayn%20Rand')) {
+        const jacket = mode === 'missing-cover' ? 'https://jackets.example/missing.jpg'
+          : mode === 'unsafe-cover' ? 'https://jackets.example/atlas.png?token=' + key
+            : 'https://jackets.example/atlas.png?signature=topsecret';
+        return Response.json({
+          metas: authorTitles.map((title, i) => ({ id: 'author:' + i, type: 'audiobook', name: title + ' - Ayn Rand',
+            poster: i === 1 ? jacket : i === 0 ? 'https://mixed.example/unsafe.png' : 'https://jackets.example/disabled.png' }))
+        });
+      }
       if (mode === 'slow-search') {
         await new Promise((_, reject) => signal.addEventListener('abort', () => {
           trace('cancelled search');
@@ -51,10 +86,24 @@ async function reply(url, { headers, method, body, signal }) {
       if (!route.includes('Quiet%20City')) return Response.json({ metas: [] });
       return Response.json({ metas: names.map((name, i) => ({
         id: `abb:${i}==`, type: 'audiobook', name, narrator: 'Lane West',
-        language: i === 4 ? 'French' : 'English'
+        language: i === 4 ? 'French' : 'English', poster: 'https://jackets.example/quiet.png'
       })) });
     }
     if (route.startsWith('/private/stream/audiobook/')) {
+      if (route.includes('author')) {
+        const index = Number(decodeURIComponent(route).split(':')[1].split('.')[0]);
+        if (mode === 'slow-details' && index !== 1) {
+          await new Promise((_, reject) => {
+            signal.throwIfAborted();
+            signal.addEventListener('abort', () => {
+              trace('cancelled detail');
+              reject(signal.reason);
+            }, { once: true });
+          });
+        }
+        const infoHash = index === 1 ? atlas : index === 0 && !preset ? fountainhead : String(index).repeat(40);
+        return Response.json({ streams: [{ name: 'Audiobook', infoHash, fileIdx: 0 }] });
+      }
       const id = decodeURIComponent(route).split(':')[1];
       return Response.json({ streams: [
         { url: 'https://other.example/unsafe.mp3' }, { infoHash: '../bad' },
@@ -79,6 +128,7 @@ async function reply(url, { headers, method, body, signal }) {
         return new Response('Long query', { status: 422 });
       }
       if (mode === 'account-down') return new Response(key, { status: 503 });
+      if (query === 'Ayn Rand') return json([]);
       if (mode === 'web') return json([{ download_type: 'webdl', id: 44 }]);
       if (mode === 'account-match') {
         return json([{ ...single(), name: 'Mira Reed - The Quiet City (Unabridged).m4b', download_type: 'torrent' }]);
@@ -98,6 +148,12 @@ async function reply(url, { headers, method, body, signal }) {
     if (route === 'torrents/checkcached' && method === 'POST') {
       const hashes = JSON.parse(body).hashes;
       if (url.searchParams.get('list_files') !== 'true' || hashes.length !== new Set(hashes).size) throw new Error('Invalid batch');
+      if (mode === 'cache-down') return new Response('private body', { status: 503 });
+      if (mode !== 'miss' && (hashes.includes(atlas) || hashes.includes(fountainhead))) return json(
+        [[atlas, 'Atlas Shrugged'], [fountainhead, 'The Fountainhead']].filter(([hash]) => hashes.includes(hash))
+          .map(([hash, title]) => ({ hash, name: title + ' - Ayn Rand', files: [
+            { id: 0, name: title + '.m4b', size: size('voice.m4b') }
+          ] })));
       if (mode === 'cache-object') {
         const { id, hash: torrent, name, files } = single();
         return json({ [torrent]: { name, files } });
@@ -143,5 +199,38 @@ remote.requestRemote = (url, options) => original(url, {
     });
     if (address !== '1.1.1.1' || init.redirect !== 'manual') throw new Error('Expected a pinned, single-hop request');
     return reply(target, init);
+  }
+});
+
+// Mock the providers behind the real progressive ebook API. WebKit routes
+// service-worker requests outside Playwright's page-level interception.
+const registryModule = require('../../lib/search-providers');
+const createRegistry = registryModule.createSearchProviderRegistry;
+registryModule.createSearchProviderRegistry = options => {
+  const registry = createRegistry(options);
+  for (const provider of registry.providers()) {
+    provider.search = async query => {
+      if (provider.id !== 'gutenberg' || query !== 'Ayn Rand') return [];
+      return ['Atlas Shrugged', 'Anthem'].map((title, index) => ({
+        title, author: 'Rand, Ayn', source: provider.id, hash: 'pg-' + (123 + index), language: 'en', format: 'EPUB',
+        gutenbergId: String(123 + index), downloadUrl: 'https://www.gutenberg.org/ebooks/' + (123 + index) + '.epub'
+      }));
+    };
+  }
+  return registry;
+};
+Object.assign(require('../../lib/metadata-service'), {
+  resolveOpenLibraryIdentity: async () => ({}),
+  resolveSearchQueryCorrection: async () => null
+});
+Object.assign(require('../../lib/cover-service'), {
+  fetchCoverFromGutenbergId: async (_, dest) => {
+    await fs.promises.copyFile(path.resolve(__dirname, '../../public/icon-192.png'), dest);
+    return true;
+  },
+  fetchCoverFromGoogleBooks: async (title, author, dest) => {
+    if (title !== 'The Quiet City' || author !== 'Mira Reed') return null;
+    await fs.promises.copyFile(path.resolve(__dirname, '../../public/icon-192.png'), dest);
+    return true;
   }
 });

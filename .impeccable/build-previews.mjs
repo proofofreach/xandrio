@@ -162,10 +162,10 @@ preview('play', 'Play', 'button', 'The central transport control on the neutral 
    .ds-play svg{width:36px;height:36px}.ds-play:active:not(:disabled){scale:.95;transition-duration:0ms}
    ${focus('.ds-play')}${hover('.ds-play', 'background:var(--accent-strong)')}`);
 
-preview('format', 'Book format', 'nav', 'In Add books, the selected format determines which sources receive the search.',
-  '<div class="ds-format" role="group" aria-label="Book format"><button type="button" aria-pressed="true">Ebooks</button>' +
-  '<button type="button" aria-pressed="false">Audiobooks</button></div>',
-  `.ds-format{box-sizing:border-box;display:inline-grid;width:100%;grid-template-columns:1fr 1fr;gap:2px;padding:2px;
+preview('format', 'Book format', 'nav', 'Add books searches both formats by default. Narrow the search in Language and sources.',
+  '<div class="ds-format" role="group" aria-label="Book format"><button type="button" aria-pressed="true">All</button>' +
+  '<button type="button" aria-pressed="false">Audiobooks</button><button type="button" aria-pressed="false">Ebooks</button></div>',
+  `.ds-format{box-sizing:border-box;display:inline-grid;width:100%;grid-template-columns:1fr minmax(max-content,1.4fr) 1fr;gap:2px;padding:2px;
    border-radius:10px;border:1px solid var(--border);font:400 ${body}/1.3 ${font};background:var(--surface-inset);color:var(--text)}
    .ds-format button{cursor:pointer;min-width:44px;min-height:${target};padding:0 8px;border:0;border-radius:8px;
    background:transparent;color:var(--text-secondary);font:600 ${subhead} ${font}}

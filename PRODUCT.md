@@ -43,7 +43,9 @@ The operator decides whether content access, narration, voice references, sharin
 
 ### Recorded audiobooks
 
-- Local editions take priority. Only admins can search for and import recordings. With unverified sources enabled, they can connect TorBox and search the account's downloads. AudioBookBay or another Stremio audiobook catalog can extend the search to releases cached by TorBox.
+- An admin with TorBox connected can search **Add books** once by title or author. Ready audiobooks come first. A matching ebook stays available under the same title. **Language and sources** can narrow the search to one format or select every available source. Searching inside the library stays local until the listener chooses **Search online**.
+- Use the recording's cover in search, the library and the player. If the provider has no usable artwork, try a matching book cover. Save a separate copy with the recording for offline use. Missing artwork must never prevent listening.
+- Only admins can search for and import recordings, and the server must allow sources with unverified rights status. **All sources** in the TorBox settings combines account downloads, AudioBookBay and an optional custom Stremio catalog. A catalog match may still be uncached. Explain why it cannot be added, let the reader retry a failed check and keep the other sources' results available.
 - Automatic lookups are off by default. If an admin enables them for the instance, opening an ebook as an admin can send its title to the configured providers. Xandrio checks for a local edition first and never scans the whole shelf.
 - Recommend a recording above generated voices when the title and author match and there is no known language conflict. Label uncertain results as possible matches. Only an explicit **Add** starts an import. A lookup never adds a download or changes the current narration.
 - **Open** switches to the saved edition. Each edition has its own chapters, bookmarks, listening position and offline copy. Keep the ebook's narrator choice when switching back. Either edition can be removed independently.

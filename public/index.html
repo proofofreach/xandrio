@@ -13,14 +13,14 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Xandrio - Audiobook Library</title>
   <!-- ?v= values must match ASSET_VERSIONS in sw.js (single source of truth) -->
-  <link rel="stylesheet" href="style-v3.css?v=178">
+  <link rel="stylesheet" href="style-v3.css?v=179">
   <link rel="stylesheet" href="composition.css?v=58">
   <link rel="stylesheet" href="library-composition.css?v=57">
   <link rel="stylesheet" href="shell.css?v=53">
   <link rel="stylesheet" href="sheets.css?v=53">
   <link rel="stylesheet" href="settings.css?v=51">
   <link rel="stylesheet" href="player.css?v=52">
-  <link rel="stylesheet" href="find.css?v=52">
+  <link rel="stylesheet" href="find.css?v=53">
   <script src="/js/ios-focus-zoom.js?v=50" defer></script>
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
 </head>
@@ -293,10 +293,6 @@
 
       <div class="search-content-workspace">
       <section class="search-workspace" aria-label="Search sources">
-        <div id="search-format" class="segmented-control" role="group" aria-label="Book format" hidden>
-          <button type="button" data-format="ebook" class="active" aria-pressed="true">Ebooks</button>
-          <button type="button" data-format="audiobook" aria-pressed="false">Audiobooks</button>
-        </div>
         <div class="search-box">
           <div class="search-input-wrap">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
@@ -312,7 +308,6 @@
           <button id="search-btn" class="btn-primary" type="button">Search sources</button>
         </div>
 
-        <p id="audiobook-search-hint" class="search-filter-summary" hidden></p>
         <div class="search-toolbar">
           <button id="search-filter-toggle" class="search-filter-toggle" type="button" aria-expanded="false" aria-controls="search-filter-panel">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" aria-hidden="true">
@@ -348,6 +343,11 @@
               </svg>
             </button>
           </div>
+          <div id="search-format" class="segmented-control" role="group" aria-label="Book format" hidden>
+            <button type="button" data-format="all" class="active" aria-pressed="true">All</button>
+            <button type="button" data-format="audiobook" aria-pressed="false">Audiobooks</button>
+            <button type="button" data-format="ebook" aria-pressed="false">Ebooks</button>
+          </div>
           <label class="search-language-filter">
             <span>Language</span>
             <select id="language-filter" name="book-language" aria-label="Book language" title="Book language">
@@ -368,6 +368,7 @@
             <legend class="sr-only">Search sources</legend>
             <div class="search-source-shelf-header">
               <span>Sources</span>
+              <button id="search-source-all" class="search-source-reset" type="button">All sources</button>
               <button id="search-source-reset" class="search-source-reset" type="button" hidden>Use defaults</button>
             </div>
             <div id="search-source-controls" class="search-source-controls" role="group" aria-label="Sources included in this search"></div>
@@ -380,8 +381,8 @@
       </section>
 
       <div id="download-error" class="download-error-notification" role="alert" aria-live="polite" style="display: none;"></div>
-      <div id="search-results" class="search-results"></div>
       <div id="audiobook-results" aria-live="polite" hidden></div>
+      <div id="search-results" class="search-results"></div>
       </div>
     </div>
 
@@ -658,17 +659,22 @@
                     <label class="settings-field">TorBox API key
                       <input id="audiobook-key" type="password" autocomplete="new-password" spellcheck="false" maxlength="128" required>
                     </label>
-                    <label class="settings-field">Where to search
-                      <select id="audiobook-catalog">
-                        <option value="none">My TorBox downloads</option>
-                        <option value="audiobookbay">TorBox and AudioBookBay</option>
-                        <option value="custom">TorBox and a Stremio add-on</option>
+                    <label class="settings-field">Audiobook sources
+                      <select id="audiobook-catalog" name="audiobook-catalog">
+                        <option value="all">All sources</option>
+                        <option value="none">My TorBox downloads only</option>
+                        <option value="custom">My downloads and a custom catalog</option>
                       </select>
+                    </label>
+                    <p id="audiobook-catalog-hint" class="settings-hint"></p>
+                    <label id="audiobook-custom-row" class="settings-row settings-row-switch" hidden>
+                      <span class="settings-label"><span class="settings-label-text">Include a custom catalog</span></span>
+                      <input id="audiobook-use-custom" type="checkbox" class="switch" role="switch">
                     </label>
                     <label id="audiobook-manifest-field" class="settings-field" hidden>Stremio manifest URL
                       <input type="password" id="audiobook-manifest" placeholder="https://…/manifest.json" autocomplete="new-password" spellcheck="false" maxlength="2048">
+                      <span class="settings-label-hint">Use a trusted audiobook add-on. Keep your TorBox key out of the URL.</span>
                     </label>
-                    <p id="audiobook-catalog-hint" class="settings-hint" hidden></p>
                     <label class="settings-row settings-row-switch">
                       <span class="settings-label">
                         <span class="settings-label-text">Check when I open a book</span>
@@ -1819,6 +1825,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=50"></script>
-  <script type="module" src="app.js?v=250"></script>
+  <script type="module" src="app.js?v=251"></script>
 </body>
 </html>

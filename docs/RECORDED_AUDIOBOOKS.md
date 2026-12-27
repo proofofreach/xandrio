@@ -1,12 +1,16 @@
 # Recorded audiobooks
 
-Use **My TorBox downloads** to find recordings already in your TorBox account. For a wider search, select **TorBox and AudioBookBay** or supply a trusted Stremio audiobook add-on. The add-on finds releases. TorBox checks which ones it can deliver from cache. You do not need to run the Stremio app.
+Search **Add books** once for a title or author. With TorBox connected, admins see ready audiobooks first. A matching ebook appears under **Ebook version**. Open **Language and sources** to narrow the format or tap **All sources** to include every enabled ebook source and your configured audiobook sources for this search.
+
+TorBox searches downloads in your account and checks which catalog results it can deliver from cache. AudioBookBay is the built-in catalog and uses the Stremio add-on protocol. You do not need to run the Stremio app. A different add-on may have a different collection. Supplying the same AudioBookBay manifest a second time does not expand the search.
+
+Search shows the recording's jacket when available. If the catalog has no usable artwork, Xandrio tries to find a book cover by title and author and can use the paired ebook's cover. A headphones icon means no cover loaded. Import saves available artwork with the recording so it can appear in the library and offline player even after you remove the ebook.
 
 ## Connect as an admin
 
 1. Open **Settings → Book sources**. Review the operator notice and enable **Sources with unverified rights status** only if appropriate for your instance. That switch also permits other unverified providers.
-2. Expand **Recorded audiobooks → TorBox**. Enter your TorBox API key. The default search scope is your own downloads.
-3. Optionally choose **TorBox and AudioBookBay** for the independent community add-on, or **TorBox and a Stremio add-on** for a custom manifest. Use a public domain on HTTPS port 443 with a direct path ending in `/manifest.json`. A `stremio://` link also works. Xandrio rejects IP addresses, private DNS results and redirects. Keep the TorBox key out of the URL.
+2. Expand **Recorded audiobooks → TorBox**. Enter your TorBox API key. **All sources** checks account downloads and the community AudioBookBay add-on. Turn on **Include a custom catalog** to add one more. To exclude AudioBookBay, choose **My TorBox downloads only** or **My downloads and a custom catalog**. Existing connections keep their current sources.
+3. For a custom catalog, enter a trusted add-on's manifest URL. Use a public domain on HTTPS port 443 with a direct path ending in `/manifest.json`. A `stremio://` link also works. Xandrio rejects IP addresses, private DNS results and redirects. Keep the TorBox key out of the URL.
 4. Choose whether to **Check when I open a book**. This instance-wide setting is off by default. When on, opening an ebook as an admin can send its title to the selected sources. Xandrio checks the local library first. It never searches the whole shelf in the background.
 5. Select **Connect TorBox**. Xandrio verifies the account and any selected manifest. To change just one setting, leave stored credentials blank and select **Save changes**.
 
@@ -15,10 +19,17 @@ Search and import require an admin. Everyone with library access can play an imp
 ## Listen
 
 - **Starting from an ebook** — Open the narrator picker in the player. Choose **Find a recorded audiobook** if the automatic check is off. A matching recording appears above the generated voices. **Add** imports a copy. **Open** switches editions. You can keep listening to the generated voice during the import.
-- **Starting from a title or author** — Open **Add books → Audiobooks**, search, then choose **Add**. An ebook is optional. A standalone recording can pair with a single clear match in the library.
+- **Starting from a title or author** — Open **Add books**, search, then choose **Add** on a recording. An ebook is optional. A standalone recording can pair with a single clear match in the library. Typing in the library searches locally. Choosing **Search online** there runs the same combined search as **Add books**.
 - **Switching back** — Tap the narrator in a recording and choose **Open ebook**. The library actions menu also offers the other edition. Each edition keeps its own chapters, bookmarks, position and offline download. No time estimate is used to move your place between different readings.
 
 Xandrio recommends strong title and author matches with no known language conflict. A title-only result can appear as **Possible match**. Incomplete or misleading metadata can hide a recording or identify it incorrectly. The app cannot verify the speaker or whether every word is present. Check the release before adding it. If no recording is available, the ebook and its chosen TTS voice continue to work.
+
+## When a recording is missing
+
+- **Not cached on TorBox** means the catalog found a release, but TorBox has no ready copy. A search never queues a download.
+- **Availability unknown** means the add-on did not supply a usable hash or the check could not finish. **Search again** retries recording sources while keeping ebook results available.
+- **No compatible audio files** means the cached item failed the file or edition checks. Unavailable entries have no Add button.
+- Search checks up to ten matching titles per catalog and up to fifty distinct hashes from each. Exact author or title matches get priority. Searching by a particular title can uncover a release omitted from a broad author search.
 
 ## How imports work
 
@@ -30,9 +41,9 @@ The server needs `ffprobe` and `ffmpeg` with the MP3 encoder. It accepts unprote
 
 ## Storage and removal
 
-The key and optional manifest URL are stored in plaintext in `DATA_DIR/audiobooks.json` with owner-only permissions. The settings API never returns them. Protect the data directory and its backups. The server stores playable chapter files and metadata in `CACHE_DIR/recording-<id>.recording/`. Include these directories when backing up the library. They are original library content and are excluded from generated narration eviction.
+The key and selected manifest URLs are stored in plaintext in `DATA_DIR/audiobooks.json` with owner-only permissions. The settings API never returns them. Protect the data directory and its backups. The server stores playable chapter files and metadata in `CACHE_DIR/recording-<id>.recording/`. Include these directories when backing up the library. They are original library content and are excluded from generated narration eviction.
 
-Turn off automatic checks to search manually, select **My TorBox downloads** to drop the catalog, or choose **Disconnect** to remove the local connection. Disabling unverified sources blocks both lookups and imports while retaining the saved connection. Existing recordings stay playable without a provider. Delete either edition from the library independently. See [Privacy and data flow](PRIVACY.md) for outbound data.
+Turn off automatic checks to search manually, select **My TorBox downloads only** to drop the catalogs, or choose **Disconnect** to remove the local connection. Disabling unverified sources blocks both lookups and imports while retaining the saved connection. Existing recordings stay playable without a provider. Delete either edition from the library independently. See [Privacy and data flow](PRIVACY.md) for outbound data.
 
 ## Verify locally
 
