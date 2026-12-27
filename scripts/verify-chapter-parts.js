@@ -1,4 +1,5 @@
 // Exercise the shipped chapter sheet without a library, server or audio engine.
+const { parseDocument, DomUtils } = require('htmlparser2');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const { chromium, webkit } = require('playwright');
@@ -11,7 +12,9 @@ async function verify() {
     await page.route('**/*', route => {
       const name = new URL(route.request().url()).pathname;
       if (name === '/') {
-        const html = fs.readFileSync('public/index.html', 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+        const doc = parseDocument(fs.readFileSync('public/index.html', 'utf8'));
+        for (const script of DomUtils.getElementsByTagName('script', doc.children)) DomUtils.removeElement(script);
+        const html = DomUtils.getOuterHTML(doc);
         return route.fulfill({ contentType: 'text/html', body: html });
       }
       const path = 'public' + name;
