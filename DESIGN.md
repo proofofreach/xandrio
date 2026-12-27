@@ -191,6 +191,12 @@ Book covers identify the work. Platform type, plain status words and a few large
 - **Status.** Pair a status color with words or a glyph. Show failures on a tinted surface with a warning symbol, a short explanation and a recovery action. Use `--danger` for error text and `--danger-fill` for destructive actions.
 - **Legibility.** Keep body text at or above 7:1 and muted text at or above 4.5:1. On the dark `--surface`, primary text reaches 15.6:1 and secondary text reaches 7.0:1. On `--surface-2`, secondary text reaches 5.9:1. Use it for supporting information there, since muted text falls below 4.5:1. Show a 3px focus ring on `:focus-visible`.
 
+## Xandrio mark
+
+Use the [Cadence Ankh](public/icon-xandrio-ankh.svg) beside the desktop name and above the sign-in title. Its three bars on each side run medium, tall, short from the crossbar outward. The mark uses amber on dark surfaces and graphite on light surfaces.
+
+Home screen icons use amber on solid graphite. Leave corner rounding to the device. Keep all six bars at 32px and above. The 16px favicon uses the Ankh alone with a two-pixel stem. Run `node scripts/build-icons.mjs` to render the icons with Playwright Chromium. Refresh the asset inventory and bump the offline shell after changing them.
+
 ## Typography
 
 Use the system stack in `--font` throughout. The app loads no web font. The sizes below are the default Dynamic Type Large equivalents. The rem values in the token list use a 16px root. The app's `--type-unit` also accounts for a 17px iOS body root and respects the reader's text size.
@@ -230,6 +236,7 @@ To build the Impeccable panel examples in a fresh checkout, run `node .impeccabl
 - In **Settings → Book sources**, admins configure TorBox under **Recorded audiobooks**. **All sources** includes account downloads, AudioBookBay and an optional custom Stremio catalog. Name the destinations of a search. Explain when automatic checks send a title out. Never echo stored credentials.
 - **Add books** starts with one search. For connected admins, put ready recordings first in the same row layout as ebooks. Label them **Audiobook** and show the narrator when known, format, size and source. Put **Ebook version** under an unambiguous title and author match with compatible language. Keep the ebook's own action. Explain that **Add** imports into the shared library and a catalog choice also goes to TorBox.
 - Show the complete jacket, including square artwork. Prefer the recording's own cover. A matching book cover can fill a gap. Use a headphones glyph only when artwork is unavailable. Keep the file format in the metadata.
+- Show a verified recording and enable **Add** while slower sources finish. Keep the search status below usable results. Preserve open ebook choices and focus as results arrive.
 - In **Language and sources**, offer **All**, **Audiobooks** and **Ebooks** when recording search is available. Show ebook source controls only when ebooks are included. **All sources** selects the enabled sources for this search. Keep unavailable recordings in a disclosure with a reason for each. A failed check offers **Search again** without clearing successful ebook results.
 - Offer an existing local edition first in the narrator picker. Put a strong match above generated voices as **Recommended audiobook**. A title alone can earn **Possible match**. Show partial failures next to results with a way to search again. Keep playback available while checking or importing.
 - Label the recording **Audiobook** in the library and player. Show **Open** for a saved edition and **Open ebook** to return to the paired book. Each edition keeps its own place. A recording has a fixed narrator. Hide generation and voice selection controls for it. If the other edition is unavailable offline, say “Reconnect to open the other edition.”

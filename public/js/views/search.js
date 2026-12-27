@@ -1770,11 +1770,15 @@ export function initSearch(options = {}) {
       if (!enabled) searchFormat = 'all';
       renderFormat();
     },
-    onResults(items) {
+    onResults(items, draw) {
       const regroup = pairedWorks.size || items.length;
       recordingItems = items;
-      if (regroup && lastSearchWorks.length) reconcileResults(renderSearchResults);
-      else if (items.length) syncRecordingCovers();
+      if (regroup && lastSearchWorks.length) {
+        reconcileResults(() => { draw?.(); renderSearchResults(); });
+      } else {
+        draw?.();
+        if (items.length) syncRecordingCovers();
+      }
     }
   });
 

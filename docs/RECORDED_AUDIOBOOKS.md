@@ -24,6 +24,8 @@ Search and import require an admin. Everyone with library access can play an imp
 
 Xandrio recommends strong title and author matches with no known language conflict. A title-only result can appear as **Possible match**. Incomplete or misleading metadata can hide a recording or identify it incorrectly. The app cannot verify the speaker or whether every word is present. Check the release before adding it. If no recording is available, the ebook and its chosen TTS voice continue to work.
 
+You can choose **Add** as soon as a recording appears. The other sources keep searching. Repeating a successful search within 90 seconds can reuse the results. An exact title from a recent author search can appear while the full title search runs. **Search again** checks the sources afresh.
+
 ## When a recording is missing
 
 - **Not cached on TorBox** means the catalog found a release, but TorBox has no ready copy. A search never queues a download.
@@ -37,7 +39,11 @@ Xandrio recommends strong title and author matches with no known language confli
 
 **Add** rechecks the selected files. For catalog results it asks TorBox to add the torrent only if still cached, with seeding disabled. An existing account download is reused. TorBox plan limits and transfer usage can apply. Cancelling stops the local import. It does not remove a download already added to TorBox. If availability or the file list changed, search again.
 
-The server needs `ffprobe` and `ffmpeg` with the MP3 encoder. It accepts unprotected MP3, M4A and M4B audio, preserves embedded chapter starts, and sorts numbered tracks in natural order. Long files without chapter markers are split for seeking. AAC and ALAC audio are converted to MP3. Ambiguous sets, archives, unsupported formats and releases labeled as samples, abridgments or synthetic readings are filtered out. Limits are 512 tracks or chapters, 60 hours, and 2 GiB each for input and stored audio. Leave enough space for the source file and processed audio during import.
+Xandrio can fetch up to four small tracks at once. For files of at least 16 MiB, it can download up to [16 parts in parallel](https://support.torbox.app/en/articles/15030073-why-are-zip-files-slow-downloading-to-my-computer) when the server identifies the same file with a strong ETag on every part. A server without that support gets a single download. Xandrio also falls back to one connection after a short [rate limit](https://support.torbox.app/en/articles/15315517-why-are-my-download-links-not-working). A changed file or incomplete part stops the import.
+
+The server needs `ffprobe` and `ffmpeg` with the MP3 encoder. It accepts unprotected MP3, M4A and M4B files. Xandrio keeps MP3 and ordinary mono or stereo AAC-LC audio intact. It checks the AAC audio and puts the original packets into seekable M4A chapters. ALAC and other supported AAC profiles use an MP3 compatibility copy. Continuous streaming and compact offline downloads have their own encoding steps. Embedded chapter starts and natural track order are preserved. Long files without chapter markers are split for seeking.
+
+Ambiguous sets, archives, unsupported formats and releases labeled as samples, abridgments or synthetic readings are filtered out. Limits are 512 tracks or chapters, 60 hours, and 2 GiB each for input and stored audio. Leave enough space for the source files and processed audio during import.
 
 ## Storage and removal
 
@@ -48,3 +54,5 @@ Turn off automatic checks to search manually, select **My TorBox downloads only*
 ## Verify locally
 
 `npm run verify:recordings` runs an isolated Xandrio instance with simulated provider responses, real FFmpeg media processing and Chromium playback. It stops the server and reloads the player to verify that the recording and artwork work offline. Use `RECORDINGS_BROWSER=webkit npm run verify:recordings` for WebKit. Install the corresponding Playwright browser first. No TorBox key is required.
+
+`npm run benchmark:recordings` measures three runs of first result, first cover and completion for a fresh search, a repeat and a search with one 4.8-second detail delay. It also measures Add through the first playback bytes of a one-hour, twelve-chapter M4B. The benchmark uses real app routes and media tools with simulated sources and a 2 MiB/s limit per connection. Times are in milliseconds. A shared bandwidth limit, a server without range support or a slower provider can change the results.

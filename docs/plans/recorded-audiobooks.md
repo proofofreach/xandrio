@@ -13,7 +13,8 @@ An existing recording is a separate edition of a work. A listener should see it 
 ## Listening
 
 - Preserve the source ebook, narrator override, prepared audio and downloads. Keep positions, bookmarks, chapters, offline data and deletion independent by assigning the recording its own library ID. Link the two editions and label them in the library and player. Opening a suggestion always takes a tap.
-- Fetch audio through the server's bounded HTTPS transport. Sort numbered files naturally. Inspect media with ffprobe and preserve embedded chapters, including in a single M4B. Publish only a complete, validated local recording. The existing player, range responses, continuous streaming and offline packages read that recording without asking a speech engine to speak placeholder text.
+- Return verified matches as each source finishes. Share identical work for the same admin and stop it when the last reader leaves. A repeat search can reuse a recent successful answer. Refresh and Add always check the provider.
+- Fetch audio through the server's bounded HTTPS transport. Parallel ranges must agree on identity, length and boundaries. Sort numbered files naturally. Inspect media with ffprobe, preserve embedded chapters and retain the original MP3 or standard AAC packets. Publish only a complete, validated local recording. The existing player, range responses, continuous streaming and offline packages read that recording without asking a speech engine to speak placeholder text.
 - Keep Readable's system type, grouped graphite or light surfaces, 4 px spacing scale and amber primary action. Use the existing narrator sheet, Add books view and import activity. Leave the transport stable during a search. Put provider failures and retry beside the choice.
 
 ## Acceptance checks

@@ -44,6 +44,7 @@ The operator decides whether content access, narration, voice references, sharin
 ### Recorded audiobooks
 
 - An admin with TorBox connected can search **Add books** once by title or author. Ready audiobooks come first. A matching ebook stays available under the same title. **Language and sources** can narrow the search to one format or select every available source. Searching inside the library stays local until the listener chooses **Search online**.
+- Listeners can act on a verified recording while the other sources finish. Add checks the selected files again. Imports preserve the original MP3 and standard AAC audio when splitting chapters.
 - Use the recording's cover in search, the library and the player. If the provider has no usable artwork, try a matching book cover. Save a separate copy with the recording for offline use. Missing artwork must never prevent listening.
 - Only admins can search for and import recordings, and the server must allow sources with unverified rights status. **All sources** in the TorBox settings combines account downloads, AudioBookBay and an optional custom Stremio catalog. A catalog match may still be uncached. Explain why it cannot be added, let the reader retry a failed check and keep the other sources' results available.
 - Automatic lookups are off by default. If an admin enables them for the instance, opening an ebook as an admin can send its title to the configured providers. Xandrio checks for a local edition first and never scans the whole shelf.

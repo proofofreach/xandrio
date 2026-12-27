@@ -1,7 +1,7 @@
 importScripts('/js/offline-range.js');
 importScripts('/js/offline-store.js');
 
-const CACHE_VERSION = 'xandrio-v308';
+const CACHE_VERSION = 'xandrio-v310';
 const OFFLINE_ROUTE_CONTRACT_VERSION = 2;
 const OFFLINE_AUDIO_CACHE = 'xandrio-offline-audio';
 const OFFLINE_TITLE_CACHE = 'xandrio-offline-titles';
@@ -16,14 +16,16 @@ const ASSET_VERSIONS = {
   '/style-v3.css': 179,
   '/composition.css': 58,
   '/library-composition.css': 57,
-  '/shell.css': 53,
+  '/shell.css': 54,
   '/sheets.css': 53,
   '/settings.css': 51,
   '/player.css': 52,
   '/find.css': 53,
   '/js/ios-focus-zoom.js': 50,
   '/js/lifecycle.js': 50,
-  '/app.js': 251
+  '/favicon.ico': 1,
+  '/apple-touch-icon.png': 3,
+  '/app.js': 252
 };
 const versionedAsset = (path) => `${path}?v=${ASSET_VERSIONS[path]}`;
 const APP_SHELL = [
@@ -118,6 +120,9 @@ const APP_SHELL = [
   '/js/features/warm-start.js',
   '/js/features/sharing.js',
   '/manifest.webmanifest',
+  versionedAsset('/favicon.ico'),
+  versionedAsset('/apple-touch-icon.png'),
+  '/icon-xandrio-ankh.svg',
   // Manifest icons: kept with the manifest so install and shortcut menus
   // still have them offline.
   '/icon-192.png',
@@ -302,9 +307,26 @@ function scopedOfflineCacheName(baseName, request) {
     : baseName;
 }
 
-async function cachedTitleResponse(request) {
-  const cache = await caches.open(scopedOfflineCacheName(OFFLINE_TITLE_CACHE, request));
-  return (await cache.match(request.url)) || Response.error();
+async function titleCoverResponse(request) {
+  const name = scopedOfflineCacheName(OFFLINE_TITLE_CACHE, request);
+  const saved = () => caches.open(name).then(cache => cache.match(request.url)).catch(() => null);
+  // Offline snapshots name their account's exact jacket. An image can use
+  // it immediately. Explicit download/refresh requests still revalidate.
+  const localImage = request.destination === 'image' && name !== OFFLINE_TITLE_CACHE;
+  if (localImage) {
+    const cover = await saved();
+    if (cover) return cover;
+  }
+  try { return await fetch(request); }
+  catch {
+    if (!localImage) {
+      const cover = await saved();
+      if (cover) return cover;
+    }
+    // An unscoped request may still be in flight when the device goes
+    // offline. WebKit reports Response.error() here as a page error.
+    return new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
 }
 
 // Markers on every scoped offline audio response. `hit`/`miss` lets the page
@@ -422,7 +444,7 @@ self.addEventListener('fetch', event => {
   } else if (isOfflineTitleRequest(request)) {
     // The server marks covers `no-cache` with an ETag, so the HTTP cache
     // revalidates (a 304, no body) instead of downloading every cover again.
-    event.respondWith(fetch(request).catch(() => cachedTitleResponse(request)));
+    event.respondWith(titleCoverResponse(request));
   } else if (isAppShell(request)) {
     event.respondWith(appShellResponse(request));
   }

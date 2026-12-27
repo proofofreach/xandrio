@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium, webkit } = require('playwright');
 
-module.exports = async function checkBrowser({ origin, headers, credentials, json, until, mode, spoken, stop }) {
+module.exports = async function checkBrowser({ origin, headers, credentials, json, until, mode, spoken, stop, releaseDetail }) {
   const name = process.env.RECORDINGS_BROWSER || 'chromium';
   const engine = { chromium, webkit }[name];
   assert(engine, 'RECORDINGS_BROWSER must be chromium or webkit');
@@ -77,6 +77,7 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
       const close = page.locator('#search-filter-close');
       await (await close.isVisible() ? close : page.locator('#search-filter-toggle')).click();
     };
+    await mode('browser-tail');
     await submit('Ayn Rand');
     const recordings = page.locator('#audiobook-results');
     const ebooks = page.locator('#search-results');
@@ -96,6 +97,11 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     assert((await recordings.boundingBox()).y < (await ebooks.boundingBox()).y);
     await recordings.locator('.edition-disclosure summary').click();
     assert(await recordings.locator('[data-edition-choice]').isVisible());
+    await recordings.getByText('Checking for recorded audiobooks…').waitFor();
+    assert(await recordings.getByRole('button', { name: 'Add Atlas Shrugged audiobook', exact: true }).isEnabled());
+    await releaseDetail();
+    await recordings.getByText('Checking for recorded audiobooks…').waitFor({ state: 'hidden' });
+    assert(await recordings.locator('[data-edition-choice]').isVisible(), 'finishing search must not close an open ebook alternative');
     assert.match(await recordings.locator('[data-edition-choice]').innerText(), /EPUB/);
     await shot('author-desktop');
     await page.setViewportSize({ width: 320, height: 640 });
@@ -104,6 +110,8 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await page.locator('#search-filter-toggle').click();
     await page.locator('#search-source-all').click();
     await shot('all-sources');
+    const resetSources = () => json('/api/audiobooks/config', 'PUT', { catalog: 'all' });
+    await resetSources();
     await mode('missing-cover');
     await page.locator('#search-filter-apply').click();
     await until(() => ebookSearches.length === 2, 'all sources applied');
@@ -113,6 +121,7 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     assert.equal(await recordings.locator('.recording-result').first().locator('img').getAttribute('data-alternate'), 'true');
     console.log('PASS full-size jacket and fallback to the matched ebook after a broken catalog image');
     console.log('PASS one author search, recording first, grouped ebook, all available sources and narrow layout');
+    await resetSources();
     await mode('cache-down');
     await submit('Ayn Rand');
     await recordings.getByRole('button', { name: 'Search again' }).waitFor();
@@ -271,6 +280,16 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await page.waitForFunction(() => document.getElementById('audio-player').readyState >= 1);
     await page.locator('#play-pause-btn:enabled').click();
     await until(() => page.evaluate(() => [...document.querySelectorAll('audio')].some(a => a.currentTime > 0.3 && !a.paused)), 'offline recording plays');
+    const covers = await page.evaluate(async () => {
+      const local = new URL(document.getElementById('book-cover').src);
+      const wrong = new URL(local);
+      wrong.searchParams.set('xandrio-offline-scope', 'other');
+      return Promise.all([local.href, local.pathname, wrong.href].map(async url => {
+        const response = await fetch(url, { cache: 'no-store' });
+        return [response.status, (await response.arrayBuffer()).byteLength > 0];
+      }));
+    });
+    assert.deepEqual(covers, [[200, true], [503, false], [503, false]], 'offline jackets stay within their account');
     await shot('offline');
     assert.deepEqual(errors, []);
     console.log('PASS downloaded recording and artwork after reload with the server stopped in ' + name);
