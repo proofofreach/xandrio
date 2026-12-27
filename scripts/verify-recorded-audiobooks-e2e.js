@@ -229,6 +229,10 @@ async function main() {
       await require('./lib/benchmark-recordings')({ dir, request, headers, json, mode, trace, credentials });
       return;
     }
+    const checkRequests = () => require('./lib/check-recording-requests')({
+      dir, mode, look, json, trace, start, finish, until, policy, credentials, headers
+    });
+    if (process.argv.includes('--requests-only')) return await checkRequests();
     for (const manifestUrl of [
       `https://addon.example/${credentials.apiKey}/manifest.json`,
       'http://addon.example/manifest.json', 'https://127.0.0.1/manifest.json',
@@ -299,6 +303,8 @@ async function main() {
     await mode('cache-down');
     const outage = await look(author);
     assert(outage.warnings.length && outage.unavailable.every(item => item.reason === 'unchecked'));
+    assert.deepEqual(outage.results, []);
+    assert.equal(outage.requests.length, 8, 'a failed cache check still permits an explicit request for an identified recording');
     await mode('cache-blip');
     const beforeBlip = (await trace()).length;
     const recovered = await look(author, true);
@@ -354,7 +360,7 @@ async function main() {
     assert.equal((await request(unsafePoster.coverUrl)).status, 404);
     const coverTrace = (await trace()).slice(offset);
     assert.equal(coverTrace.match(/jackets\.example \/atlas\.png/g)?.length, 1);
-    assert.doesNotMatch(coverTrace, /mixed\.example|disabled\.png|LEAK/);
+    assert.doesNotMatch(coverTrace, /mixed\.example|request\.png|LEAK/);
     await mode('unsafe-cover');
     const guarded = (await look(author, true)).results.find(x => x.title === 'Atlas Shrugged');
     assert.equal((await request(guarded.coverUrl)).status, 404);
@@ -537,6 +543,7 @@ async function main() {
     await json(config, 'PUT', credentials);
     await checkSeries({ mode, trace, look, finish, json, request, headers, dir });
     await json(config, 'DELETE');
+    await checkRequests();
     // Add the recording independently in the account-only mode. Check
     // automatic pairing, no duplicate fetch, then delete the ebook first.
     await mode('web');
@@ -570,9 +577,9 @@ async function main() {
     assert.equal(memberAudio.status, 206);
     assert.equal((await memberAudio.arrayBuffer()).byteLength, 512);
     assert.doesNotMatch(log, forbidden);
-    assert.doesNotMatch(await trace(), /UNEXPECTED|LEAK/);
+    assert.deepEqual((await trace()).split('\n').filter(line => /UNEXPECTED|LEAK/.test(line)), []);
     console.log('PASS independent deletion, member access, no token or signed URL in logs');
-    console.log(process.argv.includes('--browser') ? '29 passed, 0 failed' : '17 passed, 0 failed');
+    console.log(process.argv.includes('--browser') ? '32 passed, 0 failed' : '19 passed, 0 failed');
   } catch (error) {
     if (!forbidden.test(log)) console.error(log.slice(-1600));
     throw error;

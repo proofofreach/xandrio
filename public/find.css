@@ -350,8 +350,8 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-/* Volumes can share the first two lines of their titles on small phones. */
-#search-view .result-card-title.series-title { display: block; }
+/* Titles and editions can share the first two lines on a small phone. */
+#search-view .recording-result .result-card-title { display: block; }
 #search-view .result-card-author {
   margin: 0 0 2px;
   color: var(--text-secondary);

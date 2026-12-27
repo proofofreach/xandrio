@@ -2045,8 +2045,8 @@ const IMPORT_STEPS = [
   'Adding to library'
 ];
 
-function createImportJob({ ownerId = 'default', title = '', source = '', requestHash = null } = {}) {
-  const jobId = crypto.randomBytes(12).toString('hex');
+function createImportJob({ ownerId = 'default', title = '', source = '', requestHash = null,
+  jobId = crypto.randomBytes(12).toString('hex') } = {}) {
   const job = {
     id: jobId,
     ownerId: String(ownerId || 'default'),
@@ -2086,6 +2086,7 @@ function importJobSnapshot(job) {
     totalSteps: job.totalSteps,
     label: job.label,
     detail: job.detail,
+    ...(job.status === 'running' && job.step === 1 && job.transferPercent ? { transferPercent: job.transferPercent } : {}),
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
     result: job.result,
@@ -5411,6 +5412,11 @@ registerListeningQueueRoutes(app, {
 const audiobookRoutes = registerAudiobookRoutes(app, {
   configFile: path.join(DATA_DIR, 'audiobooks.json'), cacheDir: CACHE_DIR, searchCoverService,
   readSettingsSync, requireAdmin, booksStore, userIdFor: positionUserId, publicBookRecord,
+  async canContinueRequest(accountId) {
+    if (accountId === null) return Boolean(XANDRIO_TOKEN || TRUSTED_LAN_ALLOWED);
+    const user = await accountsStore.findById(accountId);
+    return user?.role === 'admin' && !user.disabled;
+  },
   importClaims: createImportClaims({ directory: IMPORT_CLAIMS_DIR }), bookMutationLocks, addBookToShelf,
   downloadImportGate, rejectWhenStorageFull,
   // Admission already reclaimed space. Recheck the hard floor for each
@@ -5688,6 +5694,7 @@ if (require.main === module) {
       );
     }
     startupPhase('offline recovery');
+    await audiobookRoutes.recover().catch(() => console.warn('Could not recover pending TorBox requests.'));
     const { server, protocol } = createConfiguredServer();
     runningServer = server;
     server.listen(PORT, HOST, () => {
@@ -5714,13 +5721,13 @@ if (require.main === module) {
 
 const shutdownController = createGracefulShutdown({
   getServer: () => runningServer,
-  onStart: () => ttsQueue.suspend(),
+  onStart: () => { ttsQueue.suspend(); audiobookRoutes.suspend(); },
   // Finite work only. Queued narration resumes from durable chapter intents,
   // and open-ended audio streams reconnect after restart.
   isIdle: () => {
     const queue = ttsQueue.getQueueStatus();
     return requestConcurrencyLimiter.isIdle({ ignoreOpenEndedStreams: true }) &&
-      downloadImportGate.active === 0 && importDetailsGate.active === 0 &&
+      downloadImportGate.active === 0 && importDetailsGate.active === 0 && audiobookRoutes.isIdle() &&
       coverRefreshGate.active === 0 && queue.active === 0 && bookGuideService.isIdle();
   },
   cleanup: async ({ drained }) => {

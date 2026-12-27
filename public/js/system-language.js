@@ -12,6 +12,7 @@ const dynamicCopy = [
   '.settings-menu-value:not(#settings-voice-summary)', '.settings-badge', '.settings-status',
   '#audiobook-settings-hint', '#audiobook-catalog-hint', '#audiobook-feedback', '.edition-count',
   '.recording-label', '.recording-hint', '.recording-error', '#audiobook-offer summary', '#player-narration-ready',
+  '[data-import-label]', '[data-import-detail]',
   '.pl-card-title', '.pl-card-sub', '#chapter-trigger-ordinal', '#chapter-sheet-title',
   '#library-scope-label', '#library-title-text', '#library-count', '#search-results-count', '#search-filter-summary',
   '.stat-tile-label', '.rail-heading', '.stats-recent-badge', '.status-state', '.book-status',
@@ -48,6 +49,8 @@ function translate(source) {
     .replace(/^(\d+) audiobooks? · (\d+) ebooks? · Searching other sources…$/, '$1 本有声书 · $2 本电子书 · 正在搜索其他来源…')
     .replace(/^Ebook versions \((\d+)\)$/, '电子书版本（$1）')
     .replace(/^Audiobook · Book (\d+)$/, '有声书 · 第 $1 部')
+    .replace(/^Request (.+) audiobook$/, '请求下载有声书《$1》')
+    .replace(/^(\d+% · )?Cancel stops the library import\. Manage the download in TorBox\.$/, '$1取消仅停止导入书库。请在 TorBox 中管理下载。')
     .replace(/^([^·]+) · Audiobooks(, |$)/, '$1 · 有声书$2')
     .replace(/^Search online for “([^]+)”$/, '在线搜索“$1”')
     .replace(/^Save to My Shelf: ([^]+)$/, '保存到我的书架：$1')
