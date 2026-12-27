@@ -520,6 +520,9 @@ export function updatePlayerAmbient(coverUrl) {
   img.src = coverUrl;
 }
 
+let renderedChapters = null;
+let renderedCurrent = null;
+
 export function renderChapterList() {
   if (!chapterList) return;
   const durations = normalizedChapterDurations(deps.getCurrentBook(), deps.getChapters().length);
@@ -548,7 +551,19 @@ export function renderChapterList() {
   // Without authored headings, rows that all start with the same part name
   // ("Part I: Sick Kids — Chapter 1", "… — Chapter 2") print that name once
   // as a group heading and keep only what differs.
+  const current = deps.getCurrentChapter();
+  const expanded = new Set();
+  if (renderedChapters === chapters) {
+    for (const item of chapterList.querySelectorAll('details[open]')) expanded.add(Number(item.dataset.start));
+  }
+  const revealCurrent = renderedChapters !== chapters || renderedCurrent !== current;
+  renderedChapters = chapters;
+  renderedCurrent = current;
   const rows = chapterListRows(chapters);
+  const hasParts = rows.some(row => row.indices.length > 1);
+  // Native disclosures and buttons cannot be nested inside a listbox.
+  chapterList.setAttribute('role', hasParts ? 'group' : 'listbox');
+  const premiumMark = '<span class="chapter-premium-dot" role="img" aria-label="Premium audio ready"></span>';
   const derived = chapters.some(chapter => chapter?.groupHeading) ? [] : sharedTitlePrefixes(rows.map(row => row.chapter));
   let derivedHeading = null;
   const rowTitle = ({ chapter, index, shared }) => displayChapterTitle(shared ? { ...chapter, title: shared.rest } : chapter, index);
@@ -574,7 +589,8 @@ export function renderChapterList() {
       groupHeading = closeGroup();
     }
     if (!chapter.groupHeading) derivedHeading = shared?.heading || null;
-    const isActive = indices.includes(deps.getCurrentChapter());
+    const isActive = indices.includes(current);
+    const multipart = indices.length > 1;
     const title = rowTitle(row);
     // Front and back matter stay listed and selectable, but read as
     // secondary next to the numbered chapters.
@@ -587,35 +603,55 @@ export function renderChapterList() {
       : '';
     // "Copyright / Copyright" says nothing twice.
     const typeLabel = friendlyType.toLowerCase() === title.toLowerCase() ? '' : friendlyType;
-    const metaLabel = [isActive ? 'Now playing' : '', typeLabel].filter(Boolean).join(' \u00b7 ');
+    const metaLabel = [multipart ? indices.length + ' parts' : '', isActive ? 'Now playing' : '', typeLabel].filter(Boolean).join(' \u00b7 ');
     const classes = ['chapter-list-item'];
-    if (isActive) classes.push('active');
-    if (indices.length > 1) classes.push('is-multipart');
+    if (isActive && !multipart) classes.push('active');
+    if (multipart) classes.push('is-multipart');
     if (auxiliary) classes.push('is-auxiliary');
     const premiumDot = premiumMode && indices.every(i => premiumReadiness[i])
-      ? '<span class="chapter-premium-dot" role="img" aria-label="Premium audio ready"></span>'
+      ? premiumMark
       : '';
     // A row whose title already starts with its own number leaves the
     // column blank (the column stays, so titles still align).
     const repeats = !hideOrdinals && titleRepeatsChapterNumber(title, numbering.numbers[index]);
     const ordinal = hideOrdinals ? '' : chapterListOrdinal(chapters, index);
     if (repeats) classes.push('repeats-ordinal');
-    return `${groupHeading}
-      <button class="${classes.join(' ')}" type="button" role="option" aria-selected="${isActive}" data-chapter-index="${index}">
+    const content = `
         <span class="chapter-list-index">${hideOrdinals ? '' : `${premiumDot}${repeats ? '<span aria-hidden="true"></span>' : ordinal}`}</span>
         <span class="chapter-list-copy">
           <span class="chapter-list-title">${hideOrdinals ? premiumDot : ''}${escapeHTML(title)}</span>
           <span class="chapter-list-meta">${escapeHTML(metaLabel)}</span>
         </span>
         <span class="chapter-list-duration">${dur ? escapeHTML(dur) : ''}</span>
-        <span class="chapter-list-current" aria-hidden="true">${isActive ? ICON_NOW_PLAYING : ''}</span>
-      </button>
-    `;
+        <span class="chapter-list-current" aria-hidden="true">${multipart ? '<span class="chapter-chevron"></span>' : isActive ? ICON_NOW_PLAYING : ''}</span>`;
+    if (!multipart) {
+      const state = hasParts ? `aria-current="${isActive}"` : `role="option" aria-selected="${isActive}"`;
+      return `${groupHeading}<button class="${classes.join(' ')}" type="button" ${state} data-chapter-index="${index}">${content}</button>`;
+    }
+    const open = expanded.has(index) || (revealCurrent && isActive);
+    const parts = indices.map((i, position) => {
+      const active = current === i;
+      const label = numbering.parts[i].rest;
+      return `<button type="button" class="chapter-list-item chapter-part${active ? ' active' : ''}" data-chapter-index="${i}" aria-current="${active}">
+        <span class="chapter-list-index"></span>
+        <span class="chapter-list-copy">
+          <span class="chapter-list-title">${premiumMode && premiumReadiness[i] ? premiumMark : ''}${escapeHTML(label)}</span>
+          <span class="chapter-list-meta">${active ? 'Now playing' : ''}</span>
+        </span>
+        <span class="chapter-list-duration">${escapeHTML(formatDuration(times[position]))}</span>
+        <span class="chapter-list-current" aria-hidden="true">${active ? ICON_NOW_PLAYING : ''}</span>
+      </button>`;
+    }).join('');
+    return `${groupHeading}<details class="chapter-parts" data-start="${index}"${open ? ' open' : ''}>
+      <summary class="${classes.join(' ')}">${content}</summary>
+      <div role="group" aria-label="${escapeHTML(title)}">${parts}</div>
+    </details>`;
   }).join('') + (openGroup ? '</div>' : '');
 }
 
 export function openChapterSheet() {
   if (!chapterSheet) return;
+  renderedChapters = null;
   renderChapterList();
   deps.renderBookmarksSection?.();
   deps.renderPlacesSection?.();
