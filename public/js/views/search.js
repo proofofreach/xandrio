@@ -4,6 +4,7 @@ import { activeImport, beginImport, latestImport } from '../features/import-acti
 import { onActivate } from '../ui/keys.js';
 import { trapFocus } from '../ui/focus-trap.js';
 import { getDefaultSearchSources } from '../client-settings.js';
+import { findOtherEdition, normalizeLibraryQuery } from '../util/library-search.mjs';
 
 let deps = {};
 let searchInput = null;
@@ -53,10 +54,14 @@ const MOBILE_SEARCH_MEDIA = '(max-width: 759px)';
 // is on screen; then, until the sources have loaded.
 let handedOverQuery = '';
 let queryAwaitingSources = '';
-let audiobookMode = false;
+let searchFormat = 'all';
+let recordingsEnabled = false;
+let recordingItems = [];
+let recordingResults = null;
+const pairedWorks = new Set();
 // The rest of a progressive response never arrived.
 let searchCutShort = false;
-const SEARCH_URL_PARAMS = ['q', 'language', 'sources', 'sort'];
+const SEARCH_URL_PARAMS = ['q', 'language', 'sources', 'sort', 'format'];
 
 const SOURCE_GROUPS = [
   { id: 'open', label: 'Public domain' },
@@ -205,13 +210,14 @@ function setFilterPanelExpanded(expanded, options = {}) {
 function updateFilterSummary() {
   if (!filterCount) return;
   const languageCount = languageFilter?.value && languageFilter.value !== 'en' ? 1 : 0;
-  const count = configuredSourceIds().length + languageCount;
+  const audio = recordingsEnabled && searchFormat !== 'ebook';
+  const ids = searchFormat === 'audiobook' ? [] : configuredSourceIds();
+  const count = ids.length + Number(audio) + languageCount;
   filterCount.textContent = String(count);
   filterToggle?.setAttribute('aria-label', `Language and sources, ${count} selected`);
   const summary = document.getElementById('search-filter-summary');
   if (summary) {
     const language = languageFilter?.selectedOptions[0]?.textContent || 'English';
-    const ids = configuredSourceIds();
     const sources = SEARCH_SOURCES.filter(source => ids.includes(source.id)).map(source => {
       const status = latestSourceStatus[source.id];
       const label = sourceFullName(source);
@@ -219,6 +225,7 @@ function updateFilterSummary() {
       if (status?.ok === false) return `${label} (${sourceIssueWords(status)})`;
       return label;
     });
+    if (audio) sources.unshift('Audiobooks');
     summary.textContent = [language, sources.length ? sources.join(', ') : 'No available sources'].join(' · ');
   }
 }
@@ -244,7 +251,7 @@ function replaceUrl(url) {
 }
 
 function updateSearchUrl() {
-  if (!isSearchRoute() || audiobookMode) return;
+  if (!isSearchRoute() || searchFormat === 'audiobook') return;
   const url = new URL(window.location.href);
   const query = searchInput?.value.trim() || '';
   const language = languageFilter?.value || 'en';
@@ -256,6 +263,8 @@ function updateSearchUrl() {
   if (sources.length) url.searchParams.set('sources', sources.join(','));
   else url.searchParams.delete('sources');
   url.searchParams.set('sort', sort);
+  if (searchFormat === 'ebook') url.searchParams.set('format', 'ebook');
+  else url.searchParams.delete('format');
   replaceUrl(url);
 }
 
@@ -263,8 +272,8 @@ function updateSearchUrl() {
 // old response immediately so the URL, controls, and visible results never
 // claim to be the same search.
 function invalidateSubmittedSearch() {
-  deps.audiobooks?.clearResults();
   clearRenderedSearchResults();
+  deps.audiobooks?.clearResults();
   if (downloadError) downloadError.style.display = 'none';
 }
 
@@ -281,6 +290,7 @@ function hasSearchUrlState() {
 
 function searchWorkspaceKey() {
   return JSON.stringify({
+    format: searchFormat,
     query: searchInput?.value.trim() || '',
     language: languageFilter?.value || 'en',
     sources: selectedSourceIds(),
@@ -296,6 +306,8 @@ function hydrateSearchWorkspaceFromUrl() {
   const sort = url.searchParams.get('sort');
   const sources = url.searchParams.get('sources');
 
+  searchFormat = url.searchParams.get('format') === 'ebook' ? 'ebook' : 'all';
+  renderFormat();
   if (searchInput) searchInput.value = query;
   if (language && languageFilter && [...languageFilter.options].some(option => option.value === language)) {
     languageFilter.value = language;
@@ -320,6 +332,7 @@ function clearRenderedSearchResults() {
   searchInProgress = false;
   latestSourceStatus = {};
   lastSearchWorks = [];
+  pairedWorks.clear();
   lastSearchIntent = null;
   lastSearchCorrection = null;
   workById = new Map();
@@ -360,7 +373,7 @@ function retrySearchCoverUrl(value) {
 }
 
 function sortedSearchWorks() {
-  const items = [...lastSearchWorks];
+  const items = lastSearchWorks.filter(work => !pairedWorks.has(work.id));
   const mode = searchSort?.value || 'relevance';
   const primary = work => work.bestEdition || work;
   const compareWithinGroup = (a, b, compare) => {
@@ -389,9 +402,8 @@ function coverImage(result, eager) {
   return url ? `<img class="result-cover" data-result-cover src="${safeAttr(url)}" alt="" width="200" height="300" ${loading} decoding="async" referrerpolicy="no-referrer" />` : '';
 }
 
-function buildResultCard(work, eagerCover = false) {
+function editionChoices(work, alternative = false) {
   const result = work.bestEdition || work;
-  const isBest = Boolean(work.isBestMatch);
   const editions = Array.isArray(work.editions) && work.editions.length ? work.editions : [result];
   const sources = Array.isArray(work.sources) && work.sources.length
     ? work.sources
@@ -404,15 +416,18 @@ function buildResultCard(work, eagerCover = false) {
     if (/\boriginal (?:scroll|manuscript)\b/i.test(title)) return 'Original text';
     return '';
   };
-  const editionInfo = editions.length > 1
+  const summary = alternative
+    ? (editions.length > 1 ? `Ebook versions (${editions.length})` : 'Ebook version')
+    : `${editions.length} versions · ${sources.length} ${sources.length === 1 ? 'source' : 'sources'}`;
+  return alternative || editions.length > 1
     ? `<details class="edition-disclosure">
-        <summary class="edition-count">${editions.length} versions · ${sources.length} ${sources.length === 1 ? 'source' : 'sources'}</summary>
+        <summary class="edition-count">${summary}</summary>
         <ul class="edition-list" aria-label="Available versions of ${safeAttr(work.title || result.title || 'this work')}">
           ${editions.map((edition, index) => {
             const editionTitle = String(edition.title || work.title || result.title || 'Untitled');
             const publication = [edition.publisher, edition._year].filter(Boolean).join(', ');
             const metadata = [
-              index === 0 ? 'Recommended' : `Version ${index + 1}`,
+              alternative ? '' : index === 0 ? 'Recommended' : `Version ${index + 1}`,
               edition.format ? String(edition.format).toUpperCase() : '',
               edition.language || '',
               publication,
@@ -422,7 +437,7 @@ function buildResultCard(work, eagerCover = false) {
             ].filter(Boolean);
             const accessibleVersion = [editionTitle, ...metadata].join(', ');
             return `<li>
-              <button type="button" class="edition-option${index === 0 ? ' is-default' : ''}" data-edition-choice="${index}" data-work-id="${safeAttr(work.id)}" aria-label="Add ${safeAttr(work.title || result.title || 'book')} to library, ${safeAttr(accessibleVersion)}">
+              <button type="button" class="edition-option${index === 0 && !alternative ? ' is-default' : ''}" data-edition-choice="${index}" data-work-id="${safeAttr(work.id)}" aria-label="Add ${safeAttr(work.title || result.title || 'book')} to library, ${safeAttr(accessibleVersion)}">
                 <span class="edition-option-copy"><strong>${escapeHTML(editionTitle)}</strong><span>${escapeHTML(metadata.join(' · ') || 'Available version')}</span><span class="edition-holding" data-edition-holding hidden></span></span>
                 <span class="edition-choice-icon" aria-hidden="true">${ADD_TO_LIBRARY_ICON}</span>
               </button>
@@ -431,6 +446,63 @@ function buildResultCard(work, eagerCover = false) {
         </ul>
       </details>`
     : '';
+}
+
+// Group only one unambiguous, full-title and author match. The action for
+// each ebook keeps its provider and edition, including shelf and retry state.
+function groupRecordingEditions() {
+  pairedWorks.clear();
+  if (!recordingResults) return;
+  const rows = recordingResults.querySelectorAll('.recording-result');
+  for (const row of rows) {
+    delete row.dataset.workId;
+    row.querySelector('.edition-disclosure')?.remove();
+  }
+  recordingItems.forEach((item, index) => {
+    const matches = lastSearchWorks.filter(work =>
+      normalizeLibraryQuery(work.title) === normalizeLibraryQuery(item.title) &&
+      (!item.language || work.editions.every(edition => !edition.language || edition.language === item.language)) &&
+      findOtherEdition([item], work));
+    if (matches.length !== 1 || pairedWorks.has(matches[0].id) || !rows[index]) return;
+    const [work] = matches;
+    pairedWorks.add(work.id);
+    rows[index].dataset.workId = work.id;
+    rows[index].insertAdjacentHTML('beforeend', editionChoices(work, true));
+  });
+  syncRecordingCovers();
+}
+
+// Catalog and ebook metadata arrive independently. Use a matched edition
+// only if the recording has no jacket or its own image failed to load.
+function syncRecordingCovers() {
+  recordingResults?.querySelectorAll('.recording-result').forEach((row, index) => {
+    const shell = row.querySelector('.result-cover-shell');
+    const edition = workById.get(row.dataset.workId)?.bestEdition;
+    const item = recordingItems[index];
+    const image = shell.querySelector('img');
+    if (!image) {
+      shell.insertAdjacentHTML('beforeend', coverImage(item?.coverUrl ? item : edition, index === 0));
+    } else if (image.hidden && edition) {
+      tryEbookCover(image);
+    }
+  });
+  bindSearchCovers(recordingResults);
+}
+
+function tryEbookCover(image) {
+  const row = image.closest('.recording-result');
+  if (!row?.dataset.workId || image.dataset.alternate) return false;
+  const url = safeResultCoverUrl(workById.get(row.dataset.workId)?.bestEdition);
+  if (!url || url === image.src) return false;
+  image.dataset.alternate = 'true';
+  image.src = url;
+  return true;
+}
+
+function buildResultCard(work, eagerCover = false) {
+  const result = work.bestEdition || work;
+  const isBest = Boolean(work.isBestMatch);
+  const editionInfo = editionChoices(work);
   const metaLine = [
     result.format ? String(result.format).toUpperCase() : '',
     result.source ? getSourceLabel(result.source) : '',
@@ -520,17 +592,24 @@ function appendSearchResultBatch() {
   updateImportActions();
 }
 
-function bindSearchCovers() {
-  searchResults.querySelectorAll('[data-result-cover]').forEach(image => {
+function bindSearchCovers(container = searchResults) {
+  container?.querySelectorAll('[data-result-cover]').forEach(image => {
     if (image.dataset.coverBound) return;
     image.dataset.coverBound = 'true';
-    image.addEventListener('load', () => { image.hidden = false; });
+    image.addEventListener('load', () => {
+      image.hidden = false;
+      if (container === recordingResults) {
+        image.parentElement.classList.toggle('square-jacket', image.naturalWidth >= image.naturalHeight * 0.92);
+      }
+    });
     image.addEventListener('error', () => {
       image.hidden = true;
+      if (tryEbookCover(image)) return;
       if (image.dataset.coverRetryAttempted) return;
       image.dataset.coverRetryAttempted = 'true';
+      const failedUrl = image.src;
       window.setTimeout(() => {
-        if (!image.isConnected) return;
+        if (!image.isConnected || image.src !== failedUrl) return;
         const retryUrl = retrySearchCoverUrl(image.currentSrc || image.src);
         if (retryUrl) image.src = retryUrl;
       }, SEARCH_COVER_RETRY_DELAY_MS);
@@ -558,6 +637,7 @@ function applySearchMetadata(updates) {
     card.querySelector('.result-cover-shell')?.insertAdjacentHTML('beforeend', coverImage(work.bestEdition, index === 0));
   });
   bindSearchCovers();
+  if (pairedWorks.size) syncRecordingCovers();
 }
 
 function observeSearchLoadMore() {
@@ -628,7 +708,7 @@ function setWords(element, text) {
 }
 
 function updateImportActions() {
-  for (const button of searchResults?.querySelectorAll('[data-edition-choice]') || []) {
+  for (const button of document.querySelectorAll('#search-view [data-edition-choice]')) {
     const { work, edition } = editionForAction(button);
     if (!edition) continue;
     // The work-level hint belongs to the card; a version names only itself.
@@ -670,7 +750,8 @@ const savingToShelf = new Set();
 
 async function saveOwnedBook(bookId) {
   if (savingToShelf.has(bookId)) return;
-  const focused = searchResults?.contains(document.activeElement) ? document.activeElement : null;
+  const focused = searchResults?.contains(document.activeElement) || recordingResults?.contains(document.activeElement)
+    ? document.activeElement : null;
   savingToShelf.add(bookId);
   updateImportActions();
   try {
@@ -688,6 +769,7 @@ document.addEventListener('xandrio:importchange', updateImportActions);
 
 function renderSearchResults() {
   if (!searchResults || !lastSearchWorks.length) return;
+  groupRecordingEditions();
   searchLoadObserver?.disconnect();
   visibleWorkCount = 0;
   const correctionNotice = lastSearchCorrection?.correctedQuery
@@ -698,9 +780,11 @@ function renderSearchResults() {
     <span data-search-load-status aria-live="polite"></span>
   </div>`;
   searchLoadMore = searchResults.querySelector('[data-search-load-more-wrap]');
-  appendSearchResultBatch();
-  observeSearchLoadMore();
-  if (searchSortWrap) searchSortWrap.hidden = false;
+  if (lastSearchWorks.length > pairedWorks.size) {
+    appendSearchResultBatch();
+    observeSearchLoadMore();
+  } else updateImportActions();
+  if (searchSortWrap) searchSortWrap.hidden = lastSearchWorks.length === pairedWorks.size;
   syncResultCompleteness();
 }
 
@@ -720,7 +804,9 @@ function syncResultCompleteness() {
   if (!lastSearchWorks.length) return;
   if (resultsCount) {
     const versionCount = lastSearchWorks.reduce((total, work) => total + (Number(work.versionCount) || Number(work.editionCount) || 0), 0);
-    const count = `${lastSearchWorks.length} ${lastSearchWorks.length === 1 ? 'work' : 'works'} · ${versionCount} ${versionCount === 1 ? 'version' : 'versions'}`;
+    const count = recordingItems.length
+      ? `${recordingItems.length} ${recordingItems.length === 1 ? 'audiobook' : 'audiobooks'} · ${versionCount} ${versionCount === 1 ? 'ebook' : 'ebooks'}`
+      : `${lastSearchWorks.length} ${lastSearchWorks.length === 1 ? 'work' : 'works'} · ${versionCount} ${versionCount === 1 ? 'version' : 'versions'}`;
     const text = searchInProgress ? `${count} · Searching other sources…` : count;
     if (resultsCount.textContent !== text) resultsCount.textContent = text;
     resultsCount.hidden = false;
@@ -979,7 +1065,7 @@ function renderSourceShelf() {
 
   const defaults = effectiveDefaultSources();
   const current = configuredSourceIds();
-  if (sourceReset) sourceReset.hidden = sameSources(current, defaults);
+  if (sourceReset) sourceReset.hidden = sameSources(current, defaults) && searchFormat === 'all';
   renderSourceMessage();
   updateFilterSummary();
 }
@@ -1027,28 +1113,29 @@ function searchErrorNeedsSettings(err) {
 
 // A second source can change ranking, group IDs and the recommended edition.
 // Restore an open version list and focus by provider + edition, never by rank.
-function finishSourceSearch(frame) {
+function reconcileResults(render) {
   const key = edition => JSON.stringify([edition.source, edition.hash]);
+  const cards = () => document.querySelectorAll('#search-view .result-card[data-work-id]');
   const expanded = new Set();
   const active = document.activeElement;
   const shown = visibleWorkCount;
   let focus;
-  for (const card of searchResults.querySelectorAll('.result-card[data-work-id]')) {
+  for (const card of cards()) {
     const work = workById.get(card.dataset.workId);
     if (!work) continue;
     if (card.querySelector('details[open]')) expanded.add(key(work.bestEdition));
-    if (card.contains(active)) {
+    if (card.contains(active) && !active.classList.contains('result-card-action')) {
       const choice = active.dataset.editionChoice;
       const edition = work.editions[Number(choice)] || work.bestEdition;
       focus = { id: key(edition), choice: choice !== undefined, summary: active.matches('summary'),
         cover: active.hasAttribute('data-work-add'), top: active.getBoundingClientRect().top };
     }
   }
-  presentSearchWorks(frame, { reconcile: true });
+  render();
   const sorted = sortedSearchWorks();
   const index = focus ? sorted.findIndex(w => w.editions.some(e => key(e) === focus.id)) : -1;
   while (visibleWorkCount < Math.min(sorted.length, Math.max(shown, index + 1))) appendSearchResultBatch();
-  for (const card of searchResults.querySelectorAll('.result-card[data-work-id]')) {
+  for (const card of cards()) {
     const work = workById.get(card.dataset.workId);
     const details = card.querySelector('details');
     if (details && work.editions.some(e => expanded.has(key(e)))) details.open = true;
@@ -1057,7 +1144,7 @@ function finishSourceSearch(frame) {
     if (choice === -1) continue;
     let next;
     if (details && focus.summary) next = details.querySelector('summary');
-    else if (details && (focus.choice || choice > 0)) {
+    else if (details && (focus.choice || choice > 0 || pairedWorks.has(work.id))) {
       details.open = true;
       next = details.querySelector('[data-edition-choice="' + choice + '"]');
     } else next = card.querySelector(focus.cover ? '[data-work-add]' : '[data-result-add]');
@@ -1110,26 +1197,29 @@ function presentSearchWorks(data, { reconcile = false } = {}) {
   if (!reconcile && isMobileSearchLayout()) setFilterPanelExpanded(false);
 }
 
-async function searchBooks() {
+async function searchBooks({ fromLink = false } = {}) {
   const query = searchInput.value.trim();
   if (!query) return;
-  if (audiobookMode) return deps.audiobooks.search(query);
-
   const selectedLanguage = languageFilter.value;
   const sources = configuredSourceIds();
+  if (navigator.onLine === false) {
+    invalidateSubmittedSearch();
+    renderSearchState({ icon: ERROR_ICON, title: "You're offline",
+      message: 'Reconnect to search sources. Downloaded books are in your library.', retry: true });
+    return;
+  }
+  const requestKey = JSON.stringify({ query, language: selectedLanguage, sources, searchFormat });
+  if (activeSearchRequest?.key === requestKey) return;
+  // Links from earlier releases can contain an ebook query and sources.
+  // Only a reader's search may also send that query to the recording catalogs.
+  if (fromLink) deps.audiobooks?.clearResults();
+  else if (searchFormat !== 'ebook') void deps.audiobooks?.search(query, selectedLanguage);
+  if (searchFormat === 'audiobook') return;
   if (!sources.length) {
     sourceSelectionMessage = 'Choose at least one available source.';
     renderSourceShelf();
     return;
   }
-  if (navigator.onLine === false) {
-    clearRenderedSearchResults();
-    renderSearchState({ icon: ERROR_ICON, title: "You're offline",
-      message: 'Reconnect to search sources. Downloaded books are in your library.', retry: true });
-    return;
-  }
-  const requestKey = JSON.stringify({ query, language: selectedLanguage, sources });
-  if (activeSearchRequest?.key === requestKey) return;
   activeSearchRequest?.controller.abort();
   const controller = new AbortController();
   activeSearchRequest = { key: requestKey, controller };
@@ -1142,6 +1232,7 @@ async function searchBooks() {
   if (searchSortWrap) searchSortWrap.hidden = true;
   latestSourceStatus = {};
   lastSearchWorks = [];
+  pairedWorks.clear();
   lastSearchIntent = null;
   lastSearchCorrection = null;
   workById = new Map();
@@ -1169,7 +1260,7 @@ async function searchBooks() {
             latestSourceStatus = frame.sourceStatus || {};
             searchInProgress = false;
             awaitingRest = false;
-            finishSourceSearch(frame);
+            reconcileResults(() => presentSearchWorks(frame, { reconcile: true }));
           }
           return;
         }
@@ -1200,7 +1291,11 @@ async function searchBooks() {
     if (!Array.isArray(data.works)) throw new Error('Incomplete search response');
     if (data.works.length === 0) {
       if (renderSourceFailure(sources)) return;
-      renderSearchState({ icon: SEARCH_ICON, title: 'No results found', message: 'Try a different title, author, or spelling.', empty: true });
+      if (!fromLink && recordingsEnabled && searchFormat === 'all') {
+        searchResults.innerHTML = '<p class="recording-hint">No ebooks found in the selected sources.</p>';
+      } else {
+        renderSearchState({ icon: SEARCH_ICON, title: 'No results found', message: 'Try a different title, author, or spelling.', empty: true });
+      }
       return;
     }
 
@@ -1243,7 +1338,7 @@ export function searchOnline(query) {
 
 function takeHandedOverQuery() {
   if (!handedOverQuery) return false;
-  setAudiobookMode(false);
+  setSearchFormat('all');
   searchInput.value = handedOverQuery;
   handedOverQuery = '';
   syncSearchClearButton();
@@ -1623,23 +1718,25 @@ function handleDropZoneDrop(event) {
   uploadBookFile(file);
 }
 
-function setAudiobookMode(enabled) {
-  if (audiobookMode === enabled) return;
-  audiobookMode = enabled;
-  setFilterPanelExpanded(false);
-  invalidateSubmittedSearch();
+function renderFormat() {
   const view = document.getElementById('search-view');
-  view.classList.toggle('searching-audiobooks', enabled);
+  document.getElementById('search-format').hidden = !recordingsEnabled;
+  view.classList.toggle('searching-audiobooks', searchFormat === 'audiobook');
   view.querySelectorAll('#search-format button').forEach(button => {
-    const selected = button.dataset.format === (enabled ? 'audiobook' : 'ebook');
+    const selected = button.dataset.format === searchFormat;
     button.classList.toggle('active', selected);
     button.setAttribute('aria-pressed', String(selected));
   });
-  searchBtn.textContent = enabled ? 'Search audiobooks' : 'Search sources';
-  document.getElementById('audiobook-results').hidden = !enabled;
-  document.getElementById('audiobook-search-hint').hidden = !enabled;
-  searchResults.hidden = enabled;
-  if (enabled) clearSearchUrl();
+  searchBtn.textContent = searchFormat === 'audiobook' ? 'Search audiobooks' : 'Search sources';
+  updateFilterSummary();
+}
+
+function setSearchFormat(format) {
+  if (searchFormat === format) return;
+  searchFormat = format;
+  invalidateSubmittedSearch();
+  renderFormat();
+  if (format === 'audiobook') clearSearchUrl();
   else updateSearchUrl();
 }
 
@@ -1648,6 +1745,7 @@ export function initSearch(options = {}) {
   searchInput = document.getElementById('search-input');
   searchBtn = document.getElementById('search-btn');
   searchResults = document.getElementById('search-results');
+  recordingResults = document.getElementById('audiobook-results');
   downloadError = document.getElementById('download-error');
   languageFilter = document.getElementById('language-filter');
   uploadBtn = document.getElementById('upload-btn');
@@ -1666,20 +1764,34 @@ export function initSearch(options = {}) {
   resultsCount = document.getElementById('search-results-count');
   searchSort = document.getElementById('search-sort');
   searchSortWrap = document.getElementById('search-sort-wrap');
+  deps.audiobooks?.bindSearch({
+    onConnection(enabled) {
+      recordingsEnabled = enabled;
+      if (!enabled) searchFormat = 'all';
+      renderFormat();
+    },
+    onResults(items) {
+      const regroup = pairedWorks.size || items.length;
+      recordingItems = items;
+      if (regroup && lastSearchWorks.length) reconcileResults(renderSearchResults);
+      else if (items.length) syncRecordingCovers();
+    }
+  });
 
   setFilterPanelExpanded(false, { moveFocus: false });
   const hasLinkedSources = isSearchRoute() && new URL(window.location.href).searchParams.has('sources');
   const initialUrlQuery = hydrateSearchWorkspaceFromUrl();
 
   loadSearchSources().then(() => {
+    const fromLink = !queryAwaitingSources;
     const waiting = queryAwaitingSources || initialUrlQuery;
     queryAwaitingSources = '';
-    if (!audiobookMode && waiting && isSearchRoute() && searchInput?.value.trim() === waiting) searchBooks();
+    if (waiting && isSearchRoute() && searchInput?.value.trim() === waiting) searchBooks({ fromLink });
   });
 
   document.getElementById('search-format')?.addEventListener('click', event => {
     const button = event.target.closest('[data-format]');
-    if (button) setAudiobookMode(button.dataset.format === 'audiobook');
+    if (button) setSearchFormat(button.dataset.format);
   });
   searchBtn?.addEventListener('click', searchBooks);
   searchInput?.addEventListener('keydown', (e) => {
@@ -1749,22 +1861,30 @@ export function initSearch(options = {}) {
     updateSearchUrl();
   });
   sourceReset?.addEventListener('click', () => {
+    setSearchFormat('all');
     resetSourceShelf();
+    invalidateSubmittedSearch();
+    updateSearchUrl();
+  });
+  document.getElementById('search-source-all')?.addEventListener('click', () => {
+    setSearchFormat('all');
+    selectedSources = new Set(SEARCH_SOURCES.filter(source => sourceAvailability.has(source.id) &&
+      sourceSearchAvailable(source.id)).map(source => source.id));
+    sourceSelectionMessage = '';
     invalidateSubmittedSearch();
     updateSearchUrl();
   });
   document.addEventListener('xandrio:viewchange', (e) => {
     if (e.detail.view === 'search') {
       if (takeHandedOverQuery()) return;
-      if (audiobookMode && !hasSearchUrlState()) return;
-      setAudiobookMode(false);
+      if (searchFormat === 'audiobook' && !hasSearchUrlState()) return;
       const previousWorkspace = searchWorkspaceKey();
       const query = hasSearchUrlState() ? hydrateSearchWorkspaceFromUrl() : '';
       const changed = previousWorkspace !== searchWorkspaceKey();
       if (changed) {
         renderSourceShelf();
-        if (query && searchSourcesReady) searchBooks();
-        else if (!query) clearRenderedSearchResults();
+        if (query && searchSourcesReady) searchBooks({ fromLink: true });
+        else if (!query) invalidateSubmittedSearch();
       }
       updateSearchUrl();
     } else {
@@ -1815,7 +1935,7 @@ export function initSearch(options = {}) {
     }
 
     const workAction = e.target.closest('[data-work-add], [data-result-add], [data-edition-choice]');
-    if (workAction && searchResults?.contains(workAction)) {
+    if (workAction && (searchResults?.contains(workAction) || recordingResults?.contains(workAction))) {
       e.preventDefault();
       e.stopPropagation();
       const work = workById.get(workAction.dataset.workId);

@@ -11,6 +11,7 @@ function connectionSettings(save) {
   const form = el('audiobook-form');
   const key = el('audiobook-key');
   const catalog = el('audiobook-catalog');
+  const includeCustom = el('audiobook-use-custom');
   const manifest = el('audiobook-manifest');
   const auto = el('audiobook-auto');
   const clear = el('audiobook-clear');
@@ -18,16 +19,19 @@ function connectionSettings(save) {
   const feedback = el('audiobook-feedback');
   let settings;
   function showCatalog() {
-    const custom = catalog.value === 'custom';
-    const saved = settings?.catalog === 'custom';
+    const all = catalog.value === 'all';
+    const custom = catalog.value === 'custom' || (all && includeCustom.checked);
+    const saved = settings?.customConfigured;
+    el('audiobook-custom-row').hidden = !all;
     el('audiobook-manifest-field').hidden = !custom;
     manifest.required = custom && !saved;
     manifest.placeholder = saved ? stored : 'https://…/manifest.json';
     const hint = el('audiobook-catalog-hint');
-    hint.hidden = catalog.value === 'none';
-    hint.textContent = custom
-      ? 'Use a trusted add-on with audiobook search and torrent hashes. Keep your TorBox key out of this URL.'
-      : 'The independent AudioBookBay Stremio add-on receives your searches. Only recordings cached on TorBox are shown.';
+    hint.textContent = all
+      ? custom ? 'Search your downloads, AudioBookBay and the custom catalog. TorBox checks which recordings are ready to add.'
+        : 'Search your downloads and AudioBookBay. TorBox checks which recordings are ready to add.'
+      : custom ? 'Your searches go to TorBox and the custom catalog. AudioBookBay is off.'
+        : 'Only recordings already in your TorBox account will appear.';
   }
   function render(next) {
     settings = next;
@@ -41,20 +45,22 @@ function connectionSettings(save) {
     el('audiobook-settings-hint').textContent = !allowed
       ? 'Turn on sources with unverified rights status above to use TorBox.'
       : 'Only admins can search and add recordings. Add only audio you can share with everyone in this library.';
-    catalog.value = next.catalog;
+    catalog.value = !configured || next.catalog === 'audiobookbay' ? 'all' : next.catalog;
+    includeCustom.checked = next.customConfigured;
     auto.checked = next.autoSearch;
     key.required = !configured;
     key.placeholder = configured ? stored : '';
     submit.textContent = configured ? 'Save changes' : 'Connect TorBox';
     clear.hidden = !configured;
-    for (const input of [key, catalog, auto, manifest, submit]) input.disabled = !allowed;
+    for (const input of [key, catalog, includeCustom, auto, manifest, submit]) input.disabled = !allowed;
     showCatalog();
   }
   async function change(remove) {
     if (form.hasAttribute('aria-busy')) return;
     const body = { catalog: catalog.value, autoSearch: auto.checked };
     if (key.value.trim()) body.apiKey = key.value.trim();
-    if (catalog.value === 'custom' && manifest.value.trim()) body.manifestUrl = manifest.value.trim();
+    if (catalog.value === 'all' && !includeCustom.checked) body.manifestUrl = '';
+    else if (catalog.value !== 'none' && manifest.value.trim()) body.manifestUrl = manifest.value.trim();
     form.setAttribute('aria-busy', 'true');
     submit.disabled = clear.disabled = true;
     feedback.textContent = remove ? 'Disconnecting…' : 'Checking connection…';
@@ -71,6 +77,7 @@ function connectionSettings(save) {
     }
   }
   catalog.addEventListener('change', showCatalog);
+  includeCustom.addEventListener('change', showCatalog);
   form.addEventListener('submit', event => { event.preventDefault(); void change(false); });
   clear.addEventListener('click', () => change(true));
   el('audiobook-connection').addEventListener('toggle', event => {
@@ -96,15 +103,26 @@ function button(label, action, primary = false) {
   return node;
 }
 
-function details(item, catalog) {
+function details(item) {
   const size = item.bytes >= 1e6 ? Math.ceil(item.bytes / 1e6) + ' MB' : Math.ceil(item.bytes / 1000) + ' KB';
-  const source = item.source === 'torbox' ? 'TorBox' : catalog === 'audiobookbay' ? 'AudioBookBay · TorBox' : 'Stremio · TorBox';
+  const source = item.source === 'torbox' ? 'TorBox' : item.catalog === 'audiobookbay' ? 'AudioBookBay' : 'Custom catalog';
   let language = item.language;
   if (language && Intl.DisplayNames) {
     try { language = new Intl.DisplayNames(document.documentElement.lang || 'en', { type: 'language' }).of(language); }
     catch { /* Keep the language code for unknown locales. */ }
   }
   return [language, item.fileCount > 1 ? item.fileCount + ' × ' + item.format : item.format, size, source].filter(Boolean).join(' · ');
+}
+
+function recordingCover() {
+  const cover = text('span', '', 'result-cover-shell');
+  cover.setAttribute('aria-hidden', 'true');
+  const badge = text('span', '', 'result-cover-fallback');
+  badge.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+    <path d="M3 15v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/>
+  </svg>`;
+  cover.append(badge);
+  return cover;
 }
 
 async function addRecording(item) {
@@ -122,6 +140,7 @@ async function addRecording(item) {
 export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookData, openBook, updateNarration }) {
   let config, loading, revision = 0;
   let query, suggestion, closePicker;
+  let searchVersion = 0, searchView;
   const offer = el('audiobook-offer');
   const results = el('audiobook-results');
   const renderSettings = connectionSettings(async (method, body) => {
@@ -131,18 +150,14 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
   });
 
   function configure(next) {
+    if (config || !next) clearResults();
     revision++;
     loading = null;
     config = next;
     renderSettings(config);
-    clearResults();
     suggestion?.controller.abort();
     suggestion = null;
-    el('search-format').hidden = !config?.enabled;
-    if (!config?.enabled) el('search-format').querySelector('[data-format="ebook"][aria-pressed="false"]')?.click();
-    el('audiobook-search-hint').textContent = config?.catalogConfigured
-      ? 'Search your TorBox downloads and cached recordings from the Stremio catalog.'
-      : 'Search your TorBox downloads by title or author.';
+    searchView?.onConnection(Boolean(config?.enabled));
     renderOffer();
   }
 
@@ -158,15 +173,26 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
   }
 
   function clearResults() {
+    searchVersion++;
     query?.controller.abort();
     query = null;
     results.replaceChildren();
+    results.hidden = true;
+    searchView?.onResults([]);
   }
 
-  async function lookup(body) {
+  async function search(value, language) {
+    if (!admin() || navigator.onLine === false) return;
+    const version = searchVersion;
+    if (!config) await refresh();
+    if (version !== searchVersion || !config?.enabled) return;
+    return lookup({ query: value }, language);
+  }
+
+  async function lookup(body, language) {
     const forBook = Boolean(body.bookId);
-    if (!forBook && query?.pending && query.query === body.query) return;
-    const state = { ...body, controller: new AbortController(), pending: true, started: Date.now() };
+    if (!forBook && query?.pending && query.query === body.query && query.language === language) return;
+    const state = { ...body, language, controller: new AbortController(), pending: true, started: Date.now() };
     if (forBook) {
       suggestion?.controller.abort();
       suggestion = state;
@@ -179,6 +205,11 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     try {
       const data = await apiSend('POST', '/api/audiobooks/search', body, { timeoutMs: 26000, signal: state.controller.signal });
       Object.assign(state, data);
+      if (language && language !== 'all') {
+        const matches = item => !item.language || item.language === language;
+        state.results = state.results?.filter(matches);
+        state.unavailable = state.unavailable?.filter(matches);
+      }
     } catch (error) {
       state.error = error.message;
     }
@@ -209,28 +240,32 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     const job = latestImport(item.selection);
     const id = item.recordingId || job?.result?.bookId;
     const progress = job && !['failed', 'cancelled', 'complete'].includes(job.status);
-    const row = text('div', '', 'recording-result');
-    const copy = text('div', '', 'recording-copy');
+    const row = picker ? text('div', '', 'recording-result') : text('article', '', 'recording-result result-card');
+    const copy = text('div', '', picker ? 'recording-copy' : 'result-card-copy');
     if (picker) {
       copy.append(text('strong', item.recommended ? 'Recommended audiobook' : 'Possible match', 'recording-label'));
       if (!item.recommended || !item.narrator) copy.append(text('span', item.name));
     } else {
-      copy.append(text('strong', item.title));
-      if (item.author) copy.append(text('span', item.author));
+      row.append(recordingCover());
+      copy.append(text('p', 'Audiobook', 'result-best-match recording-label'));
+      copy.append(text('h3', item.title, 'result-card-title'));
+      if (item.author) copy.append(text('p', item.author, 'result-card-author'));
     }
-    if (item.narrator) copy.append(text('span', 'Read by ' + item.narrator, 'recording-label'));
-    copy.append(text('span', details(item, config?.catalog), 'num'));
+    if (item.narrator) copy.append(text('p', 'Read by ' + item.narrator, 'recording-label'));
+    copy.append(text('p', details(item), picker ? 'num' : 'result-card-edition-meta'));
     if (job?.status === 'failed') copy.append(text('span', job.error?.error || 'Could not add this audiobook.', 'recording-error'));
     const action = button(id ? 'Open' : progress ? 'Adding…' : job?.status === 'failed' ? 'Retry' : 'Add',
       () => id ? openBook(id) : addRecording(item), !progress);
     action.disabled = Boolean(progress);
-    action.setAttribute('aria-label', action.textContent + ' ' + item.title);
+    if (!picker) action.classList.add('result-card-action');
+    action.setAttribute('aria-label', action.textContent + ' ' + item.title + (picker ? '' : ' audiobook'));
     row.append(copy, action);
     return row;
   }
 
   function present(container, state, picker) {
     const items = state.results || [];
+    const unavailable = state.unavailable || [];
     if (state.pending) {
       container.append(text('p', 'Checking for recorded audiobooks…', 'recording-hint'));
       return;
@@ -253,20 +288,39 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
             : 'Add saves a copy to the shared library.';
         container.append(text('p', note, 'recording-hint'));
       }
-    } else if (!state.error && !state.warnings?.length) {
+    } else if (!state.error && !state.warnings?.length && !unavailable.length) {
       container.append(text('p', 'No playable recording found.', 'recording-hint'));
+    }
+    if (unavailable.length) {
+      const group = document.createElement('details');
+      group.className = 'recording-unavailable';
+      group.open = !items.length && unavailable.length <= 3;
+      const label = unavailable.every(item => item.reason === 'uncached') ? 'Not cached on TorBox' : 'Unavailable recordings';
+      group.append(text('summary', `${label} (${unavailable.length})`, 'recording-label'));
+      const list = document.createElement('ul');
+      for (const item of unavailable) {
+        const reason = item.reason === 'uncached' ? 'Not cached on TorBox'
+          : item.reason === 'unsupported' ? 'No compatible audio files' : 'Availability unknown';
+        const entry = text('li', [item.title, item.author].filter(Boolean).join(' · '));
+        entry.append(text('span', reason, 'recording-label'));
+        list.append(entry);
+      }
+      group.append(list);
+      container.append(group);
     }
     for (const warning of state.error ? [state.error] : state.warnings || []) {
       container.append(text('p', warning, 'recording-hint'));
     }
-    if (picker && (!items.length || state.warnings?.length || items.some(item => latestImport(item.selection)?.status === 'failed'))) {
-      container.append(button('Search again', () => lookup({ bookId: state.bookId })));
+    if (state.error || state.warnings?.length || (picker && (!items.length || items.some(item => latestImport(item.selection)?.status === 'failed')))) {
+      container.append(button('Search again', () => picker ? lookup({ bookId: state.bookId }) : search(state.query, state.language)));
     }
   }
 
   function renderResults() {
     results.replaceChildren();
+    results.hidden = !query;
     if (query) present(results, query, false);
+    searchView?.onResults(query?.results || []);
   }
 
   function renderOffer() {
@@ -342,7 +396,8 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     if (currentSuggestion()?.results?.some(item => latestImport(item.selection))) renderOffer();
   });
   return {
-    search: value => lookup({ query: value }),
+    bindSearch(view) { searchView = view; },
+    search,
     clearResults, recommended,
     openPicker(switchEdition) {
       closePicker = switchEdition;

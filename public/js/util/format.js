@@ -151,5 +151,6 @@ export function libraryCoverSrc(book) {
 export function coverImageHTML(book, className = '', alt = '') {
   const placeholder = coverPlaceholderSrc(book?.title);
   const src = book?.coverUrl || libraryCoverSrc(book) || placeholder;
+  if (book?.sourceFormat === 'Audiobook') className += ' recording-cover';
   return `<img src="${safeAttr(src)}" alt="${safeAttr(alt)}" class="${className}" loading="lazy" data-cover-fallback="${safeAttr(placeholder)}" />`;
 }

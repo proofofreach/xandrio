@@ -10,7 +10,7 @@ const dynamicCopy = [
   '.voice-readiness', '.voice-card-meta', '.voice-section-title', '#voice-filter-count',
   '#settings-voice-hint', '#settings-identity-detail', '#app-version-status', '.provider-status-badge',
   '.settings-menu-value:not(#settings-voice-summary)', '.settings-badge', '.settings-status',
-  '#audiobook-settings-hint', '#audiobook-catalog-hint', '#audiobook-search-hint', '#audiobook-feedback',
+  '#audiobook-settings-hint', '#audiobook-catalog-hint', '#audiobook-feedback', '.edition-count',
   '.recording-label', '.recording-hint', '.recording-error', '#audiobook-offer summary', '#player-narration-ready',
   '.pl-card-title', '.pl-card-sub', '#chapter-trigger-ordinal', '#chapter-sheet-title',
   '#library-scope-label', '#library-title-text', '#library-count', '#search-results-count', '#search-filter-summary',
@@ -44,6 +44,12 @@ function translate(source) {
     .replace(/^(\d+) minutes?$/, '$1 分钟')
     .replace(/^(\d+) works? · (\d+) versions?$/, '$1 部作品 · $2 个版本')
     .replace(/^(\d+) works? · (\d+) versions? · Searching other sources…$/, '$1 部作品 · $2 个版本 · 正在搜索其他来源…')
+    .replace(/^(\d+) audiobooks? · (\d+) ebooks?$/, '$1 本有声书 · $2 本电子书')
+    .replace(/^(\d+) audiobooks? · (\d+) ebooks? · Searching other sources…$/, '$1 本有声书 · $2 本电子书 · 正在搜索其他来源…')
+    .replace(/^Ebook versions \((\d+)\)$/, '电子书版本（$1）')
+    .replace(/^Unavailable recordings \((\d+)\)$/, '暂不可用的录音（$1）')
+    .replace(/^Not cached on TorBox \((\d+)\)$/, 'TorBox 未缓存（$1）')
+    .replace(/^([^·]+) · Audiobooks(, |$)/, '$1 · 有声书$2')
     .replace(/^Search online for “([^]+)”$/, '在线搜索“$1”')
     .replace(/^Save to My Shelf: ([^]+)$/, '保存到我的书架：$1')
     .replace(/^Language and sources, (\d+) selected$/, '语言和来源，已选 $1 项')

@@ -4,7 +4,7 @@ Xandrio is a self-hosted personal reading server. You run it on your hardware an
 
 It imports EPUB, MOBI, AZW, AZW3, PRC, and PDF files; searches supported sources; and provides mobile-friendly, offline-capable audiobook playback. Narration can use Microsoft Edge, local Kokoro, or local Chatterbox.
 
-Prefer an existing recording? [Connect TorBox](docs/RECORDED_AUDIOBOOKS.md) in **Settings → Book sources**, then search in **Add books → Audiobooks** or open the narrator picker on an ebook. A matching recording appears above generated voices. Each edition keeps its own listening position and bookmarks.
+Prefer an existing recording? [Connect TorBox](docs/RECORDED_AUDIOBOOKS.md) in **Settings → Book sources**, then search **Add books** by title or author. Ready recordings appear first, with matching ebooks under the same title. In the player, a matching recording appears above generated voices. Each edition keeps its own listening position and bookmarks.
 
 Existing Calibre users can install the Xandrio desktop plugin from **Settings → Calibre**, pair it with a one-time code, then send selected books or their full library with metadata and cover art. See [docs/CALIBRE.md](docs/CALIBRE.md).
 
@@ -47,7 +47,7 @@ The UI labels provider results so an operator can distinguish an upload, a sourc
 | Ocean of PDF, WeLib | Rights status unverified | Select in Add books → Language and sources. If the site requires verification, open the search there and add a saved file. |
 | Anna's Archive | Deprecated | Existing imports remain available. Search and new imports are disabled. |
 | Z-Library | Rights status unverified | Connect in Settings → Sources. Some mirrors require sign-in for search. |
-| TorBox and optional Stremio audiobook catalog | Rights status unverified | Admins can [connect TorBox](docs/RECORDED_AUDIOBOOKS.md) to search account downloads and optionally check cached catalog results. |
+| TorBox and optional Stremio audiobook catalogs | Rights status unverified | Admins can [connect TorBox](docs/RECORDED_AUDIOBOOKS.md) to search account downloads, AudioBookBay and a custom catalog together. |
 | OPDS | Operator-configured catalog | Configure the catalog and its credentials if needed |
 
 Providers are independent services. Their terms, availability, accounts, rate limits, and rights status can change. Sources with unverified rights status are disabled on a new instance until the operator separately enables them. A provider can be left unconfigured or excluded without disabling upload or any other provider.

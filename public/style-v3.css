@@ -479,6 +479,9 @@ summary:focus-visible,
   display: block;
   transition: opacity 300ms ease;
 }
+/* Recording jackets are often square. Keep the title and credits in view. */
+#library-view img.recording-cover,
+img.book-actions-cover.recording-cover { object-fit: contain; }
 /* Subtle book-spine shadow on the left edge */
 .book-cover-wrap::after {
   content: '';
@@ -1900,8 +1903,8 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
 
 /* Recorded audiobooks */
 #audiobook-settings[hidden], #audiobook-manifest-field[hidden], #audiobook-clear[hidden],
-#search-format[hidden], #audiobook-search-hint[hidden], #search-view .search-results[hidden],
-#search-view.searching-audiobooks :is(.search-toolbar, #search-filter-summary),
+#search-format[hidden], #audiobook-custom-row[hidden], #audiobook-results[hidden],
+#search-view.searching-audiobooks .search-source-shelf,
 #voice-sheet :is(#player-voice-filter-bar, #player-voice-list)[hidden] { display: none; }
 #audiobook-connection summary {
   justify-content: space-between;
@@ -1941,10 +1944,25 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
 #audiobook-feedback:empty { display: none; }
 #search-format {
   width: 100%;
-  grid-template-columns: 1fr 1fr;
-  margin-bottom: var(--space-3);
+  grid-column: 1 / -1;
+  grid-template-columns: 1fr minmax(max-content, 1.4fr) 1fr;
 }
-#search-format button { min-height: var(--touch-min); padding-inline: var(--space-2); }
+#search-format button { min-height: var(--touch-min); padding-inline: var(--space-1); }
+.recording-unavailable { font-size: var(--text-subhead); }
+.recording-unavailable summary {
+  min-height: var(--touch-min);
+  padding-block: var(--space-3);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.recording-unavailable ul { list-style: none; padding: 0; }
+.recording-unavailable li {
+  padding-block: var(--space-2);
+  color: var(--text);
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.recording-unavailable li span { display: block; margin-top: var(--space-1); color: var(--text-secondary); }
 #audiobook-offer { margin-bottom: var(--space-3); flex-shrink: 0; }
 #audiobook-offer > button, #audiobook-offer summary {
   width: 100%;
@@ -1953,14 +1971,10 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
   cursor: pointer;
 }
 #audiobook-offer summary { padding-block: var(--space-3); }
-.recording-result {
+#audiobook-offer .recording-result {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding-block: var(--space-3);
-  border-bottom: 1px solid var(--border);
-}
-#audiobook-offer .recording-result {
   padding: var(--space-3);
   background: var(--surface);
   border: 0;

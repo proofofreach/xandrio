@@ -5409,7 +5409,7 @@ registerListeningQueueRoutes(app, {
 });
 
 const audiobookRoutes = registerAudiobookRoutes(app, {
-  configFile: path.join(DATA_DIR, 'audiobooks.json'), cacheDir: CACHE_DIR,
+  configFile: path.join(DATA_DIR, 'audiobooks.json'), cacheDir: CACHE_DIR, searchCoverService,
   readSettingsSync, requireAdmin, booksStore, userIdFor: positionUserId, publicBookRecord,
   importClaims: createImportClaims({ directory: IMPORT_CLAIMS_DIR }), bookMutationLocks, addBookToShelf,
   downloadImportGate, rejectWhenStorageFull,
