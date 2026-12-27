@@ -86,9 +86,11 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     const recordings = page.locator('#audiobook-results');
     const ebooks = page.locator('#search-results');
     await recordings.getByText('Atlas Shrugged', { exact: true }).first().waitFor();
-    await ebooks.getByText('Anthem', { exact: true }).waitFor();
-    assert.equal(await recordings.locator('.recording-result').count(), 2);
-    assert.equal(await ebooks.locator('.result-card').count(), 1, 'one prominent result per matching title');
+    const anthem = recordings.getByRole('button', { name: 'Request Anthem audiobook', exact: true });
+    await anthem.waitFor();
+    await recordings.locator('.edition-disclosure summary').nth(1).waitFor();
+    assert.equal(await recordings.locator('.recording-result').count(), 7);
+    assert.equal(await ebooks.locator('.result-card').count(), 0, 'group both ebook alternatives before the slow detail finishes');
     assert.equal(ebookSearches.length, 1);
     assert.equal(searches.filter(x => x.query === 'Ayn Rand').length, 1);
     const waitForJacket = width => page.waitForFunction(expected => {
@@ -104,6 +106,7 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     assert(await atlas.locator('[data-edition-choice]').isVisible());
     await recordings.getByText('Checking for recorded audiobooks…').waitFor();
     assert(await recordings.getByRole('button', { name: 'Add Atlas Shrugged audiobook', exact: true }).isEnabled());
+    assert(await anthem.isEnabled());
     await releaseDetail();
     await recordings.getByText('Checking for recorded audiobooks…').waitFor({ state: 'hidden' });
     const noDeadEnds = async () => {

@@ -42,16 +42,23 @@ async function checkDiscovery({ dir, request, headers, json, mode, trace, until,
   const partial = await first.frame();
   assert(partial.partial && partial.results[0].selection && !partial.unavailable.length);
   assert.equal(partial.results[0].title, 'Atlas Shrugged');
+  assert.equal(partial.requests.length, 6, 'offer checked requests alongside a ready book before the slow detail finishes');
+  assert(partial.requests.every(item => item.selection && !item.format));
   assert.match((await trace()).slice(offset), /waiting detail/);
   const other = await stream();
   const shared = await other.frame();
   assert(shared.partial);
   assert.notEqual(shared.results[0].selection, partial.results[0].selection);
+  assert.notEqual(shared.requests[0].selection, partial.requests[0].selection);
   await first.cancel();
   await fs.writeFile(path.join(dir, 'release-detail'), '');
   const final = await other.frame();
   assert.equal(final.partial, false);
   assert.equal(final.results[0].selection, shared.results[0].selection);
+  assert.equal(final.requests.length, 7);
+  for (const choice of shared.requests) {
+    assert.equal(final.requests.find(item => item.title === choice.title)?.selection, choice.selection);
+  }
   assert.equal(final.unavailable.length, 7);
   assert.deepEqual(final.warnings, []);
   const log = (await trace()).slice(offset);

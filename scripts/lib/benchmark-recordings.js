@@ -18,7 +18,7 @@ module.exports = async function benchmarkRecordings({ dir, request, headers, jso
       ...headers, Accept: 'application/x-ndjson, application/json'
     });
     assert.equal(res.status, 200);
-    let buffer = '', first, cover, final;
+    let buffer = '', first, firstRequest, cover, final;
     for await (const line of res.body.pipeThrough(new TextDecoderStream())) {
       // Each network read can contain part of a line or several complete ones.
       buffer += line;
@@ -30,12 +30,15 @@ module.exports = async function benchmarkRecordings({ dir, request, headers, jso
     const complete = ms(start);
     assert(final && !final.partial && !final.warnings.length);
     assert.deepEqual(final.results.map(r => r.title), ['Atlas Shrugged']);
+    assert.equal(final.requests.length, 7);
+    assert(firstRequest !== undefined);
     assert.equal(final.unavailable.length, 7);
     const covered = await cover;
     const calls = (await trace()).slice(offset).trim().split('\n').filter(Boolean).length;
-    return { first, covered, complete, calls };
+    return { first, firstRequest, covered, complete, calls };
     function accept(frame) {
       final = frame;
+      if (frame.requests?.length) firstRequest ??= ms(start);
       if (cover || !frame.results?.length) return;
       const match = frame.results[0];
       assert(match.selection && match.title === 'Atlas Shrugged');
