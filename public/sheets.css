@@ -401,3 +401,22 @@
   inset: -14px -60px;
 }
 .has-sheet-drag .voice-sheet-header { touch-action: none; }
+
+/* Multipart chapters disclose their original, individually playable sections. */
+.chapter-sheet-panel .chapter-parts { border-top: 1px solid var(--border); }
+.chapter-sheet-panel .chapter-parts > summary { cursor: pointer; list-style: none; }
+.chapter-parts > summary::-webkit-details-marker { display: none; }
+.chapter-parts .chapter-chevron {
+  width: 9px;
+  height: 9px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.chapter-parts[open] .chapter-chevron { transform: rotate(45deg); }
+.chapter-sheet-panel .chapter-parts[open] .chapter-list-item.is-multipart .chapter-list-meta { display: none; }
+.chapter-sheet-panel .chapter-parts .chapter-part {
+  padding-inline-start: 24px;
+  min-height: 48px;
+}
+.chapter-sheet-panel .chapter-parts .chapter-part .chapter-list-title { font-size: var(--text-subhead); }
