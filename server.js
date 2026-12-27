@@ -104,6 +104,8 @@ const { registerListeningQueueRoutes } = require('./lib/routes/listening-queue-r
 const { registerOperatorPolicyRoutes } = require('./lib/routes/operator-policy-routes');
 const { registerBookGuideRoutes } = require('./lib/routes/book-guide-routes');
 const { registerLibraryBookRoutes } = require('./lib/routes/library-book-routes');
+const { registerAudiobookRoutes } = require('./lib/routes/audiobook-routes');
+const { isRecordingId, isRecordingDirectory, recordedChapters, recordedNarrationContext, RECORDING_VARIANT } = require('./lib/recorded-audio');
 const { registerAudioPrepRoutes } = require('./lib/routes/audio-prep-routes');
 const { registerSyncPositionRoutes } = require('./lib/routes/sync-position-routes');
 const { createBookGuideJournal } = require('./lib/book-guide-journal');
@@ -933,6 +935,7 @@ function getInstantVoiceFor(voiceId) {
 }
 
 function isPremiumVoiceActive(bookId) {
+  if (isRecordingId(bookId)) return false;
   return isPreparedVoice(registeredVoiceEntries().find(v => v.id === getActiveVoice(bookId)));
 }
 
@@ -1086,6 +1089,8 @@ async function dropExcludedBookPins() {
 }
 
 function getBookNarration(bookId) {
+  if (isRecordingId(bookId)) return { bookId, voiceId: 'recorded', voiceName: 'Recorded audiobook',
+    premiumActive: false, fallbackPolicy: 'wait', inherited: false };
   const settings = readSettingsSync();
   const saved = bookNarrationPin(settings, bookId);
   const voiceId = saved?.voiceId || getActiveVoice();
@@ -1891,6 +1896,11 @@ function pinnableVoiceIds(bookVoiceId) {
 }
 
 async function resolveNarrationContext(bookId, chapterIndex, request = null) {
+  if (isRecordingId(bookId)) {
+    const context = recordedNarrationContext((await booksStore.load())[bookId]);
+    await requireRecordingChapter(context.tts, bookId, chapterIndex);
+    return context;
+  }
   const preference = getBookNarration(bookId);
   const pinnedVoice = typeof request === 'object' ? request?.voiceId : null;
   const requestedTier = typeof request === 'object' ? request?.tier : request;
@@ -2114,6 +2124,13 @@ function writeSseEvent(res, message) {
   res.write(`data: ${JSON.stringify(message.data)}\n\n`);
 }
 
+async function requireRecordingChapter(source, bookId, chapterIndex) {
+  const audioPath = source.chapterPath(bookId, chapterIndex);
+  const stat = await fs.stat(audioPath).catch(() => null);
+  if (!stat?.isFile() || !stat.size) throw Object.assign(new Error('Chapter not found'), { statusCode: 404 });
+  return audioPath;
+}
+
 async function ensureChapterAudioPrepared(bookId, chapterIndex, options = {}) {
   const throwIfAborted = () => {
     if (!options.signal?.aborted) return;
@@ -2122,6 +2139,10 @@ async function ensureChapterAudioPrepared(bookId, chapterIndex, options = {}) {
     throw error;
   };
   throwIfAborted();
+  if (isRecordingId(bookId)) {
+    const source = recordedNarrationContext((await booksStore.load())[bookId]);
+    return requireRecordingChapter(source.tts, bookId, chapterIndex);
+  }
   const clean = Boolean(options.clean);
   const priority = options.priority || 'background';
   const tier = options.tier === 'instant' ? 'instant' : 'active';
@@ -2497,7 +2518,8 @@ function probeNarrationDuration(audioPath) {
 async function getPreparationStatus(bookId, book, query = {}, options = {}) {
   const preference = getBookNarration(bookId);
   const voiceId = preference.voiceId;
-  const tts = fixedNarrationWorker(voiceId);
+  const recorded = isRecordingId(bookId);
+  const tts = recorded ? recordedNarrationContext(book).tts : fixedNarrationWorker(voiceId);
   const variantKey = String(tts.variantKeyProvider());
   const chapters = await getChaptersCached(book.path);
   const playable = chapters.map(isPlayableChapter);
@@ -2507,6 +2529,7 @@ async function getPreparationStatus(bookId, book, query = {}, options = {}) {
     try {
       const stat = await fs.stat(audioPath);
       if (!stat.size) throw new Error('Empty audio');
+      if (recorded) return { ready: true, seconds: chapter.estimatedDuration, estimated: false };
       const key = `${audioPath}:${stat.size}:${stat.mtimeMs}`;
       let duration = narrationDurations.get(key);
       if (!duration) {
@@ -2547,8 +2570,8 @@ async function getPreparationStatus(bookId, book, query = {}, options = {}) {
   const readyChapters = durations.filter((item, index) => playable[index] && item.ready).length;
   const totalChapters = playable.filter(Boolean).length;
   const premiumActive = isPreparedVoice(registeredVoiceEntries().find(voice => voice.id === voiceId));
-  return { ...preference, voiceId, voiceName: registeredVoiceEntries().find(voice => voice.id === voiceId)?.name || voiceId, requestedVoiceId: voiceId, variantKey,
-    enabled: isPremiumPrepEnabled(), premiumActive, instantVoice: getInstantVoiceFor(voiceId),
+  return { ...preference, voiceId, voiceName: book.recordingNarrator || preference.voiceName, requestedVoiceId: voiceId, variantKey,
+    enabled: !recorded && isPremiumPrepEnabled(), premiumActive, instantVoice: recorded ? null : getInstantVoiceFor(voiceId),
     status: selectedState?.desiredState === 'paused' ? 'userPaused' :
       (totalChapters > 0 && readyChapters === totalChapters ? 'ready' : selectedState?.status === 'ready' ? 'idle' : selectedState?.status || 'idle'),
     jobId: selectedState?.jobId || null, readyChapters, totalChapters,
@@ -2652,6 +2675,7 @@ const playbackPrefetch = createPlaybackPrefetchCoordinator({
 });
 
 function observePlaybackHorizon({ bookId, chapterIndex, sessionId, voiceId, tier: requestedTier = 'active' }) {
+  if (isRecordingId(bookId)) return playbackPrefetch.removeSession(sessionId);
   const tier = requestedTier === 'instant' ? 'instant' : 'active';
   const voice = voiceId || voiceForTier(tier, bookId);
   const tts = fixedNarrationWorker(voice);
@@ -2681,8 +2705,8 @@ const hlsAudioStreamer = createHlsAudioStreamer({
 
 async function inspectChapterAudio(bookId, chapterIndex, options = {}) {
   const clean = Boolean(options.clean);
-  const tier = options.tier === 'instant' ? 'instant' : 'active';
-  const tts = options.tts || ttsForTier(tier, bookId);
+  const tier = isRecordingId(bookId) ? 'recorded' : options.tier === 'instant' ? 'instant' : 'active';
+  const tts = options.tts || (tier === 'recorded' ? recordedNarrationContext((await booksStore.load())[bookId]).tts : ttsForTier(tier, bookId));
   const outputPath = clean ? tts.cleanChapterPath(bookId, chapterIndex) : tts.chapterPath(bookId, chapterIndex);
   let ready = false;
   let size = 0;
@@ -2692,6 +2716,7 @@ async function inspectChapterAudio(bookId, chapterIndex, options = {}) {
     size = stat.size;
   } catch {}
 
+  if (!ready && tier === 'recorded') throw Object.assign(new Error('Chapter not found'), { statusCode: 404 });
   const manifest = tts.getChapterManifest(bookId, chapterIndex);
   const totalChunks = manifest ? manifest.totalChunks : 0;
   const readyChunks = manifest ? manifest.chunks.filter(chunk => chunk.status === 'ready').length : 0;
@@ -2726,6 +2751,7 @@ async function inspectChapterAudio(bookId, chapterIndex, options = {}) {
 // Book Document owns chapter-cache versioning, in-flight deduplication, and
 // XBook text repairs. These thin names preserve existing server callers.
 async function getChaptersCached(bookPath) {
+  if (isRecordingDirectory(bookPath)) return recordedChapters(bookPath);
   return bookDocument.getChaptersCached(bookPath);
 }
 
@@ -3703,6 +3729,7 @@ app.post('/api/download/:jobId/cancel', (req, res) => {
     return res.status(409).json({ error: 'This import can no longer be cancelled.' });
   }
   job.cancellationRequested = true;
+  job.controller?.abort();
   emitImportJob(job, 'progress', { label: 'Cancelling…', detail: 'Waiting for the current processing step to stop.' });
   res.json(importJobSnapshot(job));
 });
@@ -3882,6 +3909,7 @@ registerCalibreRoutes(app, {
 // The library record also contains paths, ownership, and import diagnostics.
 // Keep the public response explicit so new stored fields stay private.
 const PUBLIC_BOOK_FIELDS = Object.freeze([
+  'recordingNarrator', 'recordingSource',
   'id', 'title', 'author', 'publisher', 'publishedDate', 'description',
   'subjects', 'language', 'isbn', 'series', 'seriesIndex',
   'searchedTitle', 'searchedAuthor', 'sourceFormat', 'sourceDeletedAfterExtract',
@@ -4185,7 +4213,8 @@ async function getOfflineBookChapters(bookId) {
     error.statusCode = 404;
     throw error;
   }
-  return { book, chapters: await markUnspeakableChapters(bookId, book, await getChaptersCached(book.path)) };
+  const chapters = await getChaptersCached(book.path);
+  return { book, chapters: isRecordingId(bookId) ? chapters : await markUnspeakableChapters(bookId, book, chapters) };
 }
 
 // Only skip planning for long prose when note removal cannot silence it.
@@ -4244,12 +4273,13 @@ const offlineReadinessNotifications = createOfflineReadinessNotifications({
 });
 
 function offlinePreparationIdentity(bookId) {
-  const sourceVoice = voiceForTier('active', bookId);
-  const sourceVariantKey = String(getTTSVariantKeyForVoice(sourceVoice) || 'default');
+  const recorded = isRecordingId(bookId);
+  const sourceVoice = recorded ? 'recorded' : voiceForTier('active', bookId);
+  const sourceVariantKey = recorded ? RECORDING_VARIANT : String(getTTSVariantKeyForVoice(sourceVoice) || 'default');
   return {
     sourceVoice,
     sourceVariantKey,
-    sourceChunkSize: getChunkSizeForVoice(sourceVoice),
+    sourceChunkSize: recorded ? 1 : getChunkSizeForVoice(sourceVoice),
     packageVariantKey: offlineAudioPackage.packageVariantKey(sourceVariantKey),
     bitrateKbps: OFFLINE_AUDIO_BITRATE_KBPS
   };
@@ -4257,7 +4287,7 @@ function offlinePreparationIdentity(bookId) {
 
 async function offlinePackageInput(bookId, identity = offlinePreparationIdentity(bookId)) {
   const target = await getOfflineBookChapters(bookId);
-  const rules = effectiveRules(await loadJSON(PRONUNCIATIONS_FILE, {}), bookId);
+  const rules = isRecordingId(bookId) ? [] : effectiveRules(await loadJSON(PRONUNCIATIONS_FILE, {}), bookId);
   return { bookId, ...target, rules, identity };
 }
 
@@ -4304,6 +4334,7 @@ function pinnedOfflinePreparationIdentity(request = {}) {
 }
 
 function offlineSourceWorker(identity) {
+  if (identity.sourceVoice === 'recorded') return null;
   return ttsForTier('active').workerForVariant(identity.sourceVariantKey, {
     voice: identity.sourceVoice,
     chunkSize: identity.sourceChunkSize
@@ -4321,6 +4352,7 @@ function throwIfOfflinePreparationAborted(signal) {
 
 async function offlineSourceRecipe(bookId, chapterIndex, identity, signal = null, snapshot = null) {
   throwIfOfflinePreparationAborted(signal);
+  if (isRecordingId(bookId)) return null;
   const { book, chapters } = snapshot || await getOfflineBookChapters(bookId);
   throwIfOfflinePreparationAborted(signal);
   const chapter = chapters[chapterIndex];
@@ -4491,7 +4523,7 @@ async function resolveStitchedOfflineSource(sourcePath, recipe, signal = null) {
 }
 
 async function inspectOfflineChapterAudio(bookId, chapterIndex, request = {}, snapshot = null) {
-  const activeIdentity = pinnedOfflinePreparationIdentity(request);
+  const activeIdentity = pinnedOfflinePreparationIdentity({ ...request, bookId });
   const identity = request.packageVariantKey && !request.sourceVoice
     ? activeIdentity.packageVariantKey === request.packageVariantKey
       ? activeIdentity
@@ -5104,6 +5136,7 @@ async function warmImportedBookAudio(bookId, bookPath) {
 }
 
 async function retryImportedBookAudio(bookId) {
+  if (isRecordingId(bookId)) throw Object.assign(new Error('Recorded audio cannot be regenerated.'), { statusCode: 409 });
   const books = await loadJSON(BOOKS_FILE, {});
   const book = books[bookId];
   if (!book || deletedBookIds.has(bookId)) {
@@ -5375,11 +5408,25 @@ registerListeningQueueRoutes(app, {
   withBookStateLock: bookMutationLocks.withBookStateLock
 });
 
+const audiobookRoutes = registerAudiobookRoutes(app, {
+  configFile: path.join(DATA_DIR, 'audiobooks.json'), cacheDir: CACHE_DIR,
+  readSettingsSync, requireAdmin, booksStore, userIdFor: positionUserId, publicBookRecord,
+  importClaims: createImportClaims({ directory: IMPORT_CLAIMS_DIR }), bookMutationLocks, addBookToShelf,
+  downloadImportGate, rejectWhenStorageFull,
+  // Admission already reclaimed space. Recheck the hard floor for each
+  // input/output file without scanning the entire TTS cache per track.
+  ensureSpace: bytes => audioCacheBudget.ensureWritableSpace(bytes, { reclaim: false }),
+  createImportJob, progressForImportJob, emitImportJob
+});
+
 registerOperatorPolicyRoutes(app, {
   requireAdmin,
   settingsFile: SETTINGS_FILE,
   jsonStore,
-  updateSettingsCache
+  updateSettingsCache(settings) {
+    updateSettingsCache(settings);
+    if (!operatorPolicyStatus(settings).unverifiedSourcesEnabled) audiobookRoutes.invalidate();
+  }
 });
 
 registerBookGuideRoutes(app, {
@@ -5505,6 +5552,7 @@ if (require.main === module) {
     const importClaimSweep = await sweepAbandonedImportClaims({
       directory: IMPORT_CLAIMS_DIR,
       cacheDir: CACHE_DIR,
+      removeFile: file => isRecordingDirectory(file) ? fs.rm(file, { recursive: true, force: true }) : fs.unlink(file),
       loadBooks: async () => {
         await fs.access(BOOKS_FILE);
         return booksStore.load();

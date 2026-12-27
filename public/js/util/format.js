@@ -135,7 +135,12 @@ export function coverPlaceholderSrc(title) {
 // recover a cover.
 export function libraryCoverSrc(book) {
   const id = String(book?.id || '');
-  return id && !book.coverUnavailable ? `${API_BASE}/api/cover/${encodeURIComponent(id)}` : '';
+  if (!id || book.coverUnavailable) return '';
+  const url = `${API_BASE}/api/cover/${encodeURIComponent(id)}`;
+  // An offline title snapshot points to the account-scoped cache. Keep
+  // that address for the player, ambient color and lock-screen artwork.
+  return typeof book.coverUrl === 'string' && book.coverUrl.startsWith(url + '?xandrio-offline-scope=')
+    ? book.coverUrl : url;
 }
 
 // Unified cover <img> markup with a lettered-placeholder fallback, used by

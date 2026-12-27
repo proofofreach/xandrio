@@ -21,6 +21,7 @@ import { initSearch, searchOnline } from './js/views/search.js';
 import { initImportActivity } from './js/features/import-activity.js';
 import { createWarmStart } from './js/features/warm-start.js';
 import { initSettings } from './js/views/settings.js';
+import { initAudiobooks } from './js/features/audiobooks.js';
 import { initStats } from './js/views/stats.js';
 import { initBookGuide, openBookGuide, refreshGuideState } from './js/views/book-guide.js';
 import { initSleepTimer, restoreSleepTimer, isSleepTimerChapterTarget, followSleepTimerChapter, expireSleepTimer, closeSleepTimerModal, checkAutomaticSleepTimer } from './js/views/sleep-timer.js';
@@ -1418,7 +1419,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   initListeningQueue({ openBook: resumeBook });
-  initSearch({ openBook, navigateTo, libraryHoldings, saveToShelf });
+  const audiobooks = initAudiobooks({
+    getCurrentBook: () => currentBook, getLibraryBook, hasOfflineBookData, openBook, updateNarration: updatePlayerVoiceStatus
+  });
+  initSearch({ openBook, navigateTo, libraryHoldings, saveToShelf, audiobooks });
   initSleepTimer({
     pausePlayback: () => pausePlaybackForUser({ keepAwake: false }),
     getCurrentBook: () => currentBook,
@@ -1448,6 +1452,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   initSettings({
+    audiobooks, openBook,
     getCurrentBook: () => currentBook,
     getCurrentChapter: () => currentChapter,
     isPlaybackSelectionPending: () => Boolean(chapterLoadIntent || openingBookId),
@@ -2158,7 +2163,10 @@ function renderBookIdentity(book) {
   const title = book?.title || '';
   const author = book?.author || '';
   bookTitle.textContent = title;
-  bookAuthorHeader.textContent = author;
+  const recording = book?.sourceFormat === 'Audiobook';
+  bookAuthorHeader.textContent = recording ? ['Audiobook', author].filter(Boolean).join(' · ') : author;
+  const repair = document.getElementById('pronunciation-repair-btn');
+  if (repair) repair.hidden = recording;
   // The whole title and author, where the header has room for one line each:
   // About this book, and the lettered cover of a book without an image.
   for (const id of ['book-about-title', 'book-cover-type-title']) {
@@ -2178,10 +2186,12 @@ function renderBookIdentity(book) {
   else if (book.subjects?.length > 0) bookDescription.textContent = book.subjects.slice(0, 5).join(' • ');
   else bookDescription.textContent = 'No description available from this source.';
   const detailsParts = [];
+  if (recording && book.recordingNarrator) detailsParts.push('Read by ' + book.recordingNarrator);
   if (book?.publishedDate) detailsParts.push(`Published: ${book.publishedDate}`);
   if (book?.publisher) detailsParts.push(`Publisher: ${book.publisher}`);
   if (book?.language) detailsParts.push(`Language: ${String(book.language).toUpperCase()}`);
-  if (book?.sourceFormat) detailsParts.push(`Source: ${book.sourceFormat}`);
+  if (recording) detailsParts.push(book.recordingSource === 'stremio' ? 'Stremio · TorBox' : 'TorBox');
+  else if (book?.sourceFormat) detailsParts.push(`Source: ${book.sourceFormat}`);
   bookDetailsText.textContent = detailsParts.join(' • ');
   if (rebuildChaptersBtn) rebuildChaptersBtn.hidden = !book?.canRebuildChapters;
 

@@ -1,0 +1,147 @@
+'use strict';
+
+// Preloaded into an isolated test server. Exercise the normal DNS, redirect,
+// size, abort and JSON handling. No call in this fixture can hit TorBox.
+const fs = require('node:fs');
+const path = require('node:path');
+const remote = require('../../lib/remote-fetch');
+const original = remote.requestRemote;
+const dir = process.env.DATA_DIR;
+const key = 'only-a-test-torbox-key';
+const hash = 'a'.repeat(40);
+const miss = 'b'.repeat(40);
+const names = ['The Quiet City - Mira Reed', 'The Quiet City - Other Author', 'The Quiet City 2 - Mira Reed',
+  'The Quiet City (Abridged) - Mira Reed', 'The Quiet City - Mira Reed', 'The Quiet City - Mira Reed',
+  'The Quiet City [AI Narration] - Mira Reed', 'An unrelated work - John Reed'];
+const size = name => fs.statSync(path.join(dir, name)).size;
+const download = (id, name, files) => ({
+  id, name, hash: id === 42 ? hash : 'c'.repeat(40), download_finished: true, download_present: true, files
+});
+const single = () => download(42, names[0], [
+  { id: 0, name: 'The Quiet City.m4b', size: size('voice.m4b') },
+  { id: 1, name: 'cover.jpg', size: 500 }
+]);
+const multiple = () => download(13, 'Along the River - Mira Reed [MP3]', [10, 2, 1].map((n, id) =>
+  ({ id, name: `River/Chapter ${n}.mp3`, size: size('voice.mp3') })));
+const json = data => Response.json({ success: true, data });
+function trace(value) { fs.appendFileSync(path.join(dir, 'requests'), value + '\n'); }
+async function reply(url, { headers, method, body, signal }) {
+  const mode = fs.readFileSync(path.join(dir, 'mode'), 'utf8');
+  const preset = url.hostname === 'audiobookbay-stremio.obamarama.workers.dev';
+  const route = preset ? '/private' + url.pathname : url.pathname.replace('/v1/api/', '');
+  const auth = new Headers(headers).get('authorization');
+  trace(`${method} ${url.hostname} ${route}`);
+  if (url.hostname !== 'api.torbox.app' && (auth || url.href.includes(key))) {
+    trace('LEAK'); throw new Error('TorBox credential forwarded');
+  }
+  if (url.hostname === 'addon.example' || preset) {
+    if (mode === 'addon-down') return new Response('private body', { status: 503 });
+    if (route === '/redirect/manifest.json') return Response.redirect('https://addon.example/private/manifest.json');
+    if (route === '/private/manifest.json') return Response.json({
+      resources: ['catalog', 'meta', 'stream'], types: ['audiobook', 'series'],
+      catalogs: [{ id: 'latest', type: 'audiobook', extra: [{ name: 'search' }] }]
+    });
+    if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
+      if (mode === 'slow-search') {
+        await new Promise((_, reject) => signal.addEventListener('abort', () => {
+          trace('cancelled search');
+          reject(signal.reason);
+        }, { once: true }));
+      }
+      if (!route.includes('Quiet%20City')) return Response.json({ metas: [] });
+      return Response.json({ metas: names.map((name, i) => ({
+        id: `abb:${i}==`, type: 'audiobook', name, narrator: 'Lane West',
+        language: i === 4 ? 'French' : 'English'
+      })) });
+    }
+    if (route.startsWith('/private/stream/audiobook/')) {
+      const id = decodeURIComponent(route).split(':')[1];
+      return Response.json({ streams: [
+        { url: 'https://other.example/unsafe.mp3' }, { infoHash: '../bad' },
+        { infoHash: id.startsWith('0') ? hash : miss, fileIdx: 0 }, { infoHash: miss, fileIdx: 1 }
+      ] });
+    }
+  }
+  if (url.hostname === 'api.torbox.app') {
+    if (route.endsWith('/requestdl')) {
+      if (url.searchParams.get('token') !== key) throw new Error('Missing download token');
+      const id = url.searchParams.get('file_id');
+      trace('file ' + id);
+      return json(mode === 'private' ? 'https://127.0.0.1/book' :
+        `https://cdn.example/signed/${route.startsWith('usenet') ? 'voice.mp3' : 'voice.m4b'}?signature=topsecret`);
+    }
+    if (auth !== 'Bearer ' + key) return Response.json({ success: false, error: 'BAD_TOKEN', detail: key }, { status: 401 });
+    if (route === 'user/me') return json({ id: 80, email: 'never-public@example.com' });
+    if (route === 'downloads/search') {
+      const query = url.searchParams.get('query');
+      if (query?.split(/\s+/).length > 10 || Array.from(query || '').length > 200) {
+        trace('UNEXPECTED query length');
+        return new Response('Long query', { status: 422 });
+      }
+      if (mode === 'account-down') return new Response(key, { status: 503 });
+      if (mode === 'web') return json([{ download_type: 'webdl', id: 44 }]);
+      if (mode === 'account-match') {
+        return json([{ ...single(), name: 'Mira Reed - The Quiet City (Unabridged).m4b', download_type: 'torrent' }]);
+      }
+      if (mode === 'possible') return json([{ ...single(), download_type: 'torrent', name: 'The Quiet City' }]);
+      if (/river/i.test(url.searchParams.get('query'))) return json([{ download_type: 'usenet', id: 13, name: multiple().name, cached: true }]);
+      return json([
+        { ...download(30, names[0], [{ id: 0, name: 'sample.mp3', size: 10000 }]), download_type: 'webdl' },
+        { ...download(31, names[0], [{ id: 1, name: 'book.zip', size: 10000 }]), download_type: 'torrent' },
+        { ...download(33, names[0], ['Volume 1 - Novel A.m4b', 'Volume 2 - Novel B.m4b'].map((name, id) =>
+          ({ id, name, size: 10000 }))), download_type: 'torrent' },
+        { ...single(), id: 32, download_type: 'torrent', download_present: false }
+      ]);
+    }
+    if (route === 'usenet/myitem') return json(multiple());
+    if (route === 'webdl/myitem') return json({ ...single(), id: 44, hash: null });
+    if (route === 'torrents/checkcached' && method === 'POST') {
+      const hashes = JSON.parse(body).hashes;
+      if (url.searchParams.get('list_files') !== 'true' || hashes.length !== new Set(hashes).size) throw new Error('Invalid batch');
+      if (mode === 'cache-object') {
+        const { id, hash: torrent, name, files } = single();
+        return json({ [torrent]: { name, files } });
+      }
+      return json(mode === 'miss' || !hashes.includes(hash) ? [] : [single()]);
+    }
+    if (route === 'torrents/createtorrent') {
+      if (String(body.get('add_only_if_cached')) !== 'true' || body.get('magnet') !== 'magnet:?xt=urn:btih:' + hash ||
+          String(body.get('allow_zip')) !== 'false' || String(body.get('seed')) !== '3') throw new Error('Unsafe torrent creation');
+      return json({ torrent_id: 42, hash });
+    }
+    if (route === 'torrents/myitem' && url.searchParams.get('id') === '42') {
+      const item = single();
+      if (mode === 'changed') item.files[0].size += 1024;
+      return json(item);
+    }
+  }
+  if (url.hostname === 'cdn.example') {
+    if (mode === 'hold') await new Promise((_, reject) => {
+      signal.throwIfAborted();
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    const file = fs.readFileSync(path.join(dir, path.basename(route)));
+    if (mode === 'broken') return new Response(Buffer.alloc(file.length));
+    return new Response(mode === 'truncated' ? file.subarray(0, 128) : file);
+  }
+  trace('UNEXPECTED ' + url.hostname + ' ' + route);
+  throw new Error('Unexpected remote request');
+}
+// Exercise the production dispatcher selection and DNS pin. Only replace the
+// last hop, so a rejected hostname can never reach even the simulated server.
+remote.requestRemote = (url, options) => original(url, {
+  ...options,
+  lookupImpl: async hostname => {
+    const records = [{ family: 4, address: '1.1.1.1' }];
+    if (hostname === 'mixed.example') records.push({ family: 4, address: '127.0.0.1' });
+    return records;
+  },
+  dispatcherFactory: ({ connect }) => ({ lookup: connect.lookup }),
+  directFetchImpl: async (target, init) => {
+    const address = await new Promise((resolve, reject) => {
+      init.dispatcher.lookup(target.hostname, {}, (error, ip) => error ? reject(error) : resolve(ip));
+    });
+    if (address !== '1.1.1.1' || init.redirect !== 'manual') throw new Error('Expected a pinned, single-hop request');
+    return reply(target, init);
+  }
+});

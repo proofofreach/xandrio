@@ -53,6 +53,7 @@ const MOBILE_SEARCH_MEDIA = '(max-width: 759px)';
 // is on screen; then, until the sources have loaded.
 let handedOverQuery = '';
 let queryAwaitingSources = '';
+let audiobookMode = false;
 // The rest of a progressive response never arrived.
 let searchCutShort = false;
 const SEARCH_URL_PARAMS = ['q', 'language', 'sources', 'sort'];
@@ -243,7 +244,7 @@ function replaceUrl(url) {
 }
 
 function updateSearchUrl() {
-  if (!isSearchRoute()) return;
+  if (!isSearchRoute() || audiobookMode) return;
   const url = new URL(window.location.href);
   const query = searchInput?.value.trim() || '';
   const language = languageFilter?.value || 'en';
@@ -262,6 +263,7 @@ function updateSearchUrl() {
 // old response immediately so the URL, controls, and visible results never
 // claim to be the same search.
 function invalidateSubmittedSearch() {
+  deps.audiobooks?.clearResults();
   clearRenderedSearchResults();
   if (downloadError) downloadError.style.display = 'none';
 }
@@ -1111,6 +1113,7 @@ function presentSearchWorks(data, { reconcile = false } = {}) {
 async function searchBooks() {
   const query = searchInput.value.trim();
   if (!query) return;
+  if (audiobookMode) return deps.audiobooks.search(query);
 
   const selectedLanguage = languageFilter.value;
   const sources = configuredSourceIds();
@@ -1240,6 +1243,7 @@ export function searchOnline(query) {
 
 function takeHandedOverQuery() {
   if (!handedOverQuery) return false;
+  setAudiobookMode(false);
   searchInput.value = handedOverQuery;
   handedOverQuery = '';
   syncSearchClearButton();
@@ -1619,6 +1623,26 @@ function handleDropZoneDrop(event) {
   uploadBookFile(file);
 }
 
+function setAudiobookMode(enabled) {
+  if (audiobookMode === enabled) return;
+  audiobookMode = enabled;
+  setFilterPanelExpanded(false);
+  invalidateSubmittedSearch();
+  const view = document.getElementById('search-view');
+  view.classList.toggle('searching-audiobooks', enabled);
+  view.querySelectorAll('#search-format button').forEach(button => {
+    const selected = button.dataset.format === (enabled ? 'audiobook' : 'ebook');
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
+  searchBtn.textContent = enabled ? 'Search audiobooks' : 'Search sources';
+  document.getElementById('audiobook-results').hidden = !enabled;
+  document.getElementById('audiobook-search-hint').hidden = !enabled;
+  searchResults.hidden = enabled;
+  if (enabled) clearSearchUrl();
+  else updateSearchUrl();
+}
+
 export function initSearch(options = {}) {
   deps = options;
   searchInput = document.getElementById('search-input');
@@ -1650,9 +1674,13 @@ export function initSearch(options = {}) {
   loadSearchSources().then(() => {
     const waiting = queryAwaitingSources || initialUrlQuery;
     queryAwaitingSources = '';
-    if (waiting && isSearchRoute() && searchInput?.value.trim() === waiting) searchBooks();
+    if (!audiobookMode && waiting && isSearchRoute() && searchInput?.value.trim() === waiting) searchBooks();
   });
 
+  document.getElementById('search-format')?.addEventListener('click', event => {
+    const button = event.target.closest('[data-format]');
+    if (button) setAudiobookMode(button.dataset.format === 'audiobook');
+  });
   searchBtn?.addEventListener('click', searchBooks);
   searchInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) searchBooks();
@@ -1664,7 +1692,7 @@ export function initSearch(options = {}) {
   });
   searchClearBtn?.addEventListener('click', () => {
     if (searchInput) searchInput.value = '';
-    clearRenderedSearchResults();
+    invalidateSubmittedSearch();
     updateSearchUrl();
     if (downloadError) downloadError.style.display = 'none';
     syncSearchClearButton();
@@ -1728,6 +1756,8 @@ export function initSearch(options = {}) {
   document.addEventListener('xandrio:viewchange', (e) => {
     if (e.detail.view === 'search') {
       if (takeHandedOverQuery()) return;
+      if (audiobookMode && !hasSearchUrlState()) return;
+      setAudiobookMode(false);
       const previousWorkspace = searchWorkspaceKey();
       const query = hasSearchUrlState() ? hydrateSearchWorkspaceFromUrl() : '';
       const changed = previousWorkspace !== searchWorkspaceKey();

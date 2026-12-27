@@ -215,6 +215,16 @@ export function activeImport(hash) {
   return hash ? [...jobs.values()].find(job => job.requestHash === hash && !terminal(job)) : null;
 }
 
+// Opening the result from a recommendation consumes the same completion
+// notice as the activity card's own Open button.
+export function dismissImportedBook(bookId) {
+  for (const job of jobs.values()) {
+    if (job.status === 'complete' && job.result?.bookId === bookId && !job.jobId.startsWith('pending-')) {
+      dismissJob(job.jobId);
+    }
+  }
+}
+
 // The most recent import of this exact version, in any state. Search rows use
 // it to show Adding, Added (with Open) or a failure with Retry.
 export function latestImport(hash) {

@@ -41,7 +41,7 @@ function renderListeningQueue() {
             <button type="button" class="up-next-open" data-queue-open="${safeAttr(id)}">
               <span>${index + 1}</span>
               <strong>${escapeHTML(book.title || 'Untitled')}</strong>
-              <small>${escapeHTML(book.author || '')}</small>
+              <small>${escapeHTML([book.sourceFormat === 'Audiobook' ? 'Audiobook' : '', book.author].filter(Boolean).join(' · '))}</small>
             </button>
             <div class="up-next-actions">
               <button type="button" data-queue-up="${safeAttr(id)}" ${index === 0 ? 'disabled' : ''} aria-label="Move ${name} up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>

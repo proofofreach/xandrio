@@ -21,6 +21,7 @@ import {
   enableOfflineReadyNotifications,
   getVerifiedOfflineLibraryBooks,
   getOfflineManifest,
+  hasOfflineBookData,
   noteServerBookLayouts,
   offlineDownloadsSupported,
   offlineStatusForBook,
@@ -32,6 +33,7 @@ import {
 // ---- Glyphs (stroked SVG; DESIGN.md rules out emoji icons) -----------------
 const svg = (body, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${body}</svg>`;
 const GLYPH = {
+  audiobook: svg('<path d="M3 14v-2a9 9 0 0 1 18 0v2M3 14a2 2 0 0 1 2-2h2v8H5a2 2 0 0 1-2-2zM21 14a2 2 0 0 0-2-2h-2v8h2a2 2 0 0 0 2-2z"/>'),
   download: svg('<circle cx="12" cy="12" r="9.2"/><path d="M12 7.5v8.5m0 0-3.6-3.6M12 16l3.6-3.6"/>'),
   check: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m7.6 12.3 3 3 5.8-6.2" fill="none" stroke="var(--offline-check-mark, #0B0B0D)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   retry: svg('<path d="M19.5 8.5A8 8 0 0 0 5 9"/><path d="M19.8 4.5v4.3h-4.3"/><path d="M4.5 15.5A8 8 0 0 0 19 15"/><path d="M4.2 19.5v-4.3h4.3"/>'),
@@ -457,16 +459,21 @@ function progressBarHTML(progress, className = 'book-progress') {
     </div>`;
 }
 
+function editionByline(book) {
+  const author = book.author || 'Unknown Author';
+  return book.sourceFormat === 'Audiobook' ? 'Audiobook · ' + author : author;
+}
+
 function bookBylineHTML(model) {
   const chapter = model.chapterLabel ? `<span class="book-resume num" title="${safeAttr(model.chapterLabel)}">${escapeHTML(model.chapterLabel)}</span>` : '';
-  return `<span class="book-byline"><span class="book-author">${escapeHTML(model.book.author || 'Unknown Author')}</span>${chapter}</span>`;
+  return `<span class="book-byline"><span class="book-author">${escapeHTML(editionByline(model.book))}</span>${chapter}</span>`;
 }
 
 function renderBookCard(book, onShelf = false, offlineManifest) {
   const model = bookModel(book, offlineManifest);
   const { id, progress } = model;
   const title = book.title || 'Untitled';
-  const author = book.author || 'Unknown Author';
+  const author = editionByline(book);
   return `
     <div class="book-item${progress?.finished ? ' finished' : ''}${model.current ? ' is-current' : ''}"
          data-book-id="${safeAttr(id)}"
@@ -623,7 +630,7 @@ function isRailDismissed(bookId, updatedAtMs) {
 function railCardHTML(entry) {
   const { book, progress, position } = entry;
   const id = String(book.id || '');
-  const title = book.title || 'Untitled';
+  const title = (book.title || 'Untitled') + (book.sourceFormat === 'Audiobook' ? ' · Audiobook' : '');
   const chapter = resumeChapterLabel(id, progress.chapterIndex, { withTotal: true });
   const live = livePositionFor(id);
   const at = Number(position?.timestamp ?? position?.currentTime);
@@ -1500,9 +1507,13 @@ function bookActionsItemsHTML(bookId) {
   const title = book.title || 'Untitled';
   const author = book.author || 'Unknown Author';
   const onShelf = currentShelf.has(id);
-  const nonfiction = book.studyGuideCategory === 'nonfiction';
+  const nonfiction = book.studyGuideCategory === 'nonfiction' && book.sourceFormat !== 'Audiobook';
+  const otherEdition = book.recordingId || book.recordingFor;
   return `
     <div class="book-menu-group" role="none">
+      ${otherEdition && (navigator.onLine !== false || hasOfflineBookData(otherEdition)) ? menuItem(`data-open-edition="${safeAttr(otherEdition)}"`,
+        book.recordingId ? GLYPH.audiobook : GLYPH.bookshelf, book.recordingId ? 'Open audiobook' : 'Open ebook',
+        book.recordingRecommended ? 'Recommended' : '') : ''}
       <span role="none" data-offline-menu-action="${safeAttr(id)}">${offlineMenuActionContents(id)}</span>
       ${menuItem(`data-queue-add="${safeAttr(id)}"`, GLYPH.queue, 'Add to Up Next')}
       ${menuItem(`data-shelf-toggle="${safeAttr(id)}"`, GLYPH.shelf, `<span data-saved-label>${onShelf ? 'Remove from My Shelf' : 'Save to My Shelf'}</span>`)}
@@ -1511,7 +1522,7 @@ function bookActionsItemsHTML(bookId) {
       ${inContinueStrip(id) ? menuItem(`data-rail-dismiss="${safeAttr(id)}"`, GLYPH.hide, 'Remove from Continue') : ''}
     </div>
     <div class="book-menu-group book-menu-group--danger" role="none">
-      ${menuItem(`class="book-menu-danger" data-delete-book-id="${safeAttr(id)}" data-delete-book-title="${safeAttr(title)}" data-delete-book-author="${safeAttr(author)}"`, GLYPH.trash, 'Delete from library')}
+      ${menuItem(`class="book-menu-danger" data-delete-book-id="${safeAttr(id)}" data-delete-book-title="${safeAttr(title)}" data-delete-book-author="${safeAttr(editionByline(book))}"`, GLYPH.trash, 'Delete from library')}
     </div>`;
 }
 
@@ -1531,7 +1542,7 @@ function syncBookActionsHeader(bookId) {
     ${coverImageHTML(book, 'book-actions-cover')}
     <div class="book-actions-text">
       <h3 id="book-actions-title" class="book-actions-title" tabindex="-1">${escapeHTML(book.title || 'Untitled')}</h3>
-      <p class="book-actions-author">${escapeHTML(book.author || 'Unknown Author')}</p>
+      <p class="book-actions-author">${escapeHTML(editionByline(book))}</p>
       <p class="book-actions-meta num">${escapeHTML(parts.join(' · '))}</p>
     </div>`;
   if (titleFocused) document.getElementById('book-actions-title')?.focus();
@@ -1658,6 +1669,13 @@ function initBookActionsSheet() {
 // One handler for every book action, from a row menu or the phone sheet.
 // Returns true when it handled the click.
 function handleBookAction(e) {
+  const edition = e.target.closest('[data-open-edition]');
+  if (edition) {
+    e.stopPropagation();
+    closeBookMenus();
+    void deps.openBook(edition.dataset.openEdition);
+    return true;
+  }
   const deleteBtn = e.target.closest('[data-delete-book-id]');
   if (deleteBtn) {
     e.stopPropagation();

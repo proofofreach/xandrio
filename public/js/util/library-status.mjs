@@ -200,6 +200,9 @@ export function isBusyDeviceKind(kind) {
 //                readyAudioSeconds, active, queued } or null
 //   speed    — the book's effective speed, for "2h 10m ready"
 export function narrationState(book = {}, activity = null, speed = 1) {
+  if (book.sourceFormat === 'Audiobook') {
+    return book.recordingNarrator ? state('Read by ' + book.recordingNarrator, 'Audiobook') : null;
+  }
   if (activity) {
     if (activity.failed || activity.preparationStatus === 'error') {
       return state('Narration failed', 'Failed', { warn: true });
@@ -226,6 +229,7 @@ export function narrationState(book = {}, activity = null, speed = 1) {
     const percent = percentOf(book.audioGeneratedChapters, book.audioGenerationTotal);
     return percent === null ? state('Preparing') : state(`Preparing ${percent}%`, `${percent}% ready`);
   }
+  if (book.recordingRecommended) return state('Audiobook available', 'Audiobook');
   // chapterDurations / chapter1Ready are not narrator-scoped: they survive a
   // narrator change while the audio cache does not, so they cannot prove that
   // the selected narrator is ready. Say nothing rather than claim readiness.

@@ -1,14 +1,36 @@
 # Xandrio Product Notes
 
-## Operating model
+<!-- impeccable:product-schema 1 -->
 
-Xandrio is a self-hosted personal reading server. Each operator runs an independent instance and controls its books, providers, credentials, generated narration, cache, and retention. The project distributes software; it does not operate a book, catalog, credential, or TTS service.
+## Platform
 
-## Audience
+web
 
-An operator who wants an iPhone-first PWA audiobook library from files they may use or from sources they choose and enable. The operator decides whether content access, narration, voice references, and retention are permitted in their circumstances.
+## Product Purpose
 
-## Feature inventory
+Xandrio lets people listen to their own books on an iPhone, switch books quickly and return to the right place with or without a connection. A listener can use an existing recording or have a book read aloud with a chosen voice.
+
+## Users
+
+The operator runs the server and decides which sources, engines and voice references the instance may use. Listeners use the iPhone-first progressive web app or a desktop browser. An operator may be the only listener or give multiple accounts access to a shared library. Each listener has a shelf and their own listening progress.
+
+## Positioning
+
+One library brings together imported text, generated narration and recorded audiobooks. A recording can be added on its own or paired with an ebook. Switching editions preserves both places, even when the chapter boundaries and running times differ.
+
+## Operating Context
+
+Listeners often switch between books, use background or lock-screen controls and download chapters before going offline. Library search stays local. **Add books** searches the sources the operator has enabled. An admin can separately opt in to checking for a recording when opening an ebook.
+
+### Operating model
+
+Xandrio is a self-hosted personal reading server. Each operator runs an independent instance and controls its books, providers, credentials, generated narration, cache and retention. The project distributes software. Operators supply the books, catalog access, credentials and narration services for their own instances.
+
+## Capabilities and Constraints
+
+The operator decides whether content access, narration, voice references, sharing with other listeners on the instance and retention are permitted in their circumstances.
+
+### Feature inventory
 
 - Direct EPUB, MOBI, AZW, AZW3, PRC, and PDF import.
 - Provider search/import: Z-Library, Project Gutenberg, Internet Archive, Ocean of PDF, WeLib, Standard Ebooks, and operator-configured OPDS. Anna's Archive is deprecated. Existing imports retain their source history.
@@ -19,7 +41,15 @@ An operator who wants an iPhone-first PWA audiobook library from files they may 
 - Library management, source credential controls, provider health state, deletion, and cache management.
 - Experimental Book Guides: admin-started, evidence-linked study guides for explicitly tagged English nonfiction, with an on-demand TTS playlist in the active voice. Disabled by default; the admin acknowledges external processing once when configuring the provider and its write-only key. PPQ.ai is the default; an optional tool-free OpenAI API path replaces the former Codex CLI provider.
 
-## Non-goals
+### Recorded audiobooks
+
+- Local editions take priority. Only admins can search for and import recordings. With unverified sources enabled, they can connect TorBox and search the account's downloads. AudioBookBay or another Stremio audiobook catalog can extend the search to releases cached by TorBox.
+- Automatic lookups are off by default. If an admin enables them for the instance, opening an ebook as an admin can send its title to the configured providers. Xandrio checks for a local edition first and never scans the whole shelf.
+- Recommend a recording above generated voices when the title and author match and there is no known language conflict. Label uncertain results as possible matches. Only an explicit **Add** starts an import. A lookup never adds a download or changes the current narration.
+- **Open** switches to the saved edition. Each edition has its own chapters, bookmarks, listening position and offline copy. Keep the ebook's narrator choice when switching back. Either edition can be removed independently.
+- All library members can play an imported recording after the provider is disconnected. Treat its audio as library content and preserve it when reclaiming generated narration.
+
+### Non-goals
 
 - Hosted SaaS operation or a project-operated proxy.
 - A claim that a source, work, or use is lawful worldwide.
@@ -27,6 +57,23 @@ An operator who wants an iPhone-first PWA audiobook library from files they may 
 - Silent removal of providers, engines, import paths, or other existing features.
 - Fiction study guides in V1. Fiction needs its own product and evaluation decision.
 
-## Product boundaries
+### Product boundaries
 
-The first-run acknowledgement and provider enablement controls help the operator make deliberate choices; they do not confer rights or guarantee provider availability. Edge is an unofficial consumer-endpoint integration that sends narration text to Microsoft. Local engines process narration on the operator's configured host. See [LEGAL-NOTICE.md](LEGAL-NOTICE.md) and [docs/PRIVACY.md](docs/PRIVACY.md).
+The first-run acknowledgement and provider enablement controls help operators make deliberate choices. They confer no rights and cannot guarantee availability. Edge is an unofficial consumer-endpoint integration that sends narration text to Microsoft. Local engines process narration on the operator's configured host. See [LEGAL-NOTICE.md](LEGAL-NOTICE.md) and [docs/PRIVACY.md](docs/PRIVACY.md).
+
+## Evidence on Hand
+
+- [Recorded audiobook setup and limits](docs/RECORDED_AUDIOBOOKS.md) describes source selection, outgoing requests, local storage and removal.
+- [The recording workflow](scripts/verify-recorded-audiobooks-e2e.js) exercises provider boundaries and media processing with simulated providers. [The browser checks](scripts/lib/check-recorded-audiobooks-browser.js) exercise playback, switching and a reload with the server stopped.
+- [Offline startup checks](scripts/verify-offline-startup-e2e.js) cover the library and player when the server is unreachable.
+
+## Product Principles
+
+- Keep the operator in control of providers, credentials and outbound requests.
+- Give listeners a direct way to switch books and preserve their place in each edition.
+- Name the narrator the listener actually hears and state how much audio is ready at the chosen speed.
+- Show what is playable on this device. Keep verified chapters usable if the next download fails.
+
+## Accessibility & Inclusion
+
+Support system text sizing, high contrast, reduced motion, visible keyboard focus and touch targets of at least 44 px. Convey status in words or with a meaningful symbol alongside color. Keep playback controls reachable on small phones. [Readable design notes](DESIGN.md) define the visual and interaction details.
