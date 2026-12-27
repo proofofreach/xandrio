@@ -1868,6 +1868,15 @@ async function verifyRealServiceWorkerOffline(browser) {
     await page.evaluate(() => { location.hash = '#/library'; });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => document.getElementById('library-list')?.getAttribute('aria-busy') === 'false');
+    // Exercise the exact URLs an offline client sees, including version queries.
+    await page.waitForFunction(() => document.querySelector('.app-sidebar-brand use')?.getBBox().width > 0);
+    await page.evaluate(async () => {
+      for (const rel of ['icon', 'apple-touch-icon']) {
+        const image = new Image();
+        image.src = document.querySelector(`link[rel="${rel}"]`).href;
+        await image.decode();
+      }
+    });
     const offlineLibraryState = await page.locator('#library-list').evaluate(list => ({
       fallback: list.classList.contains('offline-library-fallback'),
       bookPresent: Boolean(list.querySelector('[data-book-id="smoke-offline"]')),

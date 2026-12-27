@@ -191,6 +191,12 @@ Book covers identify the work. Platform type, plain status words and a few large
 - **Status.** Pair a status color with words or a glyph. Show failures on a tinted surface with a warning symbol, a short explanation and a recovery action. Use `--danger` for error text and `--danger-fill` for destructive actions.
 - **Legibility.** Keep body text at or above 7:1 and muted text at or above 4.5:1. On the dark `--surface`, primary text reaches 15.6:1 and secondary text reaches 7.0:1. On `--surface-2`, secondary text reaches 5.9:1. Use it for supporting information there, since muted text falls below 4.5:1. Show a 3px focus ring on `:focus-visible`.
 
+## Xandrio mark
+
+Use the [Cadence Ankh](public/icon-xandrio-ankh.svg) beside the desktop name and above the sign-in title. Its three bars on each side run medium, tall, short from the crossbar outward. The mark uses amber on dark surfaces and graphite on light surfaces.
+
+Home screen icons use amber on solid graphite. Leave corner rounding to the device. Keep all six bars at 32px and above. The 16px favicon uses the Ankh alone with a two-pixel stem. Run `node scripts/build-icons.mjs` to render the icons with Playwright Chromium. Refresh the asset inventory and bump the offline shell after changing them.
+
 ## Typography
 
 Use the system stack in `--font` throughout. The app loads no web font. The sizes below are the default Dynamic Type Large equivalents. The rem values in the token list use a 16px root. The app's `--type-unit` also accounts for a 17px iOS body root and respects the reader's text size.
