@@ -1054,6 +1054,20 @@ console.log('\n━━━ Search intent ━━━');
 
 (() => {
   const works = buildSearchWorks([
+    edition({ id: 'phoenix', title: 'Harry Potter and the Order of the Phoenix', author: 'J. K. Rowling' }),
+    edition({ id: 'chamber', title: 'Harry Potter and the Chamber of Secrets', author: 'Harry Potter' })
+  ], { compareEditions: compareEdition });
+  for (const results of [works.filter(work => work.author === 'Harry Potter'), works]) {
+    const intent = applySearchIntent('harry potter', results);
+    equal(intent.works.every(work => work.searchGroup === 'results'), true, 'A series name repeated in the author field cannot trigger author groups');
+  }
+  const exact = applySearchIntent('Harry Potter', [...works, { title: 'Harry Potter', author: 'J. K. Rowling' },
+    { title: 'Another Book', author: 'Harry Potter' }]);
+  equal(exact.intent.kind, 'title', 'An exact title takes priority over a matching contributor');
+})();
+
+(() => {
+  const works = buildSearchWorks([
     edition({ id: 'road', title: 'On the Road', author: 'Jack Kerouac', relevanceScore: 30 }),
     edition({ id: 'bums', title: 'The Dharma Bums', author: 'Jack Kerouac', relevanceScore: 25 }),
     edition({ id: 'decline', title: 'Jack Kerouac and the Decline of the West', author: 'A Critic', relevanceScore: 500 })
