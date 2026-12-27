@@ -31,6 +31,7 @@ You can choose **Add** as soon as a recording appears. The other sources keep se
 - Search shows only recordings you can add or open. It skips unconfirmed listings, cache misses, incompatible audio and ambiguous editions. A search never queues a download.
 - If an availability check fails, **Search again** rechecks recordings and leaves your ebook results in place. After an audiobook-only search with no matches, **Search ebooks** uses the same words and language with your selected ebook sources.
 - Search checks up to ten matching titles per catalog and up to fifty distinct hashes from each. Exact author or title matches get priority. Searching by a particular title can uncover a release omitted from a broad author search.
+- For a title like *Quiet City and the Sea*, Xandrio also checks the selected sources for *Quiet City*. This uses up to two of the ten catalog slots for complete sets. Only a numbered book matching the full title can appear from that shorter search.
 
 ## How imports work
 

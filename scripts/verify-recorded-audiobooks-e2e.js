@@ -29,7 +29,7 @@ async function until(check, name) {
   throw new Error('Timed out waiting for ' + name);
 }
 
-async function checkSeries({ mode, trace, look, finish, json }) {
+async function checkSeries({ mode, trace, look, finish, json, request, headers, dir }) {
   const query = { query: 'Quiet City' };
   await mode('series');
   let offset = (await trace()).length;
@@ -44,7 +44,41 @@ async function checkSeries({ mode, trace, look, finish, json }) {
   const addVolume = () => json(add, 'POST', { selection: choice.selection, confirmSet: true }, 202);
   await json(add, 'POST', { selection: choice.selection }, 409);
   assert(choice.bytes < 1024 ** 2);
-  assert.deepEqual((await look({ query: choice.title }, true)).results.map(r => r.title), [choice.title]);
+  for (const scenario of ['series-prefix', 'series-direct-down', 'series-prefix-down', 'series']) {
+    await mode(scenario);
+    const before = (await trace()).length;
+    const exact = await look({ query: choice.title }, true);
+    assert.deepEqual(exact.results.map(r => r.title), [choice.title], scenario);
+    assert.equal(exact.results[0].volume, 2);
+    assert.equal(exact.results[0].fileCount, 2);
+    assert.equal((await trace()).slice(before).match(/\/stream\/audiobook\//g)?.length, 1, 'deduplicate the set before checking details');
+    if (scenario === 'series-prefix-down') assert.deepEqual(exact.warnings, []);
+  }
+  assert.deepEqual((await look({ query: 'Quiet City and the Desert' }, true)).results, [], 'never substitute adjacent books');
+  for (const scenario of ['series-direct-late', 'series-prefix-late']) {
+    await mode(scenario);
+    const response = await request(search, 'POST', { query: choice.title }, { ...headers,
+      Accept: 'application/x-ndjson, application/json', 'Cache-Control': 'no-cache' });
+    assert.match(response.headers.get('content-type'), /^application\/x-ndjson/, scenario);
+    await fs.writeFile(path.join(dir, 'release-' + scenario), '');
+    const frames = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
+    assert(frames[0].partial && !frames.at(-1).partial);
+    assert(frames[0].results[0].selection);
+    for (const frame of frames) {
+      assert.deepEqual(frame.results.map(item => item.title), [choice.title]);
+      assert.equal(frame.results[0].selection, frames[0].results[0].selection);
+    }
+    assert.doesNotMatch((await trace()).slice(offset), /cancelled series-/);
+  }
+  for (const scenario of ['series-limit', 'series-limit-no-set']) {
+    await mode(scenario);
+    const before = (await trace()).length;
+    await look({ query: choice.title }, true);
+    const calls = (await trace()).slice(before);
+    assert.equal(calls.match(/\/stream\/audiobook\//g)?.length, 10);
+    assert.equal(calls.match(/\/stream\/audiobook\/set-/g)?.length || 0, scenario === 'series-limit' ? 2 : 0);
+  }
+  await mode('series');
   assert.equal((await look({ bookId: 'quiet' }, true)).results.length, 0, 'no series recommendation for the wrong title');
   assert.doesNotMatch((await trace()).slice(offset), /createtorrent|requestdl/);
   for (const fault of ['series-cache-changed', 'series-changed', 'series-id-collision']) {
@@ -69,6 +103,11 @@ async function checkSeries({ mode, trace, look, finish, json }) {
   assert(local.every(r => r.source === 'torbox'));
   assert.equal(local[1].recordingId, id);
   assert(local[0].selection && local[2].selection && !local[1].selection);
+  await json(config, 'PUT', { catalog: 'none' });
+  offset = (await trace()).length;
+  const saved = await look({ query: choice.title }, true);
+  assert.deepEqual(saved.results.map(item => item.recordingId), [id]);
+  assert.doesNotMatch((await trace()).slice(offset), /catalog\/audiobook|\/stream\/audiobook|createtorrent|requestdl/);
   await json('/api/book/' + id, 'DELETE');
   await mode('');
   console.log('PASS individual books from a cached set, revalidation, ordered parts, account deduplication and reuse');
@@ -496,7 +535,7 @@ async function main() {
       await json('/api/book/' + added, 'DELETE');
     }
     await json(config, 'PUT', credentials);
-    await checkSeries({ mode, trace, look, finish, json });
+    await checkSeries({ mode, trace, look, finish, json, request, headers, dir });
     await json(config, 'DELETE');
     // Add the recording independently in the account-only mode. Check
     // automatic pairing, no duplicate fetch, then delete the ebook first.

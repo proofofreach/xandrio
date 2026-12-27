@@ -136,6 +136,19 @@ async function reply(url, { headers, method, body, signal }) {
     });
     if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
       if (mode.startsWith('series')) {
+        const short = route.endsWith('search=Quiet%20City.json');
+        if (mode === 'series-prefix' && !short) return Response.json({ metas: [] });
+        if ((mode === 'series-direct-late' && !short) || (mode === 'series-prefix-late' && short)) await held(mode, signal);
+        if (mode === 'series-direct-down' && !short) {
+          return new Response('temporary catalog error', { status: 502 });
+        }
+        if (mode === 'series-prefix-down' && short) {
+          return new Response('optional lookup error', { status: 502 });
+        }
+        if (mode === 'series-limit' || mode === 'series-limit-no-set') {
+          const name = short && mode === 'series-limit' ? seriesName : 'Quiet City and the Sea - Mira Reed';
+          return Response.json({ metas: Array.from({ length: 12 }, (_, i) => ({ id: (short ? 'set-' : 'direct-') + i, name })) });
+        }
         return Response.json({ metas: [{ id: 'series', name: seriesName, type: 'audiobook', language: 'English' }] });
       }
       if (route.includes('Atlas%20Shrugged')) {
@@ -215,7 +228,9 @@ async function reply(url, { headers, method, body, signal }) {
         return new Response('Long query', { status: 422 });
       }
       if (mode === 'account-down') return new Response(key, { status: 503 });
-      if (mode.startsWith('series')) return json(mode === 'series-account' ? [{ ...series(), download_type: 'torrent' }] : []);
+      if (mode.startsWith('series')) {
+        return json(mode === 'series-account' && query === 'Quiet City' ? [{ ...series(), download_type: 'torrent' }] : []);
+      }
       if (query === 'Ayn Rand') return json([]);
       if (mode === 'web') return json([{ download_type: 'webdl', id: 44 }]);
       if (mode === 'account-match') {
