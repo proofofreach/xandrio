@@ -19,7 +19,7 @@ const code = [
   between(offline, 'function availableDownloadStatus(', 'export function isBookDownloadedForOffline('),
   between(offline, 'function offlineChapterSnapshot(', 'function offlineTitleData('),
   between(lib, 'function bookModel(', 'function stateHTML('),
-  between(lib, 'function renderBookCard(', 'function skeletonCardsHTML('),
+  between(lib, 'function editionByline(', 'function skeletonCardsHTML('),
   between(lib, 'export async function loadLibrary(', '// Re-describe rows and the strip'),
   between(lib, 'function onAudioActivity(', '// ---- Init')
 ].join('\n');

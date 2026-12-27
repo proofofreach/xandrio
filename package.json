@@ -44,6 +44,7 @@
     "verify:audio": "node scripts/verify-audio-quality.js",
     "verify:audio:ci": "node scripts/verify-audio-quality.js --calibration-fixtures",
     "verify:playback-processing": "node scripts/verify-playback-processing-e2e.js",
+    "verify:recordings": "node scripts/verify-recorded-audiobooks-e2e.js --browser",
     "verify:playback-reliability": "node scripts/verify-playback-reliability-e2e.js",
     "verify:playback-cross-feature": "node scripts/verify-playback-cross-feature-e2e.js",
     "verify:player-request-bounds": "node scripts/verify-player-request-bounds-e2e.js",

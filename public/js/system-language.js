@@ -10,6 +10,8 @@ const dynamicCopy = [
   '.voice-readiness', '.voice-card-meta', '.voice-section-title', '#voice-filter-count',
   '#settings-voice-hint', '#settings-identity-detail', '#app-version-status', '.provider-status-badge',
   '.settings-menu-value:not(#settings-voice-summary)', '.settings-badge', '.settings-status',
+  '#audiobook-settings-hint', '#audiobook-catalog-hint', '#audiobook-search-hint', '#audiobook-feedback',
+  '.recording-label', '.recording-hint', '.recording-error', '#audiobook-offer summary', '#player-narration-ready',
   '.pl-card-title', '.pl-card-sub', '#chapter-trigger-ordinal', '#chapter-sheet-title',
   '#library-scope-label', '#library-title-text', '#library-count', '#search-results-count', '#search-filter-summary',
   '.stat-tile-label', '.rail-heading', '.stats-recent-badge', '.status-state', '.book-status',
@@ -49,6 +51,7 @@ function translate(source) {
     .replace(/^Could not search ([^]+)\. Other sources answered\.$/, '无法搜索 $1。其他来源已返回结果。')
     .replace(/^Could not search ([^]+)\.$/, '无法搜索 $1。')
     .replace(/^(\d+) matching voices?$/, '$1 个匹配的声音')
+    .replace(/^Read by (.+)$/, '由 $1 朗读')
     .replace(/^Preview (.+)$/, '试听 $1')
     .replace(/^Use (Kokoro .+)$/, '使用 $1')
     .replace(/^Skip back (\d+) seconds$/, '后退 $1 秒')

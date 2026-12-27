@@ -1,40 +1,238 @@
+---
+name: Xandrio
+description: Readable, the iPhone-first interface for a personal audiobook library.
+colors:
+  accent: oklch(76% 0.14 82)
+  accent-strong: oklch(82% 0.15 82)
+  accent-text: oklch(76% 0.14 82)
+  on-accent: "#0B0B0D"
+  bg: "#0B0B0D"
+  surface: "#1C1C1E"
+  surface-2: "#2A2A2E"
+  surface-raised: "#232326"
+  surface-inset: "#141416"
+  border: "#2E2E33"
+  border-strong: "#48484F"
+  track: "#3A3A40"
+  text: "#F5F5F7"
+  text-secondary: "#A6A6AD"
+  text-muted: "#8E8E95"
+  danger: "#FF7A70"
+  danger-fill: "#C4302B"
+  success-text: "#5BD08A"
+  warning-text: oklch(80% 0.14 80)
+  info-text: "#9CC3FF"
+  focus-ring: oklch(84% 0.16 82)
+  light-accent-strong: oklch(70% 0.15 82)
+  light-accent-text: "#704500"
+  light-on-accent: "#141416"
+  light-bg: "#F2F2F7"
+  light-surface: "#FFFFFF"
+  light-surface-2: "#E9E9EE"
+  light-surface-raised: "#FFFFFF"
+  light-surface-inset: "#E5E5EA"
+  light-border: "#D9D9DE"
+  light-border-strong: "#B8B8C0"
+  light-track: "#D1D1D6"
+  light-text: "#141416"
+  light-text-secondary: "#5C5C66"
+  light-text-muted: "#6E6E78"
+  light-danger: "#B3261E"
+  light-danger-fill: "#B3261E"
+  light-success-text: "#1E7A3C"
+  light-warning-text: "#7A4A00"
+  light-info-text: "#1D5FBF"
+  light-focus-ring: "#8A5500"
+typography:
+  large-title:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "2.125rem"
+    fontWeight: 700
+    lineHeight: 1.206
+    letterSpacing: "-0.02em"
+  title1:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "1.75rem"
+    fontWeight: 700
+    lineHeight: 1.15
+  title2:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "1.375rem"
+    fontWeight: 700
+  title3:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "1.25rem"
+    fontWeight: 600
+  headline:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "1.0625rem"
+    fontWeight: 600
+  body:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "1.0625rem"
+    fontWeight: 400
+    lineHeight: 1.3
+  callout:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 400
+  subhead:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "0.9375rem"
+    fontWeight: 400
+  button:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "0.9375rem"
+    fontWeight: 600
+  selected:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "0.9375rem"
+    fontWeight: 700
+  footnote:
+    fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", system-ui, \"Segoe UI\", Roboto, sans-serif"
+    fontSize: "0.8125rem"
+    fontWeight: 400
+rounded:
+  cover: 4px
+  segment: 8px
+  control: 10px
+  card: 14px
+  sheet: 24px
+  play: 38px
+spacing:
+  space-1: 4px
+  space-2: 8px
+  space-3: 12px
+  space-4: 16px
+  space-6: 24px
+  space-8: 32px
+components:
+  button-primary:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.on-accent}"
+    typography: "{typography.button}"
+    rounded: "{rounded.control}"
+    padding: "10px 20px"
+  button-primary-hover:
+    backgroundColor: "{colors.accent-strong}"
+  button-secondary:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    typography: "{typography.subhead}"
+    rounded: "{rounded.control}"
+    padding: "10px 20px"
+  button-ghost:
+    textColor: "{colors.text-secondary}"
+    typography: "{typography.subhead}"
+    rounded: "{rounded.segment}"
+    padding: "0px 16px"
+  input:
+    backgroundColor: "{colors.surface-inset}"
+    textColor: "{colors.text}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    padding: "8px 12px"
+  sidebar-link:
+    backgroundColor: "{colors.surface-2}"
+    textColor: "{colors.text}"
+    typography: "{typography.selected}"
+    rounded: "{rounded.control}"
+    padding: "0px 12px"
+  source-selected:
+    backgroundColor: "{colors.text}"
+    textColor: "{colors.bg}"
+    typography: "{typography.selected}"
+    rounded: "{rounded.control}"
+    padding: "4px 12px"
+  settings-card:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    typography: "{typography.body}"
+    rounded: "{rounded.card}"
+    padding: "0px 16px"
+  play:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.on-accent}"
+    rounded: "{rounded.play}"
+    size: "76px"
+  format:
+    backgroundColor: "{colors.surface-inset}"
+    rounded: "{rounded.control}"
+    padding: "2px"
+  recording:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.space-3}"
+---
+
 # Xandrio Design Notes
 
-## Register
+## Overview
 
-Xandrio is a product/tool interface called "Readable". The owner's brief: HIGH FUNCTION, HIGH READABILITY. The owner swaps between books often, so switching books costs one tap. The UI is type, covers, and a few large controls. Themed and skeuomorphic treatments are vetoed.
+**Creative North Star: "Readable"**
 
-## Tokens
+Xandrio is an iPhone-first listening library. The owner's brief is **HIGH FUNCTION, HIGH READABILITY**. Listeners switch books often, so a single tap on a library row or Continue card resumes the book.
 
-Source: `public/style-v3.css` `:root`. Dark is the base. The light twin follows `prefers-color-scheme` and swaps the same tokens.
+Book covers identify the work. Platform type, plain status words and a few large controls do the rest. The player gives spare space to the cover and keeps playback within reach.
 
-| Token | Dark | Light |
-| --- | --- | --- |
-| `--bg` | `#0B0B0D` | `#F2F2F7` |
-| `--surface` / `--surface-raised` | `#1C1C1E` / `#232326` | `#FFFFFF` / `#FFFFFF` |
-| `--surface-2` (= hover) / `--surface-inset` | `#2A2A2E` / `#141416` | `#E9E9EE` / `#E5E5EA` |
-| `--border` / `--border-strong` / `--track` | `#2E2E33` / `#48484F` / `#3A3A40` | `#D9D9DE` / `#B8B8C0` / `#D1D1D6` |
-| `--text` / `--text-secondary` / `--text-muted` | `#F5F5F7` / `#A6A6AD` / `#8E8E95` | `#141416` / `#5C5C66` / `#6E6E78` |
-| `--accent` (fill) | `oklch(76% 0.14 82)` | same |
-| `--accent-text` | `oklch(76% 0.14 82)` | `#704500` |
-| `--on-accent` | `#0B0B0D` | `#141416` |
-| `--danger` / `--danger-fill` | `#FF7A70` / `#C4302B` | `#B3261E` / `#B3261E` |
-| `--success-text` / `--warning-text` / `--info-text` | `#5BD08A` / `oklch(80% 0.14 80)` / `#9CC3FF` | `#1E7A3C` / `#7A4A00` / `#1D5FBF` |
-| `--focus-ring` | `oklch(84% 0.16 82)` | `#8A5500` |
-| `--radius` / `--radius-cover` / `--radius-sheet` | `10px` / `4px` / `24px` | same |
-| `--space-1/2/3/4/6/8` | `4/8/12/16/24/32px` | same |
-| `--weight-regular/semibold/bold` | `400/600/700` | same |
-| `--touch-min` | `45px` | same |
+**Key Characteristics**
 
-- Font: the system stack in `--font` (`-apple-system`, SF Pro, `system-ui`, Segoe UI, Roboto). No web font. Weights stay 400, 600, 700; 500 appears only on tab and tool labels.
-- Type scale (Dynamic Type Large): large title 34, title1 28, title2 22, title3 20, headline 17, body 17, callout 16, subhead 15, footnote 13, caption 13. Body leading is 22px. Use `tabular-nums` on every time, count, and percent.
-- Floor: nothing meaningful is under 13px. Footnote (13px) is for hints, column headers, and skip-button numerals only. Row titles are 17px; author and status lines are 15px.
-- Contrast: body text at least 7:1 (primary 15.6:1, secondary 7.0:1 on surface, 5.9:1 on raised). Muted text at least 4.5:1. Targets are at least 44px (`--touch-min` 45px). Focus rings are 3px, `:focus-visible` only.
-- Amber is a fill everywhere (play button, progress, selected states, dark text on it). Amber as text uses `--accent-text`: amber in dark mode, `#704500` in light mode. Never use `--accent` as text colour in the light twin.
-- Status is words plus colour, never colour alone. Every state has a glyph or a word. Danger is a tinted card with a warning glyph and words; red supports and never leads.
-- Gutters: 16px on phones (`--view-pad-*`, safe-area aware); the player uses 24px. Covers 4px, controls 8-14px, sheets 24px with only top corners rounded.
+- System type that follows the reader’s text size.
+- Solid graphite or light neutral surfaces with one amber accent.
+- Uncropped player artwork, clear transport controls and an explicit way back after a jump.
 
-## Patterns
+## Colors
+
+[The base stylesheet](public/style-v3.css) defines the palette. The default tokens describe dark mode. A `light-` prefix in the token list above maps to the same custom property under `prefers-color-scheme: light`. Amber fill stays the same in both schemes.
+
+- **Amber.** Fill primary controls and selected segments with `--accent` and use `--on-accent` for their contents. Use `--accent-text` for a link or selected tab. This switches to dark brown on light backgrounds.
+- **Neutrals.** Put inset fields on `--surface-inset` and grouped rows on `--surface`. Use `--surface-2` for hover and current navigation. The primary, secondary and muted text colors distinguish titles, supporting information and hints.
+- **Status.** Pair a status color with words or a glyph. Show failures on a tinted surface with a warning symbol, a short explanation and a recovery action. Use `--danger` for error text and `--danger-fill` for destructive actions.
+- **Legibility.** Keep body text at or above 7:1 and muted text at or above 4.5:1. On the dark `--surface`, primary text reaches 15.6:1 and secondary text reaches 7.0:1. On `--surface-2`, secondary text reaches 5.9:1. Use it for supporting information there, since muted text falls below 4.5:1. Show a 3px focus ring on `:focus-visible`.
+
+## Typography
+
+Use the system stack in `--font` throughout. The app loads no web font. The sizes below are the default Dynamic Type Large equivalents. The rem values in the token list use a 16px root. The app's `--type-unit` also accounts for a 17px iOS body root and respects the reader's text size.
+
+- The large library title is 34px on a 41px line. Smaller titles step through 28px, 22px and 20px.
+- Headlines and row titles use 17px semibold. Body copy uses 17px regular with about 22px leading. Callouts use 16px. Authors and status lines use 15px with 20px leading.
+- Footnotes and captions share a 13px floor. Reserve them for short hints, column headings, navigation labels and skip numerals. Use tabular figures for every time, count and percentage.
+- Use regular (400), semibold (600) and bold (700) weights. Navigation and tool labels also use medium (500).
+
+## Layout
+
+Use a 4px spacing rhythm and 16px phone gutters that clear the safe areas. The player uses 24px gutters. A 232px sidebar replaces the tab bar at 760px wide when the screen is at least 500px tall. Short landscape phones retain the phone controls. At 1200px the player can dock beside the library in a 400px pane.
+
+Keep transport and its tools accessible as text grows. Let the cover absorb changes in available height. Preserve the minimum 44px target, with `--touch-min` set to 45px for standard controls.
+
+## Elevation & Depth
+
+Solid surfaces and dividers separate groups. Inset fields sit one tone below their group. The mini player and tab bar have a top border. Floating controls such as the mini player's coach hint use `--shadow`. Most rows and cards need no shadow. Honor reduced motion for transitions and press feedback.
+
+## Shapes
+
+Covers have 4px corners. Segments and quiet actions use 8px, standard controls 10px and grouped settings 14px. Bottom sheets round only their top corners at 24px. Transport buttons are circular. Use stroked SVGs for navigation and a filled Play glyph.
+
+## Components
+
+To build the Impeccable panel examples in a fresh checkout, run `node .impeccable/build-previews.mjs` with Playwright Chromium installed. Rerun it after editing these notes or the [preview definitions](.impeccable/build-previews.mjs). The generated `.impeccable/design.json` stays local because the panel checks file modification times.
+
+### Controls and groups
+
+- A primary button pairs a solid amber fill with a semibold label. Hover uses `--accent-strong`. A press scales it to 97%. Secondary actions use the surface color. Quiet settings actions use an outline that strengthens on hover.
+- Settings cards have 16px side padding and a divider between rows. Use a labeled inset field, a visible border and the keyboard focus ring. Keep room for the chevron on selects.
+- A selected source shows a check, bold text and an inverted fill. Use `aria-pressed` for source and format choices. A disabled source keeps a visible label and a dashed outline.
+- Active sidebar links pair a bold label with an amber icon. On phones the active tab uses a bold label and the text-safe accent.
+
+### Recorded audiobooks
+
+- In **Settings → Book sources**, admins configure TorBox under **Recorded audiobooks**. Keep account search and optional Stremio catalog search distinct. Explain when automatic checks send a title out. Never echo stored credentials.
+- Show the **Ebooks** and **Audiobooks** selector in **Add books** to admins with an enabled connection. Hide ebook source filters in audiobook results. Show the narrator when known, format, size and source. Explain beside **Add** that the import goes into the shared library and a catalog choice can add a download to TorBox.
+- Offer an existing local edition first in the narrator picker. Put a strong match above generated voices as **Recommended audiobook**. A title alone can earn **Possible match**. Show partial failures next to results with a way to search again. Keep playback available while checking or importing.
+- Label the recording **Audiobook** in the library and player. Show **Open** for a saved edition and **Open ebook** to return to the paired book. Each edition keeps its own place. A recording has a fixed narrator. Hide generation and voice selection controls for it. If the other edition is unavailable offline, say “Reconnect to open the other edition.”
+
+### Patterns
 
 - One time vocabulary. `public/js/util/time-left.mjs` is the only formatter. Time left = remaining 1x audio / effective speed, written "9h 12m left". Minutes are rounded first and then split ("12h 00m", never "11h 60m"); under a minute is "< 1m"; zero is "Finished".
 - Speed is stated once per surface. The library sort line says "Time left at 1.25×". A row adds " at 1.0×" only when its own speed differs from that reference. The player says "9h 12m left in book"; its Speed tool shows the speed. Prepared lead time is "2h 10m ready ahead", also at the selected speed.
@@ -52,19 +250,10 @@ Source: `public/style-v3.css` `:root`. Dark is the base. The light twin follows 
 - Prepared narrators wait by default. The user may choose an instant narrator instead; the choice is explicit and sits beside preparation status.
 - Book Guides keep their existing constraints (nonfiction only; the admin tag lives in Settings › Study guides) and keep their own layout.
 
-## Anti-Patterns
+### Composition
 
-- No `backdrop-filter`; use solid surfaces.
-- No emoji UI icons. No themed or skeuomorphic chrome.
-- No colour-only status. No text under 13px. No hit target under 44px.
-- No second time format, no repeated speed on one screen, no "11h 60m".
-- Do not move engine code into view modules. Engine state stays in `app.js` and is passed to views through getters and functions. The shell only navigates through hash links; it owns no engine state.
-- Do not toast what an inline status already says.
-
-## Composition
-
-- App shell (`shell.css`, `ui/shell.js`). Phone: tab bar Library / Add / Settings, hidden in the player. Desktop (760px and wider): a 232px sidebar with scope links and counts (My Shelf, Downloaded, Shared Library), Add books, Upload a file, Audio activity, Listening stats, Settings. `--shell-bottom` is the docked height; views and toasts clear it.
-- Mini player: 64px on phones, 72px on desktop, with a 3px progress line. Phone shows play/pause and skip forward; skip back joins at 760px. Tap opens the player. Press and hold (500ms, 10px slop) opens the Recent sheet. The coach hint teaches this once (two or more in-progress books, mini player shown, not in the player) and stays dismissed.
+- App shell (`shell.css`, `ui/shell.js`). Phone: tab bar Library / Add / Settings, hidden in the player. Desktop (at least 760px wide and 500px tall): a 232px sidebar with scope links and counts (My Shelf, Downloaded, Shared Library), Add books, Upload a file, Audio activity, Listening stats, Settings. `--shell-bottom` is the docked height; views and toasts clear it.
+- Mini player: 64px on phones, 72px on desktop, with a 3px progress line. Phone shows play/pause and skip forward; skip back joins with the desktop layout. Tap opens the player. Press and hold (500ms, 10px slop) opens the Recent sheet. The coach hint teaches this once (two or more in-progress books, mini player shown, not in the player) and stays dismissed.
 - Library, phone: large title is the scope menu (My Shelf, Downloaded, Shared Library, Listening stats). Under it: the search field, the Continue strip, then the sort line ("Last played · Time left at 1.25×"), then rows. Desktop uses the sidebar scope links and hides the strip; the table is the switcher. A segmented scope control is a fallback only when the sidebar is absent.
 - Two searches, never mixed. "Search your library" finds books that are already here; "Add books" asks outside sources. Neither runs the other: typing or Enter in the library sends nothing to a source.
 - Library search is always on the page: under the title on phones, in the header on desktop. It matches every word against title and author, ignoring case and accents. Matches in the chosen scope come first; other books the listener can open follow under "In Shared Library" (or "Not downloaded"), each with its own Save to My Shelf when it is not on the shelf. A book is listed once. Changing scope keeps the words; Clear or Escape removes them. `/` focuses the search field of the page shown.
@@ -73,7 +262,7 @@ Source: `public/style-v3.css` `:root`. Dark is the base. The light twin follows 
 - Rows: Compact is the default (72px, cover 44x66; 60px with a 34x51 cover on desktop). Title 17px semibold on one line with an ellipsis; author 15px with the resume chapter label beside it; one 15px status line; 44px offline control. Comfortable (Settings › Library › Shelf rows) is 96px with a two-line title clamp and a progress bar. Grid view uses four columns with a two-line title box. Open menus escape the list paint boundary.
 - Desktop table columns: Book, Time left at speed, Narration, Offline.
 - Player, top to bottom: header (close; title and author, one centred line each, which open About this book; •••); the cover; the narration line, only when it matters (next item); the chapter row (Previous, "Chapter 12 of 50" and title, Next), one tap to the Chapters sheet; the chapter timeline (amber elapsed) with elapsed, "9h 12m left in book" and remaining under it (plain text; Go to position in book lives in •••); transport (skip back, Play, skip forward); three tools.
-- A narrator is chosen at the start of a book and rarely after it. A line with the name, and "2h 10m ready ahead" under it so that neither is cut, opens the picker. It shows when a visit to the player begins in the first five minutes of the book, when another narrator stands in for the chosen one, or when none is chosen. That is settled once per visit: a jump to or from the start of the book never adds or removes it, so the page does not move under the listener. At all other times the narrator is the first row of •••, with the same words under it, and the cover has the space.
+- The narrator line normally appears when a visit begins in the first five minutes, when a substitute narrator is playing or when none is chosen. For a recording or a recommended recording it can also appear later. Preparation and failure messages take priority. Opening the line shows the picker or recording details. For prepared voices, show the ready time below the name. A seek across the five-minute boundary keeps the original choice of layout for that visit. When the line is hidden, the first row of ••• gives access to narration.
 - The cover is the one flexible part of the player. Everything else has a fixed height, about 370px together, and the cover takes the rest at its real ratio, never cropped and never above 1.5 times its file height or 720px (480px in the docked pane). Do not give it a size per device. A book without an image gets a plain set cover: title over author.
 - The player page is one solid colour, never a gradient or a blurred cover. `util/cover-ground.mjs` takes that colour from the cover: a strong one under white text and white controls in both schemes, brighter in light and deeper in dark, with body text at 7:1 and secondary text at 4.5:1. The unplayed part of the timeline is a white mix (`--track`) near 3:1 against the page; no single tone reaches 3:1 against both the page and the white fill. Do not use a pale page with black text in light: it turns every cover into the same few pastels. Chroma gives way to fit the screen, never hue: clipping turned burnt orange into red. Orange and yellow lead only when they clearly outweigh the cover's other colours. A grey cover, or none, keeps the neutral page with the amber accent. There is no setting for this.
 - A deliberate jump always has a way back (`jumpFromHere` in `app.js`): Previous and Next, a chapter pick, a bookmark, a scrub of a minute or more. The toast "Moved from Chapter 4 · 12:04 · Go back" lasts 10s, and the spot stays in Places. Skips, automatic advance and Smart Rewind are not jumps. Previous takes back one Next within a minute, else restarts a chapter under way, else goes to the chapter before; buttons, keys, headphones and the lock screen agree.
@@ -81,13 +270,13 @@ Source: `public/style-v3.css` `:root`. Dark is the base. The light twin follows 
 - A launch without an address returns to the player, paused, when the listener left from it; otherwise to the library. A finished or missing book opens the library.
 - A phone on its side has two columns, all on screen without scrolling: the cover (over its narrator, when shown) on the left; the chapter row, timeline, transport and tools on the right.
 - Type steps on the player: 17px semibold for the title, the chapter and the speed; 15px for everything else. Class rules set control sizes, never an id rule.
-- Transport is three buttons with 32px gaps: Back 15 56px (44px glyph), Play/Pause 76px amber, Forward 15 56px. Previous and Next chapter (44px, 24px glyph, secondary colour) stand at the two ends of the chapter row, away from the thumb.
+- Transport is three buttons with 32px gaps: Back 15 56px (44px glyph), Play/Pause 76px with the active page accent, Forward 15 56px. Previous and Next chapter (44px, 24px glyph, secondary colour) stand at the two ends of the chapter row, away from the thumb. In a container no wider than 300px the transport uses 48px skips, a 64px Play button and 20px gaps.
 - Tools, unboxed, a glyph over a word: Speed (its value is the glyph), Sleep (amber with its countdown when armed), Bookmark (confirms inline). Each stands under a transport button. No tool switches books: Back and the Continue strip take the same two taps.
 - ••• menu "This book": Narrator for this book, Preparation and If a chapter isn't ready (while preparing), Fix pronunciation, Go to position in book, Add to Up Next, Study guide (when tagged), Smart rewind for this book and Automatic cache for this book (Default / On / Off), About this book, Rebuild chapters and Start over when available.
 - Preparation coverage counts actual numbered chapter entries (for authored chapters 2, 7 and 9, all ready is "3 of 3 chapters"). Authored gaps remain in position labels such as "Chapter 7 of 9".
 - Preparing takes only the room the listener's situation needs. Thirty minutes or more ready ahead: nothing on the page (it returns below 25, so it does not flicker). Less than that: one line, "Preparing · 12m ready ahead" (or Paused, Not preparing, Narrator offline; "< 1m" in the last minute) over "Then waits for Ryan" or "Then Andrew takes over", which opens •••. Nothing ready to play: the card, with progress and chapter counts, Pause/Resume, the ready stretch, and the explicit choice (Wait for the narrator, or Use instant narrator), 44px controls that wrap. While a book prepares, ••• always has the count, Pause/Resume and "If a chapter isn't ready". Failed: a tinted card with a warning glyph and words ("Narration failed at chapter 13"), Retry and Use instant narrator; kept audio stays playable. Both sit between the narrator line and the chapter row and are inline status for toast suppression. The cover shrinks; transport does not move. On the shortest phones (640px and under) the card takes the cover's place, so Play stays on screen.
 - Sheets: Speed has a large value, "9h 12m left in this book at this speed", a 0.05 stepper, presets 0.8 / 1.0 / 1.25 / 1.5 / 2.0, and "Applies to" This book / All books. Sleep lists durations and marks the chosen one with a check. Chapters, Bookmarks and Places share one sheet with a segmented control; Places lists up to 12 spots left by a jump, the sleep timer or an earlier session; the playing chapter says "Now playing". Recent lists the last five other books (title, "Ch 4 · 08:51 · 6h 02m left"), then the open one, marked in words, and ends with All books; a tap switches and resumes with no confirmation.
-- Add books (tab "Add", plus glyph; `find.css`): "Title or author to add", Search sources, Language and sources, Upload a file. Source chips are toggles with a check when on. Results show format, size, year, and source in words, with a 44px Add button. Loading, empty, failure, and needs-settings states use an icon, a plain sentence, and one action.
+- Add books in Ebooks mode (tab "Add", plus glyph; `find.css`): "Title or author to add", Search sources, Language and sources, Upload a file. Source chips are toggles with a check when on. Results show format, size, year, and source in words, with a 44px Add button. Loading, empty, failure, and needs-settings states use an icon, a plain sentence, and one action.
 - A result says what the library already has before anything is imported. The same edition offers Open ("On My Shelf") or Save to My Shelf ("In Shared Library") in place of Add. Another edition of the book is a hint only, and Add stays. When the library has not loaded, results say nothing about it.
 - An incomplete answer is never shown as a complete one. If a source fails beside results, a line names it and why, with Retry. If nothing matched and a source failed, the state is "Search incomplete"; if none answered, "Sources unavailable". "No results found" means every chosen source answered.
 - Settings: a hub with one page per section (`#/settings/playback`, `#/settings/voice`, …). Sections: Listening, Library, Devices and integrations, Admin. Hub rows show the current value. Phones swap hub and page; 760px and wider show them side by side. Admin-only pages are omitted at render time. Pages use inset grouped cards with 56px rows. Voice creation is a disclosure, separate from choosing a narrator. Smart rewind and Automatic chapter cache live in Settings › Playback.
@@ -95,3 +284,13 @@ Source: `public/style-v3.css` `:root`. Dark is the base. The light twin follows 
 - Up Next remains visible in the desktop library when the queue has books. It shows the queue order, Auto-continue, and move/remove controls (44px, naming their book). The docked player also has a compact Up Next list with one-tap playback; it starts below the full-height player and is reached by scrolling, so a queue never shrinks the cover.
 - Desktop docking: at 1200px and wider the player is a 400px right pane beside the library table, which narrows; the sort line moves under the title. Toasts centre on the library column. At 760-1199px the player is one column beside the sidebar.
 - Composition files: `shell.css`, `player.css`, `sheets.css`, `settings.css`, `find.css`, `library-composition.css`. All are versioned in the offline app shell.
+
+## Do's and Don'ts
+
+- **Do** keep touch targets at least 44px and meaningful text at least 13px at the default size.
+- **Do** use words or a glyph alongside color to communicate state.
+- **Do** keep engine code and state in `app.js`. Pass getters and actions to views. The shell navigates through hash links and owns no engine state.
+- **Don't** use themed or skeuomorphic chrome, emoji icons or `backdrop-filter`.
+- **Don't** introduce another time format, repeat speed on a screen or display “11h 60m”.
+- **Don't** repeat a visible inline status in a toast.
+- **Don't** move the transport when preparation state changes or switch a listener to a new edition without a tap.

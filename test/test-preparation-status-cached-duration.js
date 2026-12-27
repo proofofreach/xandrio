@@ -16,6 +16,7 @@ assert(begin >= 0 && end > begin);
   const chapter = { type: 'chapter', text: 'actual chapter', estimatedDuration: 20 };
   const book = { path: '/book' };
   const context = {
+    isRecordingId: require('../lib/recorded-audio').isRecordingId,
     fs: { stat: async () => ({ ...stat }) },
     getBookNarration: () => ({ voiceId: 'voice' }),
     fixedNarrationWorker: () => ({ variantKeyProvider: () => 'variant', chapterPath: () => '/audio' }),

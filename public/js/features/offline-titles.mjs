@@ -80,7 +80,9 @@ function offlineChapterSnapshot(chapter, index) {
     // The start-chapter heuristic only needs to distinguish substantial
     // narrative content. Keeping a short prefix avoids duplicating the book
     // text into localStorage while preserving that behavior offline.
-    text: text.slice(0, 256),
+    // Recorded tracks have no text field. Adding an empty one would mark
+    // every track silent in the shared chapter playability check.
+    ...(chapter?.text == null ? {} : { text: text.slice(0, 256) }),
     textTruncated: Boolean(chapter?.textTruncated || text.length > 256),
     ...(Number.isFinite(chapter?.textLength) ? { textLength: chapter.textLength } : {}),
     ...(Number.isFinite(chapter?.normalizedTextLength) ? { normalizedTextLength: chapter.normalizedTextLength } : {})

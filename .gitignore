@@ -30,6 +30,8 @@ certs/
 *.json
 !package.json
 !package-lock.json
+# Share Impeccable preferences. The preview builder writes local design.json.
+!/.impeccable/config.json
 !moss-nano/models.lock.json
 !moss-nano/voices.json
 !moss-nano/calibration.json

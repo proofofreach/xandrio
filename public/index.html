@@ -13,7 +13,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Xandrio - Audiobook Library</title>
   <!-- ?v= values must match ASSET_VERSIONS in sw.js (single source of truth) -->
-  <link rel="stylesheet" href="style-v3.css?v=177">
+  <link rel="stylesheet" href="style-v3.css?v=178">
   <link rel="stylesheet" href="composition.css?v=58">
   <link rel="stylesheet" href="library-composition.css?v=57">
   <link rel="stylesheet" href="shell.css?v=53">
@@ -293,6 +293,10 @@
 
       <div class="search-content-workspace">
       <section class="search-workspace" aria-label="Search sources">
+        <div id="search-format" class="segmented-control" role="group" aria-label="Book format" hidden>
+          <button type="button" data-format="ebook" class="active" aria-pressed="true">Ebooks</button>
+          <button type="button" data-format="audiobook" aria-pressed="false">Audiobooks</button>
+        </div>
         <div class="search-box">
           <div class="search-input-wrap">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
@@ -308,6 +312,7 @@
           <button id="search-btn" class="btn-primary" type="button">Search sources</button>
         </div>
 
+        <p id="audiobook-search-hint" class="search-filter-summary" hidden></p>
         <div class="search-toolbar">
           <button id="search-filter-toggle" class="search-filter-toggle" type="button" aria-expanded="false" aria-controls="search-filter-panel">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" aria-hidden="true">
@@ -376,6 +381,7 @@
 
       <div id="download-error" class="download-error-notification" role="alert" aria-live="polite" style="display: none;"></div>
       <div id="search-results" class="search-results"></div>
+      <div id="audiobook-results" aria-live="polite" hidden></div>
       </div>
     </div>
 
@@ -632,7 +638,7 @@
               <label class="settings-row settings-row-switch">
                 <span class="settings-label">
                   <span class="settings-label-text">Sources with unverified rights status</span>
-                  <span class="settings-label-hint">Off keeps this server from searching Z-Library, Internet Archive, Ocean of PDF and WeLib.</span>
+                  <span class="settings-label-hint">Off stops searches through TorBox, Z-Library, Internet Archive, Ocean of PDF and WeLib.</span>
                 </span>
                 <input id="unverified-sources-enabled" class="switch" type="checkbox" role="switch" aria-describedby="unverified-sources-error">
               </label>
@@ -641,6 +647,43 @@
                 <summary>How sources and rights status work</summary>
                 <p>Status describes configuration and provider-reported metadata, not whether a work is lawful to use. Leave a provider disabled or unconfigured to prevent Xandrio from contacting it. Provider terms, availability, and rights status remain the operator's responsibility.</p>
               </details>
+            </div>
+            <div id="audiobook-settings" class="provider-group" hidden>
+              <h3>Recorded audiobooks</h3>
+              <div class="settings-card">
+                <details class="settings-disclosure" id="audiobook-connection">
+                  <summary>TorBox <span id="audiobook-status" class="provider-status-badge"></span></summary>
+                  <p id="audiobook-settings-hint">Find a recording before choosing a generated voice. Only admins can search and add recordings to the shared library.</p>
+                  <form id="audiobook-form" autocomplete="off">
+                    <label class="settings-field">TorBox API key
+                      <input id="audiobook-key" type="password" autocomplete="new-password" spellcheck="false" maxlength="128" required>
+                    </label>
+                    <label class="settings-field">Where to search
+                      <select id="audiobook-catalog">
+                        <option value="none">My TorBox downloads</option>
+                        <option value="audiobookbay">TorBox and AudioBookBay</option>
+                        <option value="custom">TorBox and a Stremio add-on</option>
+                      </select>
+                    </label>
+                    <label id="audiobook-manifest-field" class="settings-field" hidden>Stremio manifest URL
+                      <input type="password" id="audiobook-manifest" placeholder="https://…/manifest.json" autocomplete="new-password" spellcheck="false" maxlength="2048">
+                    </label>
+                    <p id="audiobook-catalog-hint" class="settings-hint" hidden></p>
+                    <label class="settings-row settings-row-switch">
+                      <span class="settings-label">
+                        <span class="settings-label-text">Check when I open a book</span>
+                        <span class="settings-label-hint">Sends the title to the selected sources when an admin opens an ebook. Adding a recording always takes a tap.</span>
+                      </span>
+                      <input id="audiobook-auto" type="checkbox" class="switch" role="switch">
+                    </label>
+                    <div class="audiobook-actions">
+                      <button id="audiobook-save" type="submit" class="btn-primary">Connect TorBox</button>
+                      <button id="audiobook-clear" type="button" class="btn-ghost btn-ghost-danger" hidden>Disconnect</button>
+                    </div>
+                  </form>
+                  <p role="status" id="audiobook-feedback"></p>
+                </details>
+              </div>
             </div>
             <fieldset id="default-search-sources" class="provider-list">
               <legend class="sr-only">Default search sources</legend>
@@ -1596,6 +1639,7 @@
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="icon"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>
+        <div id="audiobook-offer" aria-live="polite" hidden></div>
         <div id="player-voice-filter-bar" class="voice-filter-bar compact" aria-label="Voice filters"></div>
         <div id="player-voice-list" class="voice-list player-voice-list"></div>
       </section>
@@ -1775,6 +1819,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=50"></script>
-  <script type="module" src="app.js?v=249"></script>
+  <script type="module" src="app.js?v=250"></script>
 </body>
 </html>

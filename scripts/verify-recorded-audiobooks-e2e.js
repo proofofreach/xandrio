@@ -1,0 +1,351 @@
+'use strict';
+
+// One real Xandrio instance, synthetic books, the project's speech fixture,
+// actual media tools, and deterministic replies at the external HTTP boundary.
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { once } = require('node:events');
+const { spawn, execFileSync } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const root = path.resolve(__dirname, '..');
+const token = 'recording-test-only';
+const config = '/api/audiobooks/config';
+const search = '/api/audiobooks/search';
+const add = '/api/audiobooks/import';
+const credentials = { apiKey: 'only-a-test-torbox-key', manifestUrl: 'https://addon.example/private/manifest.json', autoSearch: true };
+const forbidden = /only-a-test|addon\.example\/private|topsecret|never-public|private body|cdn\.example|a{40}|b{40}|auth_id/;
+
+async function until(check, name) {
+  for (let i = 0; i < 200; i++) {
+    const result = await check();
+    if (result) return result;
+    await delay(100);
+  }
+  throw new Error('Timed out waiting for ' + name);
+}
+
+async function seed(dir) {
+  const cache = path.join(dir, 'cache');
+  await fs.mkdir(cache);
+  const file = path.join(cache, 'quiet.xbook.json');
+  const metadata = { title: 'The Quiet City', author: 'Mira Reed', language: 'en' };
+  const chapters = [{ title: 'A window', type: 'chapter', text: 'A window was open. The city was quiet.' }];
+  await fs.writeFile(file, JSON.stringify({ _xbookVersion: 2, metadata, chapters }));
+  const coverPath = path.join(cache, 'quiet_cover.jpg');
+  await fs.copyFile(path.join(root, 'test/fixtures/scenarios/covers/cover-driftwood.jpg'), coverPath);
+  await fs.writeFile(path.join(dir, 'books.json'), JSON.stringify({ quiet: {
+    ...metadata, id: 'quiet', path: file, chapterCount: 1, coverPath, coverCheckedAt: new Date().toISOString()
+  } }));
+  const operatorPolicy = { version: 1, acknowledgedAt: new Date().toISOString(), unverifiedSourcesEnabled: false };
+  await fs.writeFile(path.join(dir, 'settings.json'), JSON.stringify({ operatorPolicy, premiumPrepEnabled: false, voice: 'kokoro:af_heart' }));
+  await fs.writeFile(path.join(dir, 'shelves.json'), JSON.stringify({ users: { default: { books: { quiet: { addedAt: new Date().toISOString() } } } } }));
+  await fs.writeFile(path.join(dir, 'mode'), '');
+  await fs.writeFile(path.join(dir, 'requests'), '');
+  const wav = path.join(root, 'tts-benchmark-samples/kokoro-af-heart.wav');
+  const meta = path.join(dir, 'metadata.txt');
+  await fs.writeFile(meta, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=3000\ntitle=Dawn\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=3000\nEND=8000\ntitle=Evening\n');
+  const encode = (...args) => execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-i', wav, ...args]);
+  encode('-i', meta, '-map_metadata', '1', '-map_chapters', '1', '-t', '8', '-c:a', 'aac', '-f', 'mp4', path.join(dir, 'voice.m4b'));
+  encode('-t', '4', '-c:a', 'libmp3lame', path.join(dir, 'voice.mp3'));
+  encode('-t', '8', path.join(dir, 'generated.wav'));
+}
+
+async function main() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'xandrio-recordings-'));
+  let child, origin, log = '';
+  const spoken = [];
+  const speech = http.createServer((req, res) => {
+    if (req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end('{"ok":true}');
+    }
+    if (req.url !== '/tts') return res.writeHead(404).end();
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      spoken.push(JSON.parse(body).text);
+      res.writeHead(200, { 'Content-Type': 'audio/wav' });
+      require('node:fs').createReadStream(path.join(dir, 'generated.wav')).pipe(res);
+    });
+  });
+  const mode = value => fs.writeFile(path.join(dir, 'mode'), value);
+  const trace = () => fs.readFile(path.join(dir, 'requests'), 'utf8');
+  const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+  const request = (route, method = 'GET', body, custom = headers) => fetch(origin + route, {
+    method, headers: custom, body: JSON.stringify(body), signal: AbortSignal.timeout(15000)
+  });
+  async function json(route, method = 'GET', body, expected, custom) {
+    const res = await request(route, method, body, custom);
+    const text = await res.text();
+    assert.doesNotMatch(text, forbidden);
+    assert(!text.includes(dir));
+    assert(expected ? res.status === expected : res.ok, `${route} returned ${res.status} ${text.slice(0, 280)}`);
+    return JSON.parse(text);
+  }
+  async function stop() {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exit = once(child, 'exit');
+    child.kill('SIGTERM');
+    const timer = setTimeout(() => child.kill('SIGKILL'), 3000);
+    try { await exit; } finally { clearTimeout(timer); }
+  }
+  async function start() {
+    await stop();
+    const server = http.createServer().listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const port = String(server.address().port);
+    await new Promise(resolve => server.close(resolve));
+    origin = 'http://127.0.0.1:' + port;
+    child = spawn(process.execPath, ['--require', './test/fixtures/recorded-provider.cjs', 'server.js'], {
+      cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: {
+        ...process.env, PORT: port, HOST: '127.0.0.1', DATA_DIR: dir, CACHE_DIR: path.join(dir, 'cache'),
+        XANDRIO_TOKEN: token, XANDRIO_VOICE_PROVIDERS: 'kokoro', RATE_LIMIT_WINDOW: '100',
+        KOKORO_AUTO_START: 'false', CHATTERBOX_AUTO_START: 'false', MOSS_NANO_AUTO_START: 'false',
+        KOKORO_TTS_URL: `http://127.0.0.1:${speech.address().port}`
+      }
+    });
+    for (const pipe of [child.stdout, child.stderr]) pipe.on('data', b => { log += b; });
+    await until(async () => {
+      if (child.exitCode !== null) throw new Error('App exited during startup');
+      return request('/api/library').then(r => r.ok, () => false);
+    }, 'app startup');
+  }
+  const policy = enabled => json('/api/legal/operator-policy', 'PUT', { acknowledged: true, unverifiedSourcesEnabled: enabled });
+  const look = (body = { bookId: 'quiet' }) => json(search, 'POST', body);
+  const begin = selection => json(add, 'POST', { selection }, 202);
+  async function finish({ jobId }, expected = 'complete') {
+    const job = await until(async () => {
+      const value = await json(`/api/download/${jobId}/status`);
+      return value.status !== 'running' && value;
+    }, 'import ' + jobId);
+    assert.equal(job.status, expected, JSON.stringify(job));
+    return job.result?.bookId;
+  }
+  try {
+    await seed(dir);
+    speech.listen(0, '127.0.0.1');
+    await once(speech, 'listening');
+    await start();
+    assert.equal((await request(config, 'GET', undefined, {})).status, 401);
+    assert.equal((await json(config)).configured, false);
+    await json(search, 'POST', { bookId: 'quiet' }, 409);
+    await json(config, 'PUT', credentials, 409);
+    assert.equal(await trace(), '');
+    await policy(true);
+    for (const manifestUrl of [
+      `https://addon.example/${credentials.apiKey}/manifest.json`,
+      'http://addon.example/manifest.json', 'https://127.0.0.1/manifest.json',
+      'https://addon.example:8080/private/manifest.json', 'https://intranet/manifest.json',
+      'https://user@example.org/private/manifest.json', 'https://1.1.1.1/manifest.json',
+      'https://addon.example/private/manifest.json?secret=1', [credentials.manifestUrl]
+    ]) {
+      await json(config, 'PUT', { ...credentials, manifestUrl }, 400);
+    }
+    assert.equal(await trace(), '', 'Invalid manifests must be rejected before contacting any provider');
+    await json(config, 'PUT', { ...credentials, manifestUrl: 'https://mixed.example/manifest.json' }, 400);
+    assert.doesNotMatch(await trace(), /mixed\.example/);
+    await json(config, 'PUT', { ...credentials, manifestUrl: 'https://addon.example/redirect/manifest.json' }, 400);
+    assert.doesNotMatch(await trace(), /GET addon\.example \/private\/manifest/);
+    assert.equal((await json(config)).configured, false);
+    await json(config, 'PUT', { ...credentials, apiKey: 'invalid-torbox-token' }, 400);
+    const custom = { ...credentials, manifestUrl: 'stremio://addon.example:443/private/manifest.json' };
+    assert.equal((await json(config, 'PUT', custom)).catalogConfigured, true);
+    console.log('PASS custom catalog validation, mixed DNS refusal, no redirects and pinned HTTPS');
+    assert.equal((await json(config)).enabled, true);
+    assert.equal((await fs.stat(path.join(dir, 'audiobooks.json'))).mode & 0o077, 0);
+    await json(add, 'POST', { url: 'https://example.com', selection: 'made-up' }, 409);
+    await json(search, 'POST', { bookId: 'quiet', query: 'override' }, 400);
+    await json(search, 'POST', { bookId: 'missing' }, 404);
+    const original = (await json('/api/book/quiet')).book;
+    const originalPlace = { bookId: 'quiet', chapterStructureKey: original.chapterStructureKey, chapterIndex: 0, timestamp: 3 };
+    await json('/api/position', 'POST', originalPlace);
+    await json('/api/bookmarks', 'POST', { ...originalPlace, note: 'original' });
+    const match = await look();
+    assert.equal(match.results.length, 1, JSON.stringify(match));
+    const [first] = match.results;
+    assert(first.recommended && first.selection && first.source === 'stremio');
+    assert.equal(first.narrator, 'Lane West');
+    assert.doesNotMatch(await trace(), /createtorrent|requestdl|UNEXPECTED|LEAK|abb(%3A|:)[1234]/);
+    await mode('slow-search');
+    const beforeSlow = (await trace()).length;
+    const slow = request(search, 'POST', { bookId: 'quiet' });
+    await until(async () => (await trace()).slice(beforeSlow).includes('/private/catalog/'), 'in-flight search');
+    await policy(false);
+    assert.equal((await slow).status, 409);
+    assert.match(await trace(), /cancelled search/);
+    await json(add, 'POST', { selection: first.selection }, 409);
+    await policy(true);
+    await mode('cache-object');
+    assert.equal((await json(config, 'PUT', { catalog: 'audiobookbay', autoSearch: false })).catalog, 'audiobookbay');
+    const beforeAuto = await trace();
+    await json(search, 'POST', { bookId: 'quiet', automatic: true }, 409);
+    assert.equal(await trace(), beforeAuto);
+    assert.equal((await look()).results[0].recommended, true);
+    assert.match(await trace(), /audiobookbay-stremio.*\/private\/stream/);
+    await mode('account-match');
+    const duplicateSources = await look();
+    assert.equal(duplicateSources.results.length, 1);
+    assert.equal(duplicateSources.results[0].source, 'torbox');
+    assert.equal(duplicateSources.results[0].narrator, 'Lane West');
+    assert.equal((await look({ query: 'The Quiet City' })).results[0].author, 'Mira Reed');
+    assert.equal((await json(config, 'PUT', { catalog: 'none' })).catalogConfigured, false);
+    assert.deepEqual((await look({ query: 'the quiet city a story about a window and a room in a town' })).warnings, []);
+    assert.deepEqual((await look({ query: '城'.repeat(230) })).warnings, []);
+    await mode('possible');
+    const tentative = (await look()).results[0];
+    assert.equal(tentative.recommended, false);
+    assert(!tentative.author);
+    await json(config, 'PUT', credentials);
+    await json(add, 'POST', { selection: first.selection }, 409);
+    console.log('PASS opt-in, credential handling, search, filtering, stale and forged choices');
+
+    await mode('addon-down');
+    const partial = await look({ query: 'Along the River' });
+    assert.equal(partial.results.length, 1);
+    assert(partial.warnings.length);
+    assert.equal(partial.results[0].fileCount, 3);
+    await mode('');
+    const separate = await finish(await begin(partial.results[0].selection));
+    const ordered = await json('/api/book/' + separate);
+    assert.deepEqual(ordered.chapters.map(c => c.title), ['Chapter 1', 'Chapter 2', 'Chapter 10']);
+    assert.deepEqual((await trace()).match(/file \d+/g), ['file 2', 'file 1', 'file 0']);
+    assert.equal((await json('/api/library')).books.length, 2);
+    console.log('PASS standalone TorBox download, partial failure and natural file order');
+
+    await mode('account-down');
+    await json(config, 'PUT', credentials);
+    const otherSide = await look();
+    assert(otherSide.warnings.length && otherSide.results.length === 1);
+    await mode('miss');
+    await finish(await begin(otherSide.results[0].selection), 'failed');
+    assert.doesNotMatch(await trace(), /createtorrent/);
+    for (const fault of ['changed', 'private', 'truncated', 'broken', 'hold', 'disconnect']) {
+      await mode('');
+      const { selection } = (await look()).results[0];
+      await mode(fault === 'disconnect' ? 'hold' : fault);
+      const before = (await trace()).length;
+      const job = await begin(selection);
+      const cancel = fault === 'hold' || fault === 'disconnect';
+      if (cancel) {
+        await until(async () => (await trace()).slice(before).includes('cdn.example'), 'download to cancel');
+        assert.equal((await begin(selection)).jobId, job.jobId);
+        if (fault === 'disconnect') await json(config, 'DELETE');
+        else await json(`/api/download/${job.jobId}/cancel`, 'POST', {});
+      }
+      await finish(job, cancel ? 'cancelled' : 'failed');
+      if (fault === 'disconnect') await json(config, 'PUT', credentials);
+      if (fault === 'changed') assert.doesNotMatch((await trace()).slice(before), /requestdl/);
+      assert.equal((await json('/api/library')).books.length, 2);
+    }
+    console.log('PASS lost cache, changed files, private CDN, bad bytes, cancellation and duplicate jobs');
+
+    await mode('');
+    const choice = (await look()).results[0];
+    const recording = await finish(await begin(choice.selection));
+    const { book, chapters } = await json(`/api/book/${recording}?playback=1`);
+    assert.equal(book.recordingFor, 'quiet');
+    assert(book.hasCover);
+    assert.equal(book.sourceFormat, 'Audiobook');
+    assert.equal(book.sourceProvenance.rightsStatus, 'unverified');
+    assert.deepEqual(chapters.map(c => c.title), ['Dawn', 'Evening']);
+    assert(chapters.every(c => !Object.hasOwn(c, 'text')));
+    assert(Math.abs(book.totalDuration - 8) < 0.2);
+    assert.equal((await json('/api/book/quiet')).book.recordingId, recording);
+    assert.equal((await json('/api/library')).books.find(b => b.id === 'quiet').recordingId, recording);
+    assert.equal((await look()).recordingId, recording);
+    assert.equal((await json('/api/narration/' + recording)).voiceId, 'recorded');
+    await json('/api/narration/' + recording, 'POST', { voiceId: 'kokoro:af_heart' }, 409);
+    assert.equal((await json('/api/narration/quiet')).voiceId, 'kokoro:af_heart');
+    const recordedPlace = { bookId: recording, chapterStructureKey: book.chapterStructureKey, chapterIndex: 1, timestamp: 2 };
+    await json('/api/bookmarks', 'POST', { ...recordedPlace, note: 'recording' });
+    await json('/api/position', 'POST', recordedPlace);
+    assert.equal((await json('/api/position/quiet')).position.timestamp, 3);
+    console.log('PASS chapter boundaries, two-way links and separate narration choices');
+
+    await json(config, 'DELETE');
+    assert.equal((await json(config)).configured, false);
+    await assert.rejects(fs.access(path.join(dir, 'audiobooks.json')), { code: 'ENOENT' });
+    await start();
+    const beforePlayback = await trace();
+    const status = await json(`/api/chunks/${recording}/0/chapter-audio-status`);
+    assert(status.ready && status.voiceId === 'recorded');
+    const audio = await request(`/api/audio/${recording}/0`, 'GET', undefined, { ...headers, Range: 'bytes=0-511' });
+    assert.equal(audio.status, 206);
+    assert.equal((await audio.arrayBuffer()).byteLength, 512);
+    assert.equal((await request(`/api/audio/${recording}/12`)).status, 404);
+    const stream = await request(`/api/audio-continuous/${recording}/0?offsetSeconds=1&endChapter=1`);
+    assert.equal(stream.status, 200);
+    assert((await stream.arrayBuffer()).byteLength > 10000);
+    const offline = '/api/offline/preparation/' + recording;
+    await json(offline, 'POST', { startChapter: 0 });
+    await until(async () => {
+      const snap = await json(offline);
+      assert.notEqual(snap.state, 'error', JSON.stringify(snap));
+      return snap.state === 'ready';
+    }, 'recording offline');
+    const saved = await request(`/api/offline/audio/${recording}/1`);
+    assert.equal(saved.status, 200);
+    assert((await saved.arrayBuffer()).byteLength > 1000);
+    assert.equal((await json('/api/position/' + recording)).position.timestamp, 2);
+    assert.equal((await json('/api/bookmarks/' + recording)).bookmarks[0].note, 'recording');
+    assert.equal(await trace(), beforePlayback);
+    assert.deepEqual(spoken, [], 'recorded playback and offline preparation must never call a speech engine');
+    console.log('PASS restart, range, continuous playback, saved place, bookmarks and offline preparation without a provider');
+
+    await json('/api/book/' + recording, 'DELETE');
+    await fs.access(path.join(dir, 'cache', 'quiet_cover.jpg'));
+    assert(!(await json('/api/book/quiet')).book.recordingId);
+    assert.equal((await json('/api/position/quiet')).position.timestamp, 3);
+    assert.equal((await json('/api/bookmarks/quiet')).bookmarks[0].note, 'original');
+    assert(!(await fs.readdir(path.join(dir, 'cache'))).some(name => name.startsWith(recording + '.recording')));
+    if (process.argv.includes('--browser')) {
+      await require('./lib/check-recorded-audiobooks-browser')({ origin, headers, credentials, json, until, mode, spoken, stop });
+      await start();
+      const added = (await json('/api/book/quiet')).book.recordingId;
+      await json('/api/book/' + added, 'DELETE');
+    }
+    // Add the recording independently in the account-only mode. Check
+    // automatic pairing, no duplicate fetch, then delete the ebook first.
+    await mode('web');
+    await json(config, 'PUT', { apiKey: credentials.apiKey, catalog: 'none' });
+    const direct = await look({ query: 'The Quiet City' });
+    const solo = await finish(await begin(direct.results[0].selection));
+    assert.match(await trace(), /webdl\/requestdl/);
+    const beforeLocal = await trace();
+    assert.equal((await look()).recordingId, solo);
+    assert.equal((await json('/api/book/quiet')).book.recordingRecommended, true);
+    assert.equal(await trace(), beforeLocal);
+    assert.equal((await look({ query: 'The Quiet City' })).results[0].recordingId, solo);
+    await json(config, 'DELETE');
+    await json('/api/book/quiet', 'DELETE');
+    assert.equal((await json('/api/book/' + solo)).book.recordingFor, undefined);
+    console.log('PASS independent web download, local pairing, reuse and deletion of the ebook first');
+    const password = 'not-a-real-password-42';
+    await json('/api/accounts', 'POST', { username: 'listener', password, role: 'member' });
+    const auth = await request('/api/auth/login', 'POST', { username: 'listener', password });
+    const member = { Cookie: auth.headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json', Origin: origin };
+    for (const [route, method] of [[config, 'GET'], [config, 'PUT'], [config, 'DELETE'], [search, 'POST'], [add, 'POST']]) {
+      assert.equal((await request(route, method, method === 'GET' ? undefined : {}, member)).status, 403);
+    }
+    assert.equal((await request('/api/book/' + separate, 'GET', undefined, member)).status, 200);
+    const memberAudio = await request(`/api/audio/${solo}/0`, 'GET', undefined, { ...member, Range: 'bytes=0-511' });
+    assert.equal(memberAudio.status, 206);
+    assert.equal((await memberAudio.arrayBuffer()).byteLength, 512);
+    assert.doesNotMatch(log, forbidden);
+    assert.doesNotMatch(await trace(), /UNEXPECTED|LEAK/);
+    console.log('PASS independent deletion, member access, no token or signed URL in logs');
+    console.log(process.argv.includes('--browser') ? '15 passed, 0 failed' : '8 passed, 0 failed');
+  } catch (error) {
+    if (!forbidden.test(log)) console.error(log.slice(-1600));
+    throw error;
+  } finally {
+    await stop();
+    await new Promise(resolve => speech.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

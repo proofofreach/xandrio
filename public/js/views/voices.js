@@ -52,6 +52,12 @@ export function isPremiumVoiceSelected() {
  * chosen for the book; `missing` while no narrator is chosen at all.
  */
 export function getNarrationSummary({ speed, chapterTime } = {}) {
+  const book = deps.getCurrentBook?.();
+  if (book?.sourceFormat === 'Audiobook') {
+    const name = book.recordingNarrator || 'Recorded audiobook';
+    return { name, selectedName: name, engineLabel: book.recordingNarrator ? 'Recorded audiobook' : '',
+      recording: true, differsFromSelected: false, missing: false, state: 'idle' };
+  }
   const actualVoice = deps.getActualVoice?.();
   const voiceId = actualVoice || currentVoice;
   const voice = voices.find(v => v.id === voiceId);
@@ -60,6 +66,7 @@ export function getNarrationSummary({ speed, chapterTime } = {}) {
   const status = premiumBookStatus;
   const summary = {
     name: getVoiceName(voiceId) || 'Narrator',
+    recommendedRecording: book?.recordingRecommended || deps.audiobooks?.recommended(),
     selectedName: getVoiceName(currentVoice) || 'Narrator',
     engineLabel: voice ? engineLabel(providerId(voice)) : '',
     missing: voices.length > 0 && !voiceId,
@@ -75,7 +82,6 @@ export function getNarrationSummary({ speed, chapterTime } = {}) {
   const readiness = premiumChapterReadiness || [];
   const chapters = deps.getChapters?.() || [];
   if (!readiness.length || !chapters.length) return summary;
-  const book = deps.getCurrentBook?.();
   const current = Math.max(0, deps.getCurrentChapter?.() || 0);
   const time = Number(chapterTime ?? player?.getCurrentTime?.()) || 0;
   const durations = chapterDurationsFor(book, chapters.length);
@@ -314,7 +320,7 @@ async function readBookNarration(bookId, generation) {
     preparationStale = false;
     bookNarration = null;
   }
-  if (!bookId) { currentVoice = defaultVoice; return; }
+  if (!bookId || deps.getCurrentBook()?.sourceFormat === 'Audiobook') { currentVoice = defaultVoice; return; }
   const preference = await apiGet(`/api/narration/${encodeURIComponent(bookId)}`);
   if (generation !== narrationLoadGeneration || deps.getCurrentBook()?.id !== bookId) return;
   if (currentVoice !== preference.voiceId) {
@@ -404,7 +410,7 @@ function voiceListVisible() {
 // Only the voice lists show this, and the server checks every voice's audio to
 // answer it, so a hidden list does not ask. Opening either list loads it.
 async function loadVoiceCacheStatus() {
-  if (!voiceListVisible()) { voiceCache = {}; return; }
+  if (!voiceListVisible() || deps.getCurrentBook()?.sourceFormat === 'Audiobook') { voiceCache = {}; return; }
   const bookId = deps.getCurrentBook()?.id;
   const chapterIndex = deps.getCurrentChapter();
   if (!bookId || !deps.getChapters()[chapterIndex]) { voiceCache = {}; return; }
@@ -765,13 +771,14 @@ export function updatePlayerVoiceStatus() {
   if (!playerVoiceName || !playerVoiceCache) return;
   const summary = getNarrationSummary();
   const voiceId = deps.getActualVoice?.() || currentVoice;
-  playerVoiceName.textContent = voiceId ? summary.name : 'Choose narrator';
+  playerVoiceName.textContent = voiceId || summary.recording ? summary.name : 'Choose narrator';
   playerVoiceCache.textContent = summary.differsFromSelected ? `${summary.selectedName} selected` : '';
   playerVoiceStatus.dataset.cache = getVoiceCacheClass(voiceCache[voiceId]);
   updateHighQualityPrepPanel();
 }
 
 function isHighQualityVoice(voiceId = currentVoice) {
+  if (deps.getCurrentBook?.()?.sourceFormat === 'Audiobook') return false;
   const voice = voices.find(v => v.id === voiceId);
   return voiceIsPremium(voice) || (bookNarration?.voiceId === voiceId && bookNarration?.premiumActive === true);
 }
@@ -930,10 +937,24 @@ function startHighQualityPrepPolling() {
 
 async function openVoiceSheet() {
   if (!voiceSheet) return;
+  const recording = deps.getCurrentBook()?.sourceFormat === 'Audiobook';
+  document.getElementById('player-voice-filter-bar').hidden = recording;
+  document.getElementById('player-voice-list').hidden = recording;
+  voiceSheet.querySelector('.voice-sheet-header p').hidden = recording;
+  deps.audiobooks?.openPicker(openOtherEdition);
   voiceSheetController?.open();
+  if (recording) return;
   voiceSheet.setAttribute('aria-busy', 'true');
   try { await loadVoices(); }
   finally { voiceSheet.removeAttribute('aria-busy'); }
+}
+
+function openOtherEdition(bookId) {
+  // Consume the sheet history entry before the new player's hash is pushed.
+  const pending = window.history.state?.xandrioSheet;
+  if (pending) window.addEventListener('popstate', () => deps.openBook(bookId), { once: true });
+  closeVoiceSheet();
+  if (!pending) deps.openBook(bookId);
 }
 
 export function closeVoiceSheetDirect() {

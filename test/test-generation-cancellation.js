@@ -236,6 +236,7 @@ const lookahead = claim => claim.origin === 'playback-lookahead' && claim.priori
       concatenateChunks: async () => '/chapter.mp3'
     };
     const context = {
+      isRecordingId: require('../lib/recorded-audio').isRecordingId,
       loadJSON: async () => ({ book: { path: '/book' } }),
       BOOKS_FILE: 'books.json',
       getChaptersCached: async () => [{ text: 'chapter' }],

@@ -1898,6 +1898,90 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
   color: var(--on-accent);
 }
 
+/* Recorded audiobooks */
+#audiobook-settings[hidden], #audiobook-manifest-field[hidden], #audiobook-clear[hidden],
+#search-format[hidden], #audiobook-search-hint[hidden], #search-view .search-results[hidden],
+#search-view.searching-audiobooks :is(.search-toolbar, #search-filter-summary),
+#voice-sheet :is(#player-voice-filter-bar, #player-voice-list)[hidden] { display: none; }
+#audiobook-connection summary {
+  justify-content: space-between;
+  color: var(--text);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  gap: var(--space-2);
+}
+#audiobook-connection summary::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: solid var(--text-secondary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  margin: 0 4px 4px;
+}
+#audiobook-connection[open] summary::after { transform: rotate(225deg); margin-block: 4px 0; }
+#audiobook-status { margin-inline-start: auto; }
+#audiobook-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  margin-block: var(--space-4);
+  color: var(--text);
+}
+#audiobook-form .settings-field :is(select, input) { max-width: 100%; min-width: 0; min-height: var(--touch-min); }
+#audiobook-form .settings-row { padding-block: 0; }
+#audiobook-form :disabled { opacity: 0.6; }
+.audiobook-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.audiobook-actions > button, .recording-result > button, #audiobook-offer > button {
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-subhead);
+  font-weight: var(--weight-semibold);
+}
+#audiobook-feedback:empty { display: none; }
+#search-format {
+  width: 100%;
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: var(--space-3);
+}
+#search-format button { min-height: var(--touch-min); padding-inline: var(--space-2); }
+#audiobook-offer { margin-bottom: var(--space-3); flex-shrink: 0; }
+#audiobook-offer > button, #audiobook-offer summary {
+  width: 100%;
+  color: var(--accent-text);
+  min-height: var(--touch-min);
+  cursor: pointer;
+}
+#audiobook-offer summary { padding-block: var(--space-3); }
+.recording-result {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+#audiobook-offer .recording-result {
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 0;
+  border-radius: var(--radius);
+}
+.recording-result > button { flex: none; }
+.recording-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-size: var(--text-subhead);
+  line-height: var(--leading-subhead);
+}
+.recording-copy strong { color: var(--text); font-size: var(--text-body); line-height: var(--leading-body); }
+.recording-hint { margin: var(--space-2) 0; font-size: var(--text-subhead); color: var(--text-secondary); }
+#audiobook-offer .recording-hint { font-size: var(--text-footnote); }
+.recording-error { color: var(--danger); }
+
 /* Voice selector */
 .voice-filter-bar {
   display: grid;

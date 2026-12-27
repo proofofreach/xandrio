@@ -1131,14 +1131,15 @@ export function syncNarration() {
 
   // The actual narrator, with useful readiness under the name. The engine
   // remains in the accessible label and narrator-selection sheet.
-  const ready = hqVisible && !summary.differsFromSelected ? readyAheadText(ahead, hqState) : '';
+  const ready = hqVisible && !summary.differsFromSelected ? readyAheadText(ahead, hqState)
+    : summary.recommendedRecording && !summary.differsFromSelected ? 'Audiobook recommended' : '';
   if (narrationReady) {
     narrationReady.textContent = ready;
     narrationReady.hidden = !ready || room === 'row';
   }
   if (narrationCache) narrationCache.hidden = !summary.differsFromSelected;
   const spoken = [name, summary.engineLabel, ready, summary.differsFromSelected ? narrationCache?.textContent : ''].filter(Boolean);
-  narrationLine?.setAttribute('aria-label', `Narration: ${spoken.join(', ')}. Change narrator`);
+  narrationLine?.setAttribute('aria-label', `Narration: ${spoken.join(', ')}. ${summary.recording ? 'Recording details' : 'Change narrator'}`);
   const moreNarrator = document.getElementById('player-more-narrator');
   if (moreNarrator) moreNarrator.textContent = [name, summary.differsFromSelected ? narrationCache?.textContent : ready].filter(Boolean).join(' · ');
 
@@ -1244,7 +1245,8 @@ export function syncNarration() {
   // The chapter-loading card sets its own glyph from its status (CSS).
   const failed = hqError || audioError;
   // A card names the narrator itself, so the line steps aside for it.
-  const lineShown = summary.differsFromSelected || (!hqCard && !audioError && (offersNarrator() || summary.missing));
+  const lineShown = summary.differsFromSelected ||
+    (!hqCard && !audioError && (offersNarrator() || summary.missing || summary.recording || summary.recommendedRecording));
   if (narrationLine) narrationLine.hidden = !lineShown;
   const card = hqCard || loadingShown || isShownEl(document.getElementById('sleep-recovery'));
   const notice = room === 'row' || isShownEl(playbackReliability) || isShownEl(playbackResumePrompt);
@@ -1537,7 +1539,7 @@ export function syncMiniPlayerInfo() {
   if (!deps.getCurrentBook()) return;
   const titleEl = document.getElementById('mini-player-title');
   const coverEl = document.getElementById('mini-player-cover');
-  if (titleEl) titleEl.textContent = deps.getCurrentBook().title;
+  if (titleEl) titleEl.textContent = deps.getCurrentBook().title + (deps.getCurrentBook().sourceFormat === 'Audiobook' ? ' · Audiobook' : '');
   syncMiniPlayerTimeLeft();
   if (coverEl) {
     coverEl.src = libraryCoverSrc(deps.getCurrentBook()) || coverPlaceholderSrc(deps.getCurrentBook().title);
@@ -1649,7 +1651,7 @@ export function renderPaneUpNext() {
     <ul class="pl-up-next-list">${queued.slice(0, 5).map(book => {
       const progress = inProgress.get(String(book.id)) || bookProgressInfo(book, { chapterIndex: 0, timestamp: 0 });
       const left = progress?.timeLeft != null ? timeLeftLabel(progress.timeLeft, progress.speed, { referenceSpeed: reference }) : '';
-      const sub = [book.author, left].filter(Boolean).join(' · ');
+      const sub = [book.sourceFormat === 'Audiobook' ? 'Audiobook' : '', book.author, left].filter(Boolean).join(' · ');
       return `<li>
         <button type="button" class="pl-up-next-row" data-up-next-book="${escapeHTML(String(book.id))}" aria-label="${escapeHTML(`Play ${book.title || 'Untitled'}${sub ? `, ${sub}` : ''}`)}">
           ${coverImageHTML(book, 'pl-up-next-cover')}
