@@ -30,9 +30,9 @@ const single = () => download(42, names[0], [
 ]);
 const seriesName = 'The Complete Quiet City - Mira Reed';
 const series = () => download(42, seriesName, [
-  { id: 6, name: 'Set/2. Quiet City and the Sea Pt 2.m4b', size: size('voice.m4b') },
+  { id: 6, name: 'Set/2. Quiet City and the Sea Pt 2.m4b', size: size('second.m4b') },
   { id: 5, name: 'Set/1. Quiet City and the River.m4b', size: 1500 * 1024 ** 2 },
-  { id: 3, name: 'Set/2. Quiet City and the Sea Pt 1.m4b', size: size('voice.m4b') },
+  { id: 3, name: 'Set/2. Quiet City and the Sea Pt. 1.m4b', size: size('voice.m4b') },
   { id: 4, name: 'Set/3. Quiet City and the Mystery of the Silver Moon.m4b', size: 1300 * 1024 ** 2 }
 ]);
 const multiple = () => download(13, 'Along the River - Mira Reed [MP3]', [10, 2, 1].map((n, id) =>
@@ -194,6 +194,7 @@ async function reply(url, { headers, method, body, signal }) {
       if (url.searchParams.get('token') !== key) throw new Error('Missing download token');
       const id = url.searchParams.get('file_id');
       trace('file ' + id);
+      if (mode.startsWith('series') && id === '6') return json('https://cdn.example/signed/second.m4b?signature=topsecret');
       if (mode === 'cdn-lookalike') return json(delivery.replace('.earth', '.earth.example'));
       if (mode === 'cdn-encoded') return json(delivery.replace('tb-cdn.earth', 'other.example').replace(key, '%6f' + key.slice(1)));
       if (mode === 'cdn-path') return json(delivery.replace('/dld/', '/unexpected/'));

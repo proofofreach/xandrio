@@ -39,7 +39,7 @@ async function checkSeries({ mode, trace, look, finish, json }) {
   ]);
   assert(results.every(r => r.author === 'Mira Reed' && r.selection && r.source === 'stremio' && r.format === 'M4B'));
   assert.equal(new Set(results.map(r => r.selection)).size, 3);
-  assert.doesNotMatch(JSON.stringify(results), /Set\/|Pt [12]\.m4b/);
+  assert.doesNotMatch(JSON.stringify(results), /Set\/|Pt\.? [12]\.m4b/);
   const choice = results[1];
   const addVolume = () => json(add, 'POST', { selection: choice.selection, confirmSet: true }, 202);
   await json(add, 'POST', { selection: choice.selection }, 409);
@@ -62,7 +62,7 @@ async function checkSeries({ mode, trace, look, finish, json }) {
   assert.deepEqual(log.match(/file \d+/g)?.sort(), ['file 3', 'file 6'], 'only the selected book transfers');
   const { book, chapters } = await json('/api/book/' + id);
   assert.equal(book.title, choice.title);
-  assert.deepEqual(chapters.map(ch => ch.title), ['Dawn', 'Evening', 'Dawn', 'Evening']);
+  assert.deepEqual(chapters.map(ch => ch.title), ['Dawn', 'Evening', 'Night', 'Midnight']);
   await mode('series-account');
   const local = (await look(query, true)).results;
   assert.equal(local.length, 3);
@@ -96,6 +96,9 @@ async function seed(dir) {
   await fs.writeFile(meta, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=3000\ntitle=Dawn\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=3000\nEND=8000\ntitle=Evening\n');
   const encode = (...args) => execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-i', wav, ...args]);
   encode('-i', meta, '-map_metadata', '1', '-map_chapters', '1', '-t', '8', '-c:a', 'aac', '-f', 'mp4', path.join(dir, 'voice.m4b'));
+  const second = (await fs.readFile(meta, 'utf8')).replace('Dawn', 'Night').replace('Evening', 'Midnight');
+  await fs.writeFile(meta, second);
+  encode('-i', meta, '-map_metadata', '1', '-map_chapters', '1', '-t', '8', '-c:a', 'aac', '-f', 'mp4', path.join(dir, 'second.m4b'));
   encode('-t', '4', '-c:a', 'libmp3lame', path.join(dir, 'voice.mp3'));
   encode('-t', '8', path.join(dir, 'generated.wav'));
 }

@@ -37,6 +37,8 @@ const volumes = (names, name = series) => seriesVolumes({ name, files: names.map
 const parts = ['Set/2. Quiet City and the Sea Pt 2.m4b', 'Set/2. Quiet City and the Sea Pt 1.m4b'];
 assert.deepEqual(volumes([...parts, first]).map(v => [v.volume, v.title, v.files.map(f => f.id)]),
   [[1, 'Quiet City and the River', [2]], [2, 'Quiet City and the Sea', [1, 0]]]);
+assert.deepEqual(volumes([parts[0], first, parts[1].replace('Pt 1', 'Pt. 1')])[1].files.map(f => f.id),
+  [2, 0], 'parsed part numbers take priority over punctuation and provider order');
 assert.deepEqual(tracks([first, second]), [], 'never treat a series as one book');
 for (const names of [
   [first], [first, first], [first, second, second], [first, second.replace('2.', '3.')],
