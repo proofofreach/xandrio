@@ -4,6 +4,7 @@
 // size, abort and JSON handling. No call in this fixture can hit TorBox.
 const fs = require('node:fs');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const remote = require('../../lib/remote-fetch');
 const original = remote.requestRemote;
 const dir = process.env.DATA_DIR;
@@ -29,12 +30,64 @@ const multiple = () => download(13, 'Along the River - Mira Reed [MP3]', [10, 2,
   ({ id, name: `River/Chapter ${n}.mp3`, size: size('voice.mp3') })));
 const json = data => Response.json({ success: true, data });
 function trace(value) { fs.appendFileSync(path.join(dir, 'requests'), value + '\n'); }
+async function held(name, signal) {
+  trace('waiting ' + name);
+  try {
+    while (!fs.existsSync(path.join(dir, 'release-' + name))) await delay(10, null, { signal });
+  } catch (err) {
+    trace('cancelled ' + name);
+    throw err;
+  }
+}
+
+function rangedAudio(file, headers, signal, mode) {
+  const bytes = fs.statSync(file).size;
+  const range = new Headers(headers).get('range');
+  const match = /^bytes=(\d+)-(\d+)$/.exec(range);
+  if (range) assertRange(match);
+  const partial = match && mode !== 'range-ignored';
+  const start = partial ? Number(match[1]) : 0, end = partial ? Number(match[2]) : bytes - 1;
+  const tag = '"voice-1"';
+  function assertRange(m) {
+    if (!m || Number(m[1]) > Number(m[2]) || Number(m[2]) >= bytes) throw new Error('Invalid range');
+  }
+  trace('bytes ' + (partial ? start + '-' + end : 'full'));
+  if (start && ![new Headers(headers).get('if-match'), new Headers(headers).get('if-range')].includes(tag)) {
+    throw new Error('Missing file validator');
+  }
+  if (start && mode === 'range-busy') return new Response(null, { status: 429, headers: { 'Retry-After': '1' } });
+  if (start && mode === 'range-expired') return new Response(null, { status: 403 });
+  if (partial && mode === 'range-unsupported') return new Response(null, { status: 416 });
+  async function* transfer() {
+    if (mode === 'range-hold' && start) await held('transfer', signal);
+    const stream = fs.createReadStream(file, { start, end, highWaterMark: 128 * 1024, signal });
+    let sent = 0;
+    for await (const chunk of stream) {
+      if (mode === 'range-short' && start && sent + chunk.length > end - start) return;
+      // Model a bandwidth-limited connection, not a delay per file.
+      if (mode === 'timed-media') await delay(chunk.length / (2 * 1024 ** 2) * 1000, null, { signal });
+      sent += chunk.length;
+      yield chunk;
+    }
+  }
+  return new Response(transfer(), { status: partial ? 206 : 200, headers: {
+    'Content-Length': String(end - start + 1),
+    'Accept-Ranges': 'bytes', ETag: mode === 'range-weak' ? 'W/' + tag : mode === 'range-changed' && start ? '"voice-2"' : tag,
+    ...(partial ? { 'Content-Range': 'bytes ' + (mode === 'range-wrong' && start ? start - 1 : start) + '-' + end + '/' + bytes } : {})
+  } });
+}
 async function reply(url, { headers, method, body, signal }) {
   const mode = fs.readFileSync(path.join(dir, 'mode'), 'utf8');
   const preset = url.hostname === 'audiobookbay-stremio.obamarama.workers.dev';
   const route = preset ? '/private' + url.pathname : url.pathname.replace('/v1/api/', '');
   const auth = new Headers(headers).get('authorization');
   trace(`${method} ${url.hostname} ${route}`);
+  if (mode.startsWith('timed-')) {
+    const ms = route === 'downloads/search' ? 310 : route.includes('/catalog/') ? 100 :
+      route.includes('/stream/') ? mode === 'timed-tail' && route.endsWith('author%3A7.json') ? 4800 : 70 :
+      route === 'torrents/checkcached' ? 250 : url.hostname === 'jackets.example' ? 45 : 0;
+    if (ms) await delay(ms, null, { signal });
+  }
   if (url.hostname !== 'api.torbox.app' && (auth || url.href.includes(key))) {
     trace('LEAK'); throw new Error('TorBox credential forwarded');
   }
@@ -68,6 +121,11 @@ async function reply(url, { headers, method, body, signal }) {
       catalogs: [{ id: 'latest', type: 'audiobook', extra: [{ name: 'search' }] }]
     });
     if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
+      if (route.includes('Atlas%20Shrugged')) {
+        await held('title', signal);
+        return Response.json({ metas: [{ id: 'author:1', type: 'audiobook', name: 'Atlas Shrugged - Ayn Rand',
+          poster: 'https://jackets.example/atlas.png?signature=topsecret' }] });
+      }
       if (route.includes('Ayn%20Rand')) {
         const jacket = mode === 'missing-cover' ? 'https://jackets.example/missing.jpg'
           : mode === 'unsafe-cover' ? 'https://jackets.example/atlas.png?token=' + key
@@ -92,6 +150,8 @@ async function reply(url, { headers, method, body, signal }) {
     if (route.startsWith('/private/stream/audiobook/')) {
       if (route.includes('author')) {
         const index = Number(decodeURIComponent(route).split(':')[1].split('.')[0]);
+        if (mode === 'delayed-detail' && index === 7) await held('detail', signal);
+        if (mode === 'browser-tail' && index === 7) await held('browser', signal);
         if (mode === 'slow-details' && index !== 1) {
           await new Promise((_, reject) => {
             signal.throwIfAborted();
@@ -122,6 +182,7 @@ async function reply(url, { headers, method, body, signal }) {
     if (auth !== 'Bearer ' + key) return Response.json({ success: false, error: 'BAD_TOKEN', detail: key }, { status: 401 });
     if (route === 'user/me') return json({ id: 80, email: 'never-public@example.com' });
     if (route === 'downloads/search') {
+      if (mode === 'delayed-account') await held('account', signal);
       const query = url.searchParams.get('query');
       if (query?.split(/\s+/).length > 10 || Array.from(query || '').length > 200) {
         trace('UNEXPECTED query length');
@@ -172,6 +233,15 @@ async function reply(url, { headers, method, body, signal }) {
     }
   }
   if (url.hostname === 'cdn.example') {
+    if (mode === 'pipeline' && route.endsWith('.mp3')) {
+      trace('mp3 started');
+      while ((fs.readFileSync(path.join(dir, 'requests'), 'utf8').match(/mp3 started/g) || []).length < 3) {
+        await delay(10, null, { signal });
+      }
+    }
+    if (mode === 'timed-media' || mode.startsWith('range-')) {
+      return rangedAudio(path.join(dir, path.basename(route)), headers, signal, mode);
+    }
     if (mode === 'hold') await new Promise((_, reject) => {
       signal.throwIfAborted();
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });

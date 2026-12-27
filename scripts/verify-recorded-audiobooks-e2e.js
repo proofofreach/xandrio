@@ -10,6 +10,7 @@ const http = require('node:http');
 const { once } = require('node:events');
 const { spawn, execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
+const { checkDiscovery, checkTransfer } = require('./lib/check-recording-speed');
 
 const root = path.resolve(__dirname, '..');
 const token = 'recording-test-only';
@@ -115,7 +116,8 @@ async function main() {
     }, 'app startup');
   }
   const policy = enabled => json('/api/legal/operator-policy', 'PUT', { acknowledged: true, unverifiedSourcesEnabled: enabled });
-  const look = (body = { bookId: 'quiet' }) => json(search, 'POST', body);
+  const look = (body = { bookId: 'quiet' }, fresh = false) => json(search, 'POST', body, 200,
+    fresh ? { ...headers, 'Cache-Control': 'no-cache' } : headers);
   const begin = selection => json(add, 'POST', { selection }, 202);
   async function finish({ jobId }, expected = 'complete') {
     const job = await until(async () => {
@@ -136,6 +138,10 @@ async function main() {
     await json(config, 'PUT', credentials, 409);
     assert.equal(await trace(), '');
     await policy(true);
+    if (process.argv.includes('--benchmark')) {
+      await require('./lib/benchmark-recordings')({ dir, request, headers, json, mode, trace, credentials });
+      return;
+    }
     for (const manifestUrl of [
       `https://addon.example/${credentials.apiKey}/manifest.json`,
       'http://addon.example/manifest.json', 'https://127.0.0.1/manifest.json',
@@ -154,6 +160,7 @@ async function main() {
     await json(config, 'PUT', { ...credentials, apiKey: 'invalid-torbox-token' }, 400);
     const custom = { ...credentials, manifestUrl: 'stremio://addon.example:443/private/manifest.json' };
     assert.equal((await json(config, 'PUT', custom)).catalogConfigured, true);
+    await checkDiscovery({ dir, request, headers, json, mode, trace, until, forbidden, credentials });
     console.log('PASS custom catalog validation, mixed DNS refusal, no redirects and pinned HTTPS');
     assert.equal((await json(config)).enabled, true);
     assert.equal((await fs.stat(path.join(dir, 'audiobooks.json'))).mode & 0o077, 0);
@@ -172,7 +179,7 @@ async function main() {
     assert.doesNotMatch(await trace(), /createtorrent|requestdl|UNEXPECTED|LEAK|abb(%3A|:)[1234]/);
     await mode('slow-search');
     const beforeSlow = (await trace()).length;
-    const slow = request(search, 'POST', { bookId: 'quiet' });
+    const slow = request(search, 'POST', { bookId: 'quiet' }, { ...headers, 'Cache-Control': 'no-cache' });
     await until(async () => (await trace()).slice(beforeSlow).includes('/private/catalog/'), 'in-flight search');
     await policy(false);
     assert.equal((await slow).status, 409);
@@ -255,12 +262,12 @@ async function main() {
     assert.equal(coverTrace.match(/jackets\.example \/atlas\.png/g)?.length, 1);
     assert.doesNotMatch(coverTrace, /mixed\.example|disabled\.png|LEAK/);
     await mode('unsafe-cover');
-    const guarded = (await look(author)).results.find(x => x.title === 'Atlas Shrugged');
+    const guarded = (await look(author, true)).results.find(x => x.title === 'Atlas Shrugged');
     assert.equal((await request(guarded.coverUrl)).status, 404);
     assert.doesNotMatch(await trace(), /LEAK/);
     console.log('PASS server-side cover retrieval, cache reuse and private-address rejection');
     await mode('custom-down');
-    const singleCatalog = await look(author);
+    const singleCatalog = await look(author, true);
     assert.deepEqual(singleCatalog.results.map(x => x.title), ['Atlas Shrugged']);
     assert.match(singleCatalog.warnings.join(' '), /custom/i);
     assert.doesNotMatch(await trace(), /createtorrent|requestdl|UNEXPECTED|LEAK/);
@@ -269,7 +276,7 @@ async function main() {
     await json(config, 'PUT', { catalog: 'custom', manifestUrl: 'stremio://addon.example/books/v1/manifest.json' });
     assert.deepEqual((await look(author)).results.map(r => r.title), ['Atlas Shrugged']);
     await mode('direct-only');
-    const directLink = await look(author);
+    const directLink = await look(author, true);
     assert.equal(directLink.results.length, 0);
     assert.match(directLink.warnings.join(' '), /no files/i);
     await mode('');
@@ -307,12 +314,13 @@ async function main() {
     assert.equal(partial.results.length, 1);
     assert(partial.warnings.length);
     assert.equal(partial.results[0].fileCount, 3);
-    await mode('');
+    await mode('pipeline');
     const separate = await finish(await begin(partial.results[0].selection));
     const ordered = await json('/api/book/' + separate);
     assert.deepEqual(ordered.chapters.map(c => c.title), ['Chapter 1', 'Chapter 2', 'Chapter 10']);
     assert.deepEqual((await trace()).match(/file \d+/g), ['file 2', 'file 1', 'file 0']);
     assert.equal((await json('/api/library')).books.length, 2);
+    assert.equal((await request('/api/audio/' + separate + '/0', 'HEAD')).headers.get('content-type'), 'audio/mpeg');
     console.log('PASS standalone TorBox download, partial failure and natural file order');
 
     await mode('account-down');
@@ -337,13 +345,18 @@ async function main() {
       }
       await finish(job, cancel ? 'cancelled' : 'failed');
       if (fault === 'disconnect') await json(config, 'PUT', credentials);
-      if (fault === 'changed') assert.doesNotMatch((await trace()).slice(before), /requestdl/);
+      if (fault === 'changed') {
+        assert.doesNotMatch((await trace()).slice(before), /requestdl/);
+        await mode('miss');
+        assert.equal((await look()).results.length, 0, 'a failed import must evict outdated search results');
+      }
       assert.equal((await json('/api/library')).books.length, 2);
     }
     console.log('PASS lost cache, changed files, private CDN, bad bytes, cancellation and duplicate jobs');
 
     await mode('');
-    const choice = (await look()).results[0];
+    await checkTransfer({ dir, mode, trace, look, begin, finish, until, json, request, headers });
+    const choice = (await look(undefined, true)).results[0];
     assert.equal((await request(choice.coverUrl)).status, 200);
     const recording = await finish(await begin(choice.selection));
     const storedCover = await request('/api/cover/' + recording + '?size=original');
@@ -410,7 +423,8 @@ async function main() {
     assert.equal((await json('/api/bookmarks/quiet')).bookmarks[0].note, 'original');
     assert(!(await fs.readdir(path.join(dir, 'cache'))).some(name => name.startsWith(recording + '.recording')));
     if (process.argv.includes('--browser')) {
-      await require('./lib/check-recorded-audiobooks-browser')({ origin, headers, credentials, json, until, mode, spoken, stop });
+      await require('./lib/check-recorded-audiobooks-browser')({ origin, headers, credentials, json, until, mode, spoken, stop,
+        releaseDetail: () => fs.writeFile(path.join(dir, 'release-browser'), '') });
       await start();
       const added = (await json('/api/book/quiet')).book.recordingId;
       await json('/api/book/' + added, 'DELETE');
@@ -450,7 +464,7 @@ async function main() {
     assert.doesNotMatch(log, forbidden);
     assert.doesNotMatch(await trace(), /UNEXPECTED|LEAK/);
     console.log('PASS independent deletion, member access, no token or signed URL in logs');
-    console.log(process.argv.includes('--browser') ? '24 passed, 0 failed' : '13 passed, 0 failed');
+    console.log(process.argv.includes('--browser') ? '27 passed, 0 failed' : '16 passed, 0 failed');
   } catch (error) {
     if (!forbidden.test(log)) console.error(log.slice(-1600));
     throw error;

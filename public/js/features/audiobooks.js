@@ -181,15 +181,15 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     searchView?.onResults([]);
   }
 
-  async function search(value, language) {
+  async function search(value, language, fresh = false) {
     if (!admin() || navigator.onLine === false) return;
     const version = searchVersion;
     if (!config) await refresh();
     if (version !== searchVersion || !config?.enabled) return;
-    return lookup({ query: value }, language);
+    return lookup({ query: value }, language, fresh);
   }
 
-  async function lookup(body, language) {
+  async function lookup(body, language, fresh = false) {
     const forBook = Boolean(body.bookId);
     if (!forBook && query?.pending && query.query === body.query && query.language === language) return;
     const state = { ...body, language, controller: new AbortController(), pending: true, started: Date.now() };
@@ -202,19 +202,27 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     }
     const render = forBook ? renderOffer : renderResults;
     render();
+    const { signal } = state.controller;
+    const matches = item => !language || language === 'all' || !item.language || item.language === language;
+    const accept = frame => {
+      if (signal.aborted) return;
+      const items = (frame.results || []).filter(matches);
+      const unchanged = items.length && JSON.stringify(items) === JSON.stringify(state.results);
+      Object.assign(state, frame, { results: items, unavailable: (frame.unavailable || []).filter(matches),
+        pending: Boolean(frame.partial) });
+      if (!state.pending || !unchanged) render(unchanged);
+    };
     try {
-      const data = await apiSend('POST', '/api/audiobooks/search', body, { timeoutMs: 26000, signal: state.controller.signal });
-      Object.assign(state, data);
-      if (language && language !== 'all') {
-        const matches = item => !item.language || item.language === language;
-        state.results = state.results?.filter(matches);
-        state.unavailable = state.unavailable?.filter(matches);
-      }
+      const data = await apiSend('POST', '/api/audiobooks/search', body, {
+        timeoutMs: 26000, signal, onRecord: accept, headers: fresh ? { 'Cache-Control': 'no-cache' } : {}
+      });
+      if (data) accept(data); // Local, cached and older servers return one JSON response.
+      if (state.pending && !signal.aborted) throw new Error('Search incomplete');
     } catch (error) {
       state.error = error.message;
+      state.pending = false;
+      if (!signal.aborted) render(Boolean(state.results?.length));
     }
-    state.pending = false;
-    if (!state.controller.signal.aborted) render();
   }
 
   function currentSuggestion() {
@@ -263,22 +271,18 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     return row;
   }
 
-  function present(container, state, picker) {
+  function present(container, state, picker, keepRows = false) {
     const items = state.results || [];
     const unavailable = state.unavailable || [];
-    if (state.pending) {
-      container.append(text('p', 'Checking for recorded audiobooks…', 'recording-hint'));
-      return;
-    }
     if (items.length) {
-      container.append(row(items[0], picker));
+      if (!keepRows) container.append(row(items[0], picker));
       let rest = container;
       if (picker && items.length > 1) {
         rest = document.createElement('details');
         rest.append(text('summary', 'Other recordings'));
         container.append(rest);
       }
-      for (const item of items.slice(1)) rest.append(row(item, picker));
+      if (!keepRows) for (const item of items.slice(1)) rest.append(row(item, picker));
       const available = items.filter(item => !item.recordingId && !latestImport(item.selection)?.result?.bookId);
       if (available.length) {
         const note = available.every(item => item.source === 'stremio')
@@ -288,8 +292,12 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
             : 'Add saves a copy to the shared library.';
         container.append(text('p', note, 'recording-hint'));
       }
-    } else if (!state.error && !state.warnings?.length && !unavailable.length) {
+    } else if (!state.pending && !state.error && !state.warnings?.length && !unavailable.length) {
       container.append(text('p', 'No playable recording found.', 'recording-hint'));
+    }
+    if (state.pending) {
+      container.append(text('p', 'Checking for recorded audiobooks…', 'recording-hint'));
+      return;
     }
     if (unavailable.length) {
       const group = document.createElement('details');
@@ -311,16 +319,26 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     for (const warning of state.error ? [state.error] : state.warnings || []) {
       container.append(text('p', warning, 'recording-hint'));
     }
-    if (state.error || state.warnings?.length || (picker && (!items.length || items.some(item => latestImport(item.selection)?.status === 'failed')))) {
-      container.append(button('Search again', () => picker ? lookup({ bookId: state.bookId }) : search(state.query, state.language)));
+    const failedImport = items.some(item => latestImport(item.selection)?.status === 'failed');
+    if (state.error || state.warnings?.length || (picker && !items.length) || failedImport) {
+      container.append(button('Search again', () => picker ? lookup({ bookId: state.bookId }, null, true)
+        : search(state.query, state.language, true)));
     }
   }
 
-  function renderResults() {
-    results.replaceChildren();
-    results.hidden = !query;
-    if (query) present(results, query, false);
-    searchView?.onResults(query?.results || []);
+  function renderResults(keepRows = false) {
+    // A final availability summary need not redraw cards, re-fetch jackets
+    // or disturb a focused Add button or an open list of ebook editions.
+    if (keepRows) {
+      for (const child of [...results.children]) if (!child.classList.contains('recording-result')) child.remove();
+      present(results, query, false, true);
+      return;
+    }
+    searchView?.onResults(query?.results || [], () => {
+      results.replaceChildren();
+      results.hidden = !query;
+      if (query) present(results, query, false);
+    });
   }
 
   function renderOffer() {

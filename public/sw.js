@@ -1,7 +1,7 @@
 importScripts('/js/offline-range.js');
 importScripts('/js/offline-store.js');
 
-const CACHE_VERSION = 'xandrio-v309';
+const CACHE_VERSION = 'xandrio-v310';
 const OFFLINE_ROUTE_CONTRACT_VERSION = 2;
 const OFFLINE_AUDIO_CACHE = 'xandrio-offline-audio';
 const OFFLINE_TITLE_CACHE = 'xandrio-offline-titles';
@@ -25,7 +25,7 @@ const ASSET_VERSIONS = {
   '/js/lifecycle.js': 50,
   '/favicon.ico': 1,
   '/apple-touch-icon.png': 3,
-  '/app.js': 251
+  '/app.js': 252
 };
 const versionedAsset = (path) => `${path}?v=${ASSET_VERSIONS[path]}`;
 const APP_SHELL = [
@@ -307,9 +307,26 @@ function scopedOfflineCacheName(baseName, request) {
     : baseName;
 }
 
-async function cachedTitleResponse(request) {
-  const cache = await caches.open(scopedOfflineCacheName(OFFLINE_TITLE_CACHE, request));
-  return (await cache.match(request.url)) || Response.error();
+async function titleCoverResponse(request) {
+  const name = scopedOfflineCacheName(OFFLINE_TITLE_CACHE, request);
+  const saved = () => caches.open(name).then(cache => cache.match(request.url)).catch(() => null);
+  // Offline snapshots name their account's exact jacket. An image can use
+  // it immediately. Explicit download/refresh requests still revalidate.
+  const localImage = request.destination === 'image' && name !== OFFLINE_TITLE_CACHE;
+  if (localImage) {
+    const cover = await saved();
+    if (cover) return cover;
+  }
+  try { return await fetch(request); }
+  catch {
+    if (!localImage) {
+      const cover = await saved();
+      if (cover) return cover;
+    }
+    // An unscoped request may still be in flight when the device goes
+    // offline. WebKit reports Response.error() here as a page error.
+    return new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
 }
 
 // Markers on every scoped offline audio response. `hit`/`miss` lets the page
@@ -427,7 +444,7 @@ self.addEventListener('fetch', event => {
   } else if (isOfflineTitleRequest(request)) {
     // The server marks covers `no-cache` with an ETag, so the HTTP cache
     // revalidates (a 304, no body) instead of downloading every cover again.
-    event.respondWith(fetch(request).catch(() => cachedTitleResponse(request)));
+    event.respondWith(titleCoverResponse(request));
   } else if (isAppShell(request)) {
     event.respondWith(appShellResponse(request));
   }
