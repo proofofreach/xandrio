@@ -20,7 +20,9 @@ function recording(id, name, filenames = [name]) {
     files: filenames.map((title, i) => ({ name: 'Set/' + title + '.m4b', id: i, size: 400 * 1024 ** 2 })) };
 }
 
-async function search(query, rows, { source = 'account', index, book, cached = true, onProgress, onDetail } = {}) {
+async function search(query, rows, {
+  source = 'account', index, book, cached = true, onProgress, onDetail, expectedWarnings = []
+} = {}) {
   const terms = { account: [], catalog: [] }, streams = [], errors = [];
   const lookup = async (provider, term) => {
     terms[provider].push(term);
@@ -52,7 +54,7 @@ async function search(query, rows, { source = 'account', index, book, cached = t
   const config = { apiKey: 'test-only', catalogs: source === 'account' ? [] : [catalog] };
   const answer = await discover(config, { query, book, onProgress(results) { progress.push(results); onProgress?.(results); } });
   assert.deepEqual(errors, []);
-  assert.deepEqual(answer.warnings, [], query);
+  assert.deepEqual(answer.warnings, expectedWarnings, query);
   for (const calls of Object.values(terms)) {
     assert.equal(new Set(calls).size, calls.length, 'one request per distinct lookup');
     assert(calls.length <= 5, 'bounded fragment searches');
@@ -319,6 +321,29 @@ async function run() {
     const { results } = await search(author, ready);
     assert.equal(results.length, 40);
   });
+  // A volume title can differ from the series name by just an article.
+  // Preserve numeric order for a broad search even across the display limit.
+  for (const count of [4, 5, 8, 14, 59, 60, 61, 75, 99]) {
+    const titles = Array.from({ length: count }, (_, i) => i === 13 ? 'The Nightfall' : 'Nightfall Case ' + (i + 1));
+    const bundle = setOf('Nightfall', titles, 'Marie Ann', 'Nightfall Series', 'Book ');
+    for (const source of ['account', 'catalog']) {
+      bundle.files.reverse();
+      for (const query of ['Nightfall', 'Nightfall book ' + count, '#' + count + ' Nightfall', titles.at(-1)]) {
+        await check(['display limit', count, source, query], async () => {
+          // An alias for the whole series keeps the other books visible,
+          // with the literal title first. A distinct full title narrows it.
+          const narrow = query === titles.at(-1) && query !== 'The Nightfall';
+          const { results } = await search(query, [bundle], {
+            source, index: (term, rows) => term.toLowerCase() === 'nightfall' ? rows : [],
+            expectedWarnings: !narrow && count > 60 ? ['Showing the first 60 ready audiobooks. Try a more specific title.'] : []
+          });
+          const order = Array.from({ length: count }, (_, i) => i + 1);
+          if (query !== 'Nightfall') order.unshift(order.pop());
+          assert.deepEqual(results.map(row => row.volume), order.slice(0, narrow ? 1 : 60));
+        });
+      }
+    }
+  }
   await check('single completed book with artwork', async () => {
     const single = recording(3, 'The Complete Guide to Maps - Nina Bell');
     single.files.push({ name: 'Set/cover.jpg', size: 5000, id: 50 });
