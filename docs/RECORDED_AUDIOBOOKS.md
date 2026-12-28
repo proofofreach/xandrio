@@ -4,6 +4,10 @@ Search **Add books** once for a title or author. With TorBox connected, admins s
 
 TorBox searches downloads in your account and checks which catalog results it can deliver from cache. AudioBookBay is the built-in catalog and uses the Stremio add-on protocol. You do not need to run the Stremio app. A different add-on may have a different collection. Supplying the same AudioBookBay manifest a second time does not expand the search.
 
+To find a particular reading, type the title or series and the narrator’s full name in either order. Xandrio checks explicit narrator credits in the listing and in matching audio filenames or folders. A different book read by the same person appears under **Related audiobooks**. Credits come from metadata and can be wrong.
+
+For wider coverage, **Include The Pirate Bay** and **Include Knaben** are separate options under **All sources**. They start off. Each enabled index receives manual searches, including **Find a recorded audiobook**. Automatic checks when you open a book skip both. API Bay searches The Pirate Bay’s audiobook category. [Knaben](https://knaben.org/api/v1/) indexes several sources, including The Pirate Bay. When both find the same release, Xandrio checks its files once through TorBox. Seed counts supplied by an index need no extra tracker lookup.
+
 Search shows the recording's jacket when available. If the catalog has no usable artwork, Xandrio tries to find a book cover by title and author and can use the paired ebook's cover. A headphones icon means no cover loaded. Import saves available artwork with the recording so it can appear in the library and offline player even after you remove the ebook.
 
 ## Connect as an admin
@@ -12,7 +16,7 @@ Search shows the recording's jacket when available. If the catalog has no usable
 2. Expand **Recorded audiobooks → TorBox**. Enter your TorBox API key. **All sources** checks account downloads and the community AudioBookBay add-on. Turn on **Include a custom catalog** to add one more. To exclude AudioBookBay, choose **My TorBox downloads only** or **My downloads and a custom catalog**. Existing connections keep their current sources.
 3. For a custom catalog, enter a trusted add-on's manifest URL. Use a public domain on HTTPS port 443 with a direct path ending in `/manifest.json`. A `stremio://` link also works. Xandrio rejects IP addresses, private DNS results and redirects. Keep the TorBox key out of the URL.
 4. With **All sources** selected, you can enable **Check audiobook seeders**. This is off by default. Manual searches then share public AudioBookBay release IDs and the server’s IP address with three [public trackers](PRIVACY.md#outbound-services).
-5. Choose whether to **Check when I open a book**. This instance-wide setting is off by default. When on, opening an ebook as an admin can send its title to the selected sources. Xandrio checks the local library first. It never searches the whole shelf in the background.
+5. Choose whether to **Check when I open a book**. This instance-wide setting is off by default. When on, opening an ebook as an admin can send its title to TorBox and selected Stremio catalogs. Xandrio checks the local library first. It never searches the whole shelf in the background.
 6. Select **Connect TorBox**. Xandrio verifies the account and any selected manifest. To change just one setting, leave stored credentials blank and select **Save changes**.
 
 Search and import require an admin. Everyone with library access can play an imported recording. Only add audio you have permission to store and share with those listeners. A cache hit says nothing about rights.
@@ -39,12 +43,12 @@ If the first file needs a different codec, its index is unavailable or the conne
 
 ## Choose a recording
 
-Ready recordings appear first. They need no seeders. For books that need a request, a seeder is someone reporting a complete copy. When enabled, seeder estimates appear beside the source as they arrive. Among equally relevant requests, books with more reported seeders appear first.
+Ready recordings appear first among direct matches. They need no seeders. For books that need a request, a seeder is someone reporting a complete copy. The Pirate Bay and Knaben can supply counts with their listings. These estimates may be out of date and can differ between indexes. Among equally relevant requests, books with more reported seeders appear first.
 
-- **0 seeders** means the trackers that answered saw no complete copies. **Seeders unknown** means no usable count came back. Neither rules out a successful request. A positive count cannot guarantee that TorBox will connect.
+- **0 seeders** means the index or trackers reported no complete copies. **Seeders unknown** means no usable count came back. Neither rules out a successful request. A positive count cannot guarantee that TorBox will connect.
 - In **Add books → Language and sources**, set **Minimum seeders** to **1+** to see requests with at least one reported seeder. Higher minimums narrow the list further. **Any** includes all requests, even ones without counts. **Show all recordings** clears the minimum without another search. Ready books and existing transfers stay visible.
 
-Xandrio asks for aggregate counts using [UDP tracker scrapes](https://www.bittorrent.org/beps/bep_0015.html). It uses the highest reported count for each release because the same seeder can appear on several trackers. The server never announces itself, asks for peer addresses, or downloads audio from peers. Automatic checks on book open and releases from custom catalogs skip this lookup.
+With **Check audiobook seeders** enabled, Xandrio asks for aggregate counts for AudioBookBay requests using [UDP tracker scrapes](https://www.bittorrent.org/beps/bep_0015.html). It uses the highest reported count for each release because the same seeder can appear on several trackers. The server never announces itself, asks for peer addresses, or downloads audio from peers. Automatic checks on book open skip this lookup.
 
 ## Request a recording
 
@@ -54,6 +58,8 @@ Xandrio asks for aggregate counts using [UDP tracker scrapes](https://www.bittor
 
 ## When a recording is missing
 
+- A seeder count belongs to one release. Even a popular release can contain a ZIP archive. Xandrio cannot play ZIP files. For a numbered M4B set, it checks all volume numbers and titles before offering individual books. The volume number can appear before or after the title.
+- Each optional public index gets one audiobook search per lookup. Xandrio checks up to 20 distinct release IDs from each. After a refusal or rate limit it pauses requests to that index for at least two minutes. Other sources keep working.
 - A single identifiable release offers **Request** even if TorBox cannot check its cache. Xandrio skips ambiguous releases, unverified sets and known incompatible files. The size and format may only become known after TorBox finishes.
 - If an availability check fails, **Search again** rechecks recordings and leaves your ebook results in place. After an audiobook-only search with no matches, **Search ebooks** uses the same words and language with your selected ebook sources.
 - The list shows up to 60 ready recordings and tells you when more matched. Xandrio ranks the listings before checking up to ten titles and fifty distinct hashes per catalog. It can also check up to twelve account downloads that lack file details. Ready downloads with file details need no extra check. For a full nine-result author page on AudioBookBay, Xandrio also checks the next page within those limits. Searching by a particular title can uncover a release omitted from a broad author search.

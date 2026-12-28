@@ -35,11 +35,15 @@ jobs:
         with:
           node-version: 24.22.1
           cache: npm
-      - name: Install system media tools
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg poppler-utils
-      - run: npm ci
-      - name: Install browser
-        run: npx playwright install --with-deps chromium webkit
+      - name: Install media tools and Node dependencies in parallel
+        run: |
+          npm ci &
+          npm_pid=$!
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg poppler-utils
+          wait "$npm_pid"
+      - name: Install headless browsers
+        run: npx playwright install --with-deps chromium webkit --only-shell
       - run: npm test -- --shard ${{ matrix.shard }}/3
 
   media:
@@ -54,11 +58,15 @@ jobs:
         with:
           node-version: 24.22.1
           cache: npm
-      - name: Install system media tools
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg poppler-utils
-      - run: npm ci
-      - name: Install browser
-        run: npx playwright install --with-deps chromium webkit
+      - name: Install media tools and Node dependencies in parallel
+        run: |
+          npm ci &
+          npm_pid=$!
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg poppler-utils
+          wait "$npm_pid"
+      - name: Install headless browsers
+        run: npx playwright install --with-deps chromium --only-shell
       - name: Verify historical import correction gates
         run: npm run verify:benchmark-corrections
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
