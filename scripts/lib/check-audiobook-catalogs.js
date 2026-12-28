@@ -47,6 +47,9 @@ module.exports = async function checkCatalogs({ mode, trace, look, json, finish,
   await json(add, 'POST', { selection: listing.requests[0].selection }, 409);
   const settings = await json(config, 'PUT', { knaben: true });
   assert(settings.knaben && settings.pirateBay && settings.autoSearch);
+  const beforeOpen = (await trace()).length;
+  await look({ bookId: 'quiet', automatic: true }, true);
+  assert.doesNotMatch((await trace()).slice(beforeOpen), /apibay\.org|knaben\.org/);
   const cursor = (await trace()).length;
   const all = await look(query, true);
   assert.deepEqual(all.warnings, []);

@@ -2,6 +2,7 @@ const assert = require('assert');
 const fs = require('fs').promises;
 const os = require('os');
 const path = require('path');
+const { resolveOpenLibraryIdentity } = require('../lib/metadata-service');
 const {
   createSearchCoverService,
   isSafeRemoteCoverUrl,
@@ -590,6 +591,32 @@ async function withService(overrides, fn) {
       assert.strictEqual(guesses, 0);
       assert.ok(identityTimeout <= 2500, 'a book that has a cover does not wait long for a better one');
     });
+  });
+
+  await test('matches an audiobook filename missing a possessive apostrophe only for the same title and author', async () => {
+    for (const apostrophe of ["'", '’']) {
+      const doc = {
+        title: 'The Cartographer' + apostrophe + 's Hidden Atlas',
+        author_name: ['Jane Evans'],
+        cover_i: 109465
+      };
+      await withService({
+        resolveOpenLibraryIdentity: input => resolveOpenLibraryIdentity(input, {
+          lookupImpl: async () => [{ address: '8.8.8.8', family: 4 }],
+          fetchImpl: async () => ({ ok: true, json: async () => ({ docs: [doc] }) })
+        }),
+        fetchImpl: async url => {
+          assert.match(String(url), /covers\.openlibrary\.org\/b\/id\/109465-L\.jpg/);
+          return responseFor(jpegFixture());
+        }
+      }, async service => {
+        const cover = (title, author = 'Jane Evans') =>
+          service.resolve(service.register({ source: 'audiobook', title, author }).key);
+        assert.equal(await cover('The Cartographers Hidden Journal'), null);
+        assert.equal(await cover('The Cartographers Hidden Atlas', 'Morgan Field'), null);
+        assert.equal((await cover('The Cartographers Hidden Atlas'))?.contentType, 'image/jpeg');
+      });
+    }
   });
 
   await test('uses a high-confidence Open Library search cover id directly', async () => {
