@@ -219,6 +219,33 @@ async function run() {
       });
     }
   }
+  // A catalog which only indexes a complete series will not correct a bad
+  // split for us. Cross different series lengths and internal connectors
+  // with the same titles, queries and file naming conventions.
+  const subtitles = ['Stone', 'First Snow', 'East Wind', 'Court of the Ravens', 'Silver River', 'Return to the City'];
+  for (const series of ['Lantern', 'Amber Lantern', 'High Amber Lantern', 'Kings of the Sea',
+    'Beyond the Violet Horizon', 'Sky and Stone']) {
+    for (const style of ['prefix', 'suffix', 'standalone']) {
+      const titles = subtitles.map(title => style === 'standalone' ? title :
+        style === 'prefix' ? series + ' and the ' + title : title + ' of ' + series);
+      const bundle = setOf(series, titles, 'Alex Allen', 'The Complete ' + series, 'Book ');
+      for (const [i, title] of subtitles.entries()) {
+        const part = title.replace(' the ', ' ');
+        const volume = i + 1;
+        for (const query of [series + ' ' + part, part + ' ' + series, series + ': ' + part,
+          series + ' book ' + volume, '#' + volume + ' ' + series, series + ' book ' + volume + ' ' + part,
+          series + ' ' + part + ' by Alex Allen']) {
+          await check(['series-only catalog', style, query], async () => {
+            const { results, terms } = await search(query, [bundle], {
+              source: 'catalog', index: (term, rows) => term.toLowerCase() === series.toLowerCase() ? rows : []
+            });
+            assert.equal(results[0]?.volume, volume, JSON.stringify(terms.catalog));
+            assert(searchRelevance(query, results[0]) > 0);
+          });
+        }
+      }
+    }
+  }
   for (const [word, title] of [['of', 'Order of the Stars'], ['and', 'Clouds and the Stars'],
     ['in', 'Light in the Dark'], ['to', 'Road to the Stars']]) {
     const mutations = new Set();
@@ -309,6 +336,7 @@ async function run() {
     'Quiet City and the Sea', 'Quiet City and the Garden']]]) {
     for (const source of ['account', 'catalog']) {
       for (const label of [series + ' Series', series + ' (Books 1-' + books.length + ')',
+        series + ' Complete', 'The Complete ' + series, series + ' Series (Complete)',
         'The Complete ' + series + ' Updated With Improved Binaural Surround 128kps']) {
         for (const stem of ['', series + ' ']) {
           const row = recording(1, label + ' - ' + author, books.map((title, i) => stem + '0' + (i + 1) + ' - ' + title));
@@ -413,7 +441,8 @@ async function run() {
     });
   }
   for (const name of ['Emerald Valley 1+2+3', 'Emerald Valley 1-7', 'Emerald Valley books 1 through 7', 'Emerald Valley Vols. 1 to 7',
-    'Emerald Valley (Books 1 - 7)', 'Emerald Valley - Complete Series']) {
+    'Emerald Valley (Books 1 - 7)', 'Emerald Valley - Complete Series', 'The Complete Emerald Valley',
+    'Emerald Valley Complete', 'Emerald Valley (Complete)', 'Emerald Valley Series (Complete)']) {
     await check(['avoid requesting a whole collection', name], async () => {
       const { requests } = await search('Emerald Valley', [recording(1, name + ' - ' + author)], { source: 'catalog', cached: false });
       assert.deepEqual(requests, []);
