@@ -35,6 +35,10 @@ const single = () => download(42, names[0], [
   { id: 0, name: 'The Quiet City.m4b', size: size('voice.m4b') },
   { id: 1, name: 'cover.jpg', size: 500 }
 ]);
+const dune = () => download(42, 'Dune Series - Frank Herbert',
+  ['Dune', 'Dune Messiah', 'Children of Dune', 'God Emperor of Dune', 'Heretics of Dune', 'Chapterhouse: Dune']
+    .flatMap((title, i) => ['m4b', 'epub'].map((ext, j) => ({ id: i + 1 + j * 10,
+      name: 'Set/' + (i + 1) + ' - ' + title + '.' + ext, size: j ? 2000 : size('voice.m4b') }))).reverse());
 const seriesName = 'The Complete Quiet City - Mira Reed';
 const series = () => download(42, seriesName, [
   { id: 6, name: 'Set/2. Quiet City and the Sea Pt 2.m4b', size: size('second.m4b') },
@@ -182,6 +186,10 @@ async function reply(url, { headers, method, body, signal }) {
         return Response.json({ metas: names.map(i => ({ id: i === 3 ? listingId(release) : 'road-' + i,
           name: i < 0 ? 'Kerouac in Context - Someone Else' : requestTitles[i] + ' - Jack Kerouac',
           poster: 'https://jackets.example/atlas.png?signature=topsecret' })) });
+      }
+      if (mode === 'series-eight') return Response.json({ metas: [] });
+      if (mode === 'series-dune') {
+        return Response.json({ metas: /search=dune(?:%20series)?\.json$/i.test(route) ? [{ id: 'dune', name: dune().name }] : [] });
       }
       if (mode.startsWith('series')) {
         const short = route.endsWith('search=Quiet%20City.json');
@@ -333,7 +341,7 @@ async function reply(url, { headers, method, body, signal }) {
         return new Response('private body', { status: 502 });
       }
       if (mode.startsWith('series') && hashes.includes(hash)) {
-        const item = series();
+        const item = mode === 'series-dune' ? dune() : series();
         if (mode === 'series-cache-changed') item.files[2].size++;
         return json([item]);
       }
@@ -397,7 +405,7 @@ async function reply(url, { headers, method, body, signal }) {
     if (route === 'torrents/myitem' && url.searchParams.get('id') === '42') {
       if (mode.startsWith('listen-')) return json(listenBook(mode));
       if (mode.startsWith('series')) {
-        const item = series();
+        const item = mode === 'series-dune' ? dune() : series();
         if (mode === 'series-changed') item.files.shift();
         if (mode === 'series-id-collision') item.files[1].id = item.files[2].id;
         return json(item);
@@ -461,9 +469,12 @@ registryModule.createSearchProviderRegistry = options => {
   const registry = createRegistry(options);
   for (const provider of registry.providers()) {
     provider.search = async query => {
-      if (provider.id !== 'gutenberg' || query !== 'Ayn Rand') return [];
-      return ['Atlas Shrugged', 'Anthem'].map((title, index) => ({
-        title, author: 'Rand, Ayn', source: provider.id, hash: 'pg-' + (123 + index), language: 'en', format: 'EPUB',
+      if (provider.id !== 'gutenberg') return [];
+      const [author, ...books] = /^Dune/i.test(query) ? ['Frank Herbert', 'Heretics of Dune', 'Dune']
+        : /^Harry Potter/.test(query) ? ['J. K. Rowling', 'Harry Potter and the Story 4', 'Harry Potter and the Order of the Phoenix']
+          : query === 'Ayn Rand' ? ['Rand, Ayn', 'Atlas Shrugged', 'Anthem'] : [];
+      return books.map((title, index) => ({
+        title, author, source: provider.id, hash: 'pg-' + (123 + index), language: 'en', format: 'EPUB',
         gutenbergId: String(123 + index), downloadUrl: 'https://www.gutenberg.org/ebooks/' + (123 + index) + '.epub'
       }));
     };

@@ -70,5 +70,23 @@ for (const name of ['Quiet City - Mira Reed', 'The Complete Quiet City', 'The Co
 for (const invalid of [{ infected: true }, { zipped: true }, { size: 0 }]) {
   assert.deepEqual(seriesVolumes({ name: series, files: [track(first), { ...track(second, 1), ...invalid }] }), []);
 }
+const duneTracks = ['01. Dune.m4b', '02. Dune Messiah.m4b', '03. Children of Dune.m4b', '04. Chapterhouse: Dune.m4b'];
+for (const title of ['The Complete Dune', 'The Complete Dune Series', 'The Complete Dune Saga', 'Dune: The Complete Series']) {
+  assert.deepEqual(volumes(duneTracks, title + ' - Frank Herbert').map(v => v.title),
+    ['Dune', 'Dune Messiah', 'Children of Dune', 'Chapterhouse: Dune'], title);
+}
+const wheel = 'The Complete Wheel of Time Series - Robert Jordan';
+assert.deepEqual(volumes(['Book 01 - The Eye of the World.m4b', 'Book 02 - The Great Hunt.m4b'], wheel)
+  .map(v => [v.volume, v.title]), [[1, 'The Eye of the World'], [2, 'The Great Hunt']]);
+for (const names of [
+  ['1. Dune.m4b', '2. Duneland.m4b'], ['1. Dune.m4b', '2. Red Moon.m4b'],
+  ['1. Dune.m4b', '2. Dune Chapter 2.m4b'], ['1. Dune.m4b', '2. Dune (sample).m4b'],
+  ['1. Dune.m4b', '2. Dune Part 1.m4b'], ['1. Dune.m4b', '2. Dune!.m4b'],
+  ['1. Sunrise.m4b', '2. Afternoon.m4b'], ['Book 1 - Sunrise.m4b', '2. Afternoon.m4b'],
+  ['Book 1 - Chapter One.m4b', 'Book 2 - Chapter Two.m4b']
+]) assert.deepEqual(volumes(names, 'The Complete Dune Series - Frank Herbert'), [], names.join(', '));
+assert.deepEqual(volumes(duneTracks, 'The Complete Dune Series'), [], 'no credit');
+assert.deepEqual(volumes(duneTracks, 'The Complete Dune Universe - Frank Herbert'), [], 'require the whole declared name');
+
 console.log('PASS conservative recorded edition identity and complete audio sets');
 console.log('1 passed, 0 failed');
