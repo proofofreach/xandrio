@@ -333,6 +333,8 @@ async function main() {
       mode, json, look, request, headers, trace, credentials, until
     });
     if (process.argv.includes('--seeders-only')) return await checkSeeders();
+    const checkCatalogs = () => require('./lib/check-audiobook-catalogs')({ mode, trace, look, json, finish, credentials });
+    if (process.argv.includes('--catalogs-only')) return await checkCatalogs();
     for (const manifestUrl of [
       `https://addon.example/${credentials.apiKey}/manifest.json`,
       'http://addon.example/manifest.json', 'https://127.0.0.1/manifest.json',
@@ -645,6 +647,7 @@ async function main() {
     await json(config, 'DELETE');
     await checkSeeders();
     await checkRequests();
+    await checkCatalogs();
     const samples = ['voice.m4b', 'voice.mp3'].map(name => path.join(dir, name));
     const originalSamples = await Promise.all(samples.map(file => fs.readFile(file)));
     await require('./lib/benchmark-first-play')({ dir, origin, headers, json, request, mode, trace, credentials, until }, true);
@@ -686,7 +689,7 @@ async function main() {
     assert.doesNotMatch(log, forbidden);
     assert.deepEqual((await trace()).split('\n').filter(line => /UNEXPECTED|LEAK/.test(line)), []);
     console.log('PASS independent deletion, member access, no token or signed URL in logs');
-    console.log(process.argv.includes('--browser') ? '40 passed, 0 failed' : '22 passed, 0 failed');
+    console.log(process.argv.includes('--browser') ? '49 passed, 0 failed' : '26 passed, 0 failed');
   } catch (error) {
     if (!forbidden.test(log)) console.error(log.slice(-1600));
     throw error;

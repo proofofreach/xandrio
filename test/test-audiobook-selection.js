@@ -17,6 +17,20 @@ assert.equal(searchRelevance('It', { title: 'A Quiet City' }), 0);
 assert.equal(searchRelevance('A', { title: 'The Long Road' }), 0);
 assert(searchRelevance('海边', { title: '海边' }) > 0);
 assert.equal(matchBook({ title: 'Harry Potter order of Phoenix' }, fifth), null, 'search never relaxes edition identity');
+const spoken = { ...fifth, narrator: 'Stephen Fry', series: 'Harry Potter', volume: 5 };
+for (const query of ['Harry Potter Stephen Fry', 'Stephen Fry Harry Potter', 'Stephen Fry', 'Harry Potter read by Stephen Fry',
+  'Harry Potter narrated by Stephen Fry', 'Harry Potter book 5 Stephen Fry', 'Order of Phoenix Stephen Fry']) {
+  assert(searchRelevance(query, spoken) > 0, query);
+}
+for (const query of ['Harry Potter Jim Dale', 'Dune Stephen Fry', 'Harry Potter book 4 Stephen Fry',
+  'Harry Potter Stephen Fryer', 'Harry Potter Jim Stephen Fry']) assert.equal(searchRelevance(query, spoken), 0, query);
+assert.equal(searchRelevance('Harry Potter Stephen Fry', fifth), 0);
+assert.equal(searchRelevance('Harry Potter Stephen Fry', { title: 'Another Book', narrator: 'Stephen Fry' }), 0);
+for (const name of ['The Quiet City - Read by Anne-Marie West - Mira Reed', 'The Quiet City (Narrated by Anne-Marie West) - Mira Reed',
+  'The Quiet City - Mira Reed - Narrated by Anne-Marie West.m4b', 'The Quiet City Read by Anne-Marie West Enhanced Edition - Mira Reed']) {
+  const { title, author, narrator } = describeRelease({ name });
+  assert.deepEqual([title, author, narrator], ['The Quiet City', 'Mira Reed', 'Anne-Marie West'], name);
+}
 const book = { title: 'The Quiet City', author: 'Mira Reed', language: 'en' };
 const match = (name, metadata = {}) => matchBook(book, describeRelease({ name, ...metadata }));
 for (const name of ['The Quiet City - Mira Reed', 'Mira Reed - The Quiet City [MP3]', 'The_Quiet_City by Mira Reed (Unabridged).m4b',
@@ -49,6 +63,20 @@ const series = 'The Complete Quiet City - Mira Reed';
 const first = 'Set/1. Quiet City and the River.m4b';
 const second = 'Set/2. Quiet City and the Sea.m4b';
 const volumes = (names, name = series) => seriesVolumes({ name, files: names.map(track) });
+const range = 'Quiet City 1-2 UK Studio Collection reader Lane West m4b';
+const parent = 'Mira Reed - Quiet City 1-2 Lane West UK Studio Collection m4b/';
+const suffixes = ['Quiet City and the Sea, Book 2 (Unabridged).m4b', 'Quiet City and the River, Book 1 (Unabridged).m4b'];
+const numbered = suffixes.map(name => parent + name);
+assert.deepEqual(volumes([parent + range + '.txt', ...numbered], range).map(v => [v.title, v.volume, v.files.map(f => f.id)]),
+  [['Quiet City and the River', 1, [2]], ['Quiet City and the Sea', 2, [1]]]);
+for (const wrong of [suffixes, numbered.map(x => x.replace('1-2', '1-3')), numbered.map(x => x.replace('Lane West', 'Another Voice')),
+  [numbered[0], numbered[1].replace('Book 1', 'Book 3')], [numbered[0], numbered[1].replace('River,', 'Sea,')],
+  [numbered[0], numbered[1].replace('Quiet City and the River', 'Other Novel')], [numbered[0], numbered[1].replace('Book 1', 'Book 2')],
+  [numbered[0], numbered[1].replace('Unabridged', 'Abridged')], [numbered[0], numbered[1].replace('.m4b', '.mp3')],
+  [numbered[0], numbered[1].replace('Mira Reed', 'Different Author')], [...numbered, parent + 'unknown.txt'],
+  [...numbered, parent + 'other.zip']]) assert.deepEqual(volumes(wrong, range), [], wrong.join(', '));
+assert.deepEqual(volumes(numbered, range.replace('1-2', '1-3')), [], 'all declared books must be present');
+assert.equal(describeRelease({ name: 'Quiet City Collection - Mira Reed' }), null, 'an unnumbered collection is still ambiguous');
 const parts = ['Set/2. Quiet City and the Sea Pt 2.m4b', 'Set/2. Quiet City and the Sea Pt 1.m4b'];
 assert.deepEqual(volumes([...parts, first]).map(v => [v.volume, v.title, v.files.map(f => f.id)]),
   [[1, 'Quiet City and the River', [2]], [2, 'Quiet City and the Sea', [1, 0]]]);
