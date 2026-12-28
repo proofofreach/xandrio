@@ -321,6 +321,10 @@ async function main(group) {
         providerChecks: (await trace()).match(/torrents\/myitem/g)?.length }));
       return;
     }
+    if (process.argv.includes('--benchmark-results')) {
+      await require('./lib/benchmark-recording-results')({ origin, headers, json, mode, trace, credentials, look, begin, finish });
+      return;
+    }
     if (process.argv.includes('--benchmark')) {
       await require('./lib/benchmark-recordings')({ dir, request, headers, json, mode, trace, credentials });
       return;
@@ -333,7 +337,7 @@ async function main(group) {
       mode, json, look, request, headers, trace, credentials, until
     });
     if (process.argv.includes('--seeders-only')) return await checkSeeders();
-    const checkCatalogs = () => require('./lib/check-audiobook-catalogs')({ mode, trace, look, json, finish, credentials });
+    const checkCatalogs = () => require('./lib/check-audiobook-catalogs')({ dir, mode, trace, look, json, finish, credentials, request, headers });
     if (process.argv.includes('--catalogs-only')) return await checkCatalogs();
     // Catalog and transfer checks can use a fresh instance. Keep the CLI
     // and browser run end to end, and let the suite runner schedule these
@@ -353,7 +357,7 @@ async function main(group) {
     if (group === 'sources') {
       await checkSources();
       await checkTrace();
-      console.log('7 passed, 0 failed');
+      console.log('8 passed, 0 failed');
       return;
     }
     for (const manifestUrl of [
@@ -704,7 +708,7 @@ async function main(group) {
     assert.equal((await memberAudio.arrayBuffer()).byteLength, 512);
     await checkTrace();
     console.log('PASS independent deletion, member access, no token or signed URL in logs');
-    const passed = group === 'library' ? 19 : process.argv.includes('--browser') ? 49 : 26;
+    const passed = group === 'library' ? 19 : process.argv.includes('--browser') ? 52 : 27;
     console.log(passed + ' passed, 0 failed');
   } catch (error) {
     if (!forbidden.test(log)) console.error(log.slice(-1600));

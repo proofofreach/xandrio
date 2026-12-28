@@ -1,6 +1,7 @@
 const assert = require('assert');
 const { EventEmitter } = require('events');
 const { createPlaybackOrchestrator } = require('../lib/playback-orchestrator');
+const { withDeadline } = require('./timing-helper');
 
 let passed = 0;
 let failed = 0;
@@ -479,10 +480,10 @@ function harness(overrides = {}) {
     const source = await orchestrator.prepareAudioStream({ bookId: 'book', chapterIndex: 0 });
     const controller = new AbortController();
     controller.abort();
-    await assert.rejects(Promise.race([
-      source.waitForChunk(0, controller.signal),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('abort was not observed')), 5000))
-    ]), error => error?.name === 'AbortError');
+    await assert.rejects(
+      withDeadline(source.waitForChunk(0, controller.signal), 5000, 'abort was not observed'),
+      error => error?.name === 'AbortError'
+    );
   });
 
   await test('continuous stream reports first-audio cache state before any wait', async () => {

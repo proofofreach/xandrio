@@ -1,14 +1,100 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 
-module.exports = async function checkCatalogs({ mode, trace, look, json, finish, credentials }) {
+module.exports = async function checkCatalogs({ dir, mode, trace, look, json, finish, credentials, request, headers }) {
   const config = '/api/audiobooks/config';
   const add = '/api/audiobooks/import';
   const query = { query: 'Harry Potter Stephen Fry' };
   const fifth = 'Harry Potter and the Order of the Phoenix';
   const start = (await trace()).length;
   const calls = async () => (await trace()).slice(start);
+  // Hold every upstream call until the first actionable frame has arrived.
+  // A slower test machine must still prove the same ordering.
+  async function preview(provider, query, check, fresh = false) {
+    const file = path.join(dir, 'release-' + provider);
+    await fs.rm(file, { force: true });
+    await mode(provider);
+    const offset = (await trace()).length;
+    const res = await request('/api/audiobooks/search', 'POST', { query }, {
+      ...headers, Accept: 'application/x-ndjson', ...(fresh && { 'Cache-Control': 'no-cache' })
+    });
+    assert.match(res.headers.get('content-type'), /x-ndjson/);
+    let body = '', first;
+    for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+      body += chunk;
+      if (!first && body.includes('\n')) {
+        first = JSON.parse(body.split('\n')[0]);
+        assert(first.partial);
+        check(first);
+        await fs.writeFile(file, '');
+      }
+    }
+    assert.match((await trace()).slice(offset), /waiting /, 'fresh provider work still runs');
+    assert.doesNotMatch(body, /magnet:|topsecret|only-a-test|[a-f0-9]{40}/);
+    const final = JSON.parse(body.trim().split('\n').at(-1));
+    assert.equal(final.partial, false);
+    assert.deepEqual(final.warnings, []);
+    return final;
+  }
+  await mode('request-wait');
+  await json(config, 'PUT', { apiKey: credentials.apiKey, catalog: 'audiobookbay' });
+  const author = await look({ query: 'Jack Kerouac' });
+  const previous = author.requests.find(r => r.title === 'Big Sur');
+  assert(previous.selection && !author.results.length);
+  let choice;
+  const repeat = await preview('request-held', 'Jack Kerouac', frame => {
+    assert.equal(frame.requests.length, 10);
+    assert.equal(frame.results.length, 0);
+    choice = frame.requests.find(r => r.title === 'Big Sur').selection;
+    assert(choice && choice !== previous.selection);
+  });
+  assert.equal(repeat.requests.find(r => r.title === 'Big Sur').selection, choice);
+  const title = await preview('request-held', 'Big Sur', frame => {
+    assert.deepEqual(frame.requests.map(r => r.title), ['Big Sur']);
+    assert(frame.requests[0].directMatch && frame.requests[0].selection !== choice);
+    choice = frame.requests[0].selection;
+  });
+  assert.equal(title.requests[0].selection, choice);
+  await json(add, 'POST', { selection: choice }, 409);
+  await mode('request-now-ready');
+  const beforeRecheck = (await trace()).length;
+  const upgraded = await look({ query: 'Jack Kerouac' });
+  assert.deepEqual(upgraded.results.map(r => r.title), ['Big Sur']);
+  assert(upgraded.results[0].selection && !upgraded.requests.some(r => r.title === 'Big Sur'));
+  const recheck = (await trace()).slice(beforeRecheck);
+  assert.match(recheck, /downloads\/search/);
+  assert.equal(recheck.match(/checkcached/g)?.length, 1);
+  assert.doesNotMatch(recheck, /\/(?:catalog|stream)\/audiobook/);
+  await mode('request-wait');
+  const force = (await trace()).length;
+  const manuallyRefreshed = await look({ query: 'Jack Kerouac' }, true);
+  assert.equal(manuallyRefreshed.results.length, 0);
+  assert.match((await trace()).slice(force), /\/catalog\/audiobook/);
+  // Two batches have already returned by the time the desired listing
+  // arrives. One unrelated slow detail must not hold up the third batch.
+  await mode('request-staggered');
+  const staggered = (await trace()).length;
+  const response = await request('/api/audiobooks/search', 'POST', { query: 'Jack Kerouac' }, {
+    ...headers, Accept: 'application/x-ndjson', 'Cache-Control': 'no-cache'
+  });
+  let frames = '', released = false;
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    frames += chunk;
+    if (!released && frames.includes('"Big Sur"')) {
+      assert.doesNotMatch((await trace()).slice(staggered), /cancelled request-staggered/);
+      await fs.writeFile(path.join(dir, 'release-request-staggered'), '');
+      released = true;
+    }
+  }
+  assert(released);
+  assert.equal(JSON.parse(frames.trim().split('\n').at(-1)).requests.length, 10);
+  assert.equal((await trace()).slice(staggered).match(/checkcached/g)?.length, 4);
+  assert.doesNotMatch(await calls(), /createtorrent|requestdl/);
+  await json(config, 'DELETE');
+  console.log('PASS request-only repeats and title refinements precede live rechecks and still require confirmation');
   await mode('reader-blip');
   const initial = await json(config, 'PUT', { ...credentials, catalog: 'audiobookbay', autoSearch: true });
   const recovered = await look(query, true);
@@ -24,6 +110,11 @@ module.exports = async function checkCatalogs({ mode, trace, look, json, finish,
   assert.equal(partial.results[0].title, fifth);
   assert.deepEqual(partial.warnings, ['AudioBookBay couldn’t load some recording details.']);
   assert.equal((await trace()).slice(offset).match(/reader-zip\.json/g)?.length, 1, 'do not retry a rate limit');
+  const restored = await preview('reader-held', query.query, frame => {
+    assert.deepEqual(frame.results.map(r => r.title), [fifth]);
+  });
+  assert.equal(restored.results[0].title, fifth);
+  assert.equal(restored.unavailable[0].reason, 'zip');
   await mode('reader-zip');
   const only = await look(query, true);
   assert.deepEqual([only.results, only.requests, only.warnings], [[], [], []]);
@@ -63,13 +154,28 @@ module.exports = async function checkCatalogs({ mode, trace, look, json, finish,
   assert.equal(byProvider.match(/apibay\.org/g)?.length, 1);
   assert.equal(byProvider.match(/knaben\.org/g)?.length, 1);
   assert.equal(byProvider.match(/lookup Harry Potter Stephen Fry/g)?.length, 2);
+  let volumeChoice;
+  const narrowed = await preview('reader-held', 'Harry Potter Order of Phoenix', frame => {
+    assert(frame.results.length && frame.results.every(r => r.title === fifth && r.directMatch));
+    volumeChoice = frame.results.find(r => r.volume === 5)?.selection;
+    assert(volumeChoice && volumeChoice !== volumes[4].selection);
+  });
+  assert.equal(narrowed.results.find(r => r.volume === 5)?.selection, volumeChoice);
+  await json(add, 'POST', { selection: volumeChoice }, 409);
+  await mode('reader-wide');
   await json(add, 'POST', { selection: volumes[4].selection }, 409);
   assert.doesNotMatch(await calls(), /LEAK|UNEXPECTED|createtorrent|requestdl|tracker connect|other\.example/);
   const id = await finish(await json(add, 'POST', { selection: volumes[4].selection, confirmSet: true }, 202));
   const { book } = await json('/api/book/' + id);
   assert.deepEqual([book.title, book.author, book.recordingNarrator], [fifth, 'J K Rowling', 'Stephen Fry']);
   assert.deepEqual((await calls()).match(/file \d+/g), ['file 5']);
+  const local = await preview('reader-held', fifth, frame => {
+    assert.deepEqual(frame.results.map(r => r.recordingId), [id]);
+    assert(!frame.results[0].selection && frame.results[0].directMatch);
+  }, true);
+  assert.equal(local.results.filter(r => r.recordingId === id).length, 1);
   await json('/api/book/' + id, 'DELETE');
+  assert(!(await look({ query: fifth })).results.some(r => r.recordingId), 'deletion invalidates the local recording index');
   console.log('PASS manual-only catalogs, deduplication, seed counts and confirmed single-volume playback files');
 
   await mode('reader-forbidden');

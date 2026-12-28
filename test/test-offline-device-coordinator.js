@@ -4,6 +4,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { chromium } = require('playwright');
+const { withDeadline } = require('./timing-helper');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const BLOCK_SIZE = 1024 * 1024;
@@ -700,10 +701,7 @@ async function main() {
     state.audioResponses.delete(bookId);
     for (const replay of held) replay();
   };
-  const withTimeout = (promise, ms, label) => Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timeout`)), ms))
-  ]);
+  const withTimeout = (promise, ms, label) => withDeadline(promise, ms, `${label} timeout`);
   // Another tab that takes over an expired lease writes this control record.
   const writeLeaseRecord = (page, value) => page.evaluate(value => new Promise((resolve, reject) => {
     const open = indexedDB.open('xandrio-offline-v4');

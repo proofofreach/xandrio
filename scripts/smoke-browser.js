@@ -2006,6 +2006,43 @@ async function verifyRealServiceWorkerOffline(browser) {
   }
 }
 
+async function withBrowserFixtures(browser, verify) {
+  // newPage creates a separate browser context, including storage and routes.
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on('pageerror', err => {
+    pageErrors.push(err.message);
+    traceSmoke(`page error: ${err.stack || err.message}`);
+  });
+  try {
+    const fixtureState = await installBrowserFixtures(page);
+    traceSmoke('fixtures installed');
+    await verify(page, fixtureState);
+    if (pageErrors.length) throw new Error(`Browser page errors:\n${pageErrors.join('\n')}`);
+  } finally {
+    await page.close();
+  }
+}
+
+async function verifyAppFlow(page, fixtureState) {
+  await verifyLibraryLoadStates(page, fixtureState);
+  traceSmoke('library load states verified');
+  await verifyPlayback(page, fixtureState);
+  traceSmoke('playback verified');
+  await verifyInterruptedViewTransition(page);
+  traceSmoke('interrupted view transition verified');
+  await verifyToastOverPlayerSheet(page);
+  traceSmoke('toast over a player sheet verified');
+  await verifyStudyGuideAudio(page, fixtureState);
+  traceSmoke('study-guide sources and audio verified');
+  await verifyPronunciations(page, fixtureState);
+  traceSmoke('pronunciations verified');
+  await verifyLibraryActions(page);
+  traceSmoke('library verified');
+  await verifySearchWorkspace(page, fixtureState);
+  traceSmoke('search verified');
+}
+
 async function main() {
   await assertReferencedPwaAssets();
   const smokeStateRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'xandrio-browser-smoke-'));
@@ -2030,35 +2067,17 @@ async function main() {
   try {
     await waitForHealth();
     browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage();
-    const pageErrors = [];
-    page.on('pageerror', err => {
-      pageErrors.push(err.message);
-      traceSmoke(`page error: ${err.stack || err.message}`);
-    });
-    const fixtureState = await installBrowserFixtures(page);
-    traceSmoke('fixtures installed');
-    await verifyLibraryLoadStates(page, fixtureState);
-    traceSmoke('library load states verified');
-    await verifyBookOpeningIndicator(page, fixtureState);
-    traceSmoke('book opening indicator verified');
-    await verifyPlayback(page, fixtureState);
-    traceSmoke('playback verified');
-    await verifyInterruptedViewTransition(page);
-    traceSmoke('interrupted view transition verified');
-    await verifyToastOverPlayerSheet(page);
-    traceSmoke('toast over a player sheet verified');
-    await verifyStudyGuideAudio(page, fixtureState);
-    traceSmoke('study-guide sources and audio verified');
-    await verifyPronunciations(page, fixtureState);
-    traceSmoke('pronunciations verified');
-    await verifyLibraryActions(page);
-    traceSmoke('library verified');
-    await verifySearchWorkspace(page, fixtureState);
-    traceSmoke('search verified');
-    if (pageErrors.length) throw new Error(`Browser page errors:\n${pageErrors.join('\n')}`);
-    await verifyRealServiceWorkerOffline(browser);
-    traceSmoke('service worker verified');
+    // Keep stateful interactions in order. Let independent checks finish
+    // their own cleanup before closing the shared Chromium process.
+    const results = await Promise.allSettled([
+      withBrowserFixtures(browser, verifyAppFlow),
+      withBrowserFixtures(browser, verifyBookOpeningIndicator)
+        .then(() => traceSmoke('book opening indicator verified')),
+      verifyRealServiceWorkerOffline(browser)
+        .then(() => traceSmoke('service worker verified'))
+    ]);
+    const failures = results.filter(result => result.status === 'rejected');
+    if (failures.length) throw new Error(failures.map(({ reason }) => reason.stack || reason).join('\n'));
     console.log('Browser smoke passed: library loading/error/offline states, playback/tier/pronunciation, study-guide source disclosure/TTS, library actions, search workspace, warning-bearing import auto-open, atomic shell upgrade failure, PWA icons, and real offline Range 206/416.');
   } catch (err) {
     if (serverOutput) process.stderr.write(`\nServer output:\n${serverOutput}\n`);

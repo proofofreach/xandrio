@@ -239,6 +239,36 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     assert.equal(await titles.count(), 10);
     assert.equal(searches.length, countBeforeFilter, 'local filtering must not repeat searches');
     await shot('seeders-phone');
+    await loading.waitFor({ state: 'hidden' });
+    await resetSources();
+    await mode('refine-mid-search');
+    await submit('Jack Kerouac');
+    await until(async () => await bigSur.isVisible() && (await titles.count()) < 10,
+      'live matches with one detail unfinished');
+    assert(await loading.isVisible());
+    const retryGate = Promise.withResolvers();
+    await page.route('**/api/audiobooks/search', async route => {
+      await retryGate.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await page.locator('#search-input').fill('Big Sur');
+      assert.equal(await titles.count(), 0, 'typing alone must not reveal a previous recording');
+      await page.locator('#search-input').press('Enter');
+      await bigSur.waitFor({ timeout: 4000 });
+      assert.deepEqual(await titles.allTextContents(), ['Big Sur']);
+      assert(await loading.isVisible(), 'show the previous verified title before the new HTTP response');
+      await bigSur.click();
+      const sheet = page.getByRole('dialog', { name: /Big Sur/ });
+      await sheet.getByRole('button', { name: 'Cancel' }).click();
+      assert.equal(imports.length, 0);
+    } finally {
+      await mode('seeds-wait');
+      retryGate.resolve();
+    }
+    await loading.waitFor({ state: 'hidden' });
+    assert.deepEqual(await titles.allTextContents(), ['Big Sur']);
+    console.log('PASS phone refinement during a partial search before HTTP with confirmation and a live refresh');
     await page.locator('#search-filter-toggle').click();
     await minimum.selectOption('20');
     await page.locator('#search-filter-apply').click();
@@ -534,6 +564,30 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await shot('linked-320');
     await page.keyboard.press('Escape');
     await page.locator('#voice-sheet').waitFor({ state: 'hidden' });
+    await show('library', '#library-search');
+    await page.locator('#library-list [data-book-id="' + id + '"]').first().waitFor({ state: 'attached' });
+    await show('search', '#search-input');
+    await format('audiobook');
+    const localGate = Promise.withResolvers();
+    await page.route('**/api/audiobooks/search', async route => {
+      await localGate.promise;
+      await route.continue();
+    }, { times: 1 });
+    const open = recordings.getByRole('button', { name: 'Open The Quiet City audiobook', exact: true });
+    try {
+      await submit('The Quiet City');
+      await open.waitFor();
+      assert(await open.isEnabled() && await loading.isVisible());
+      await recordings.getByText('English · In library', { exact: true }).waitFor();
+      await open.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await open.click({ trial: true });
+      await shot('local-before-http');
+    } finally {
+      localGate.resolve();
+    }
+    await loading.waitFor({ state: 'hidden' });
+    assert.equal(await open.count(), 1);
+    console.log('PASS an existing recording opens from the current library before a first search reaches the server');
     await show('settings/sources', '#audiobook-connection summary');
     await page.locator('#audiobook-connection summary').click();
     await page.locator('#audiobook-clear').click();

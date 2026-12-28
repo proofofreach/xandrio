@@ -208,6 +208,22 @@ async function withService(overrides, fn) {
     });
   });
 
+  await test('audiobooks try the matched jacket directly before probing edition and ISBN aliases', async () => {
+    const calls = [];
+    await withService({
+      resolveOpenLibraryIdentity: async () => ({ confidence: { level: 'high' },
+        openLibraryEditionKey: '/books/OL123M', coverId: 456, isbn: ['9780141439518'] }),
+      fetchImpl: async url => {
+        calls.push(new URL(url).pathname);
+        return responseFor(jpegFixture());
+      }
+    }, async service => {
+      const { key } = service.register({ source: 'audiobook', title: 'Matched Book', author: 'Matched Author' });
+      assert.strictEqual((await service.resolve(key)).contentType, 'image/jpeg');
+      assert.deepStrictEqual(calls, ['/b/id/456-L.jpg']);
+    });
+  });
+
   await test('prefers a known catalog work over a scraped-source thumbnail', async () => {
     let remoteFetches = 0;
     let workFetches = 0;

@@ -7,6 +7,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { orNullAfter } = require('./timing-helper');
 
 let passed = 0;
 let failed = 0;
@@ -73,10 +74,7 @@ async function waitForHealth(origin, output, timeoutMs = 20000) {
 
 async function stop(instance) {
   if (instance.child.exitCode === null && instance.child.signalCode === null) instance.child.kill('SIGTERM');
-  const result = await Promise.race([
-    instance.exited,
-    new Promise(resolve => setTimeout(() => resolve(null), 20000))
-  ]);
+  const result = await orNullAfter(instance.exited, 20000);
   if (!result) {
     instance.child.kill('SIGKILL');
     await instance.exited;
@@ -105,7 +103,7 @@ async function stop(instance) {
         assert.equal(ready.status, 200, await ready.text());
 
         const second = startServer({ dataDir, cacheDir, port: await availablePort(), env: { XANDRIO_INSTANCE_LOCK_WAIT_MS: '500' } });
-        const exit = await Promise.race([second.exited, new Promise(resolve => setTimeout(() => resolve(null), 40000))]);
+        const exit = await orNullAfter(second.exited, 40000);
         if (!exit) { second.child.kill('SIGKILL'); await second.exited; }
         assert.ok(exit && exit.code === 1, `second instance must exit 1, got ${JSON.stringify(exit)}\n${second.output()}`);
         assert.match(second.output(), /Another Xandrio server holds .*server\.lock \(PID \d+/);

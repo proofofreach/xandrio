@@ -1,4 +1,5 @@
-import { apiGet, apiSend, getCurrentUser } from '../api.js';
+import { apiGet, apiSend, getCurrentUser, getCurrentUserId } from '../api.js';
+import { normalizeLibraryQuery } from '../util/library-search.mjs';
 import { confirmSheet } from '../ui/confirm.js';
 import { beginImport, latestImport, dismissImportedBook, followRecording } from './import-activity.js';
 import { importPlayLabel, toggleImportPlayer } from './import-player.js';
@@ -8,6 +9,31 @@ const el = id => document.getElementById(id);
 const admin = () => !getCurrentUser() || getCurrentUser().role === 'admin';
 const recorded = book => book?.sourceFormat === 'Audiobook';
 const stored = 'Leave blank to keep the saved value';
+
+// Keep this narrower than server-side discovery. Only replay the same
+// search or a whole title. Partial words must never suggest another book.
+function recentMatches(previous, query, language, library) {
+  const term = normalizeLibraryQuery(query);
+  const current = previous && previous.expires > Date.now() && previous.owner === getCurrentUserId() &&
+    previous.language === language;
+  if (current && term === previous.term) return previous.items;
+  const core = title => title.split(' ').filter(word => !/^(?:a|an|the|and|of)$/.test(word)).join(' ');
+  const target = core(term);
+  const matchesTitle = value => {
+    const title = normalizeLibraryQuery(value);
+    return term === title || (target.includes(' ') && target === core(title));
+  };
+  const recent = current ? previous.items.filter(item => matchesTitle(item.title)) : [];
+  if (recent.length) return recent.map(item => ({ ...item, directMatch: true }));
+  return library().filter(book => {
+    if (language && language !== 'all' && book.language && language !== book.language) return false;
+    const reader = normalizeLibraryQuery(book.recordingNarrator);
+    return matchesTitle(book.title) || term === normalizeLibraryQuery(book.author) || term === reader ||
+      (reader && term.endsWith(' ' + reader) && (normalizeLibraryQuery(book.title) + ' ').startsWith(term.slice(0, -reader.length)));
+  }).slice(0, 60).map(book => ({ title: book.title, author: book.author, narrator: book.recordingNarrator,
+    language: book.language, recordingId: book.id, directMatch: true, source: 'library',
+    coverUrl: book.hasCover ? '/api/cover/' + encodeURIComponent(book.id) : undefined }));
+}
 
 function connectionSettings(save) {
   const form = el('audiobook-form');
@@ -118,7 +144,7 @@ function button(label, action, primary = false) {
 function details(item) {
   const size = !item.bytes ? '' : item.bytes >= 1e6 ? Math.ceil(item.bytes / 1e6) + ' MB' : Math.ceil(item.bytes / 1000) + ' KB';
   const catalogs = { audiobookbay: 'AudioBookBay', piratebay: 'The Pirate Bay', knaben: item.viaPirateBay ? 'The Pirate Bay via Knaben' : 'Knaben' };
-  const source = item.source === 'torbox' ? 'TorBox' : catalogs[item.catalog] || 'Custom catalog';
+  const source = item.recordingId ? 'In library' : item.source === 'torbox' ? 'TorBox' : catalogs[item.catalog] || 'Custom catalog';
   let language = item.language;
   if (language && Intl.DisplayNames) {
     try { language = new Intl.DisplayNames(document.documentElement.lang || 'en', { type: 'language' }).of(language); }
@@ -168,9 +194,9 @@ async function addRecording(item) {
 
 // Keep the independent Add books and narrator searches separate. A response
 // belongs to the pane and book that requested it, even during navigation.
-export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookData, openBook, updateNarration }) {
+export function initAudiobooks({ getCurrentBook, getLibraryBook, getLibraryRecordings = () => [], hasOfflineBookData, openBook, updateNarration }) {
   let config, loading, revision = 0;
-  let query, suggestion, switchEdition;
+  let query, suggestion, switchEdition, recent, expiry;
   let searchVersion = 0, searchView;
   const offer = el('audiobook-offer');
   const results = el('audiobook-results');
@@ -181,7 +207,13 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     if (revision === version) configure(next);
   });
 
+  function forgetRecent() {
+    clearTimeout(expiry);
+    recent = null;
+  }
+
   function configure(next) {
+    forgetRecent();
     if (config || !next) clearResults();
     revision++;
     loading = null;
@@ -230,21 +262,41 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       suggestion?.controller.abort();
       suggestion = state;
     } else {
+      // At most one screen of already issued choices stays in this tab.
+      // Repaint it only after submission, while fetching fresh selections.
+      if (!fresh) {
+        state.all = recentMatches(recent, body.query, language, getLibraryRecordings);
+        state.results = filtered(state.all);
+      }
+      forgetRecent();
       clearResults();
       query = state;
     }
     const render = forBook ? renderOffer : renderResults;
     render();
     const { signal } = state.controller;
+    let provisional = Boolean(state.results?.length);
     const matches = item => !language || language === 'all' || !item.language || item.language === language;
     const accept = frame => {
       if (signal.aborted) return;
+      provisional = false;
       const all = [...(frame.results || []), ...(frame.requests || []).map(item => ({ ...item, needsRequest: true }))].filter(matches);
       // A request for the right title comes before a ready but unrelated book.
       if (!forBook) all.sort((a, b) => Number(a.directMatch === false) - Number(b.directMatch === false));
       const items = forBook ? all : filtered(all);
       const unchanged = items.length && JSON.stringify(items) === JSON.stringify(state.results);
       Object.assign(state, frame, { all, results: items, pending: Boolean(frame.partial) });
+      // A refinement can interrupt a slow catalog. Retain live checks
+      // only, never extend a previous preview by showing it again.
+      const remember = !forBook && (!state.pending || frame.verified);
+      if (remember) forgetRecent();
+      if (remember && !frame.error && el('search-view').classList.contains('active') &&
+          navigator.onLine !== false && all.length) {
+        const choices = frame.warnings?.length ? all.filter(item => !item.needsRequest) : all;
+        recent = { term: normalizeLibraryQuery(body.query), items: choices, language, owner: getCurrentUserId(),
+          expires: state.started + 90000 };
+        expiry = setTimeout(forgetRecent, Math.max(0, recent.expires - Date.now()));
+      }
       if (!state.pending || !unchanged) render(unchanged);
     };
     try {
@@ -254,6 +306,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       if (data) accept(data); // Local, cached and older servers return one JSON response.
       if (state.pending && !signal.aborted) throw new Error('Search incomplete');
     } catch (error) {
+      if (provisional) state.results = state.all = [];
       state.error = error.message;
       state.pending = false;
       if (!signal.aborted) render(Boolean(state.results?.length));
@@ -497,13 +550,16 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
   }
 
   document.addEventListener('xandrio:viewchange', ({ detail }) => {
+    if (detail.view !== 'search') forgetRecent();
     if (detail.view === 'player') void onOpenBook();
     if (detail.view === 'settings' && detail.section === 'sources') void refresh();
     if (detail.view === 'search' && !config) void refresh();
     if (detail.view !== 'settings') el('audiobook-connection').open = false;
   });
   document.addEventListener('xandrio:search-sources-changed', refresh);
+  document.addEventListener('xandrio:holdingschange', forgetRecent);
   document.addEventListener('xandrio:libraryloaded', () => {
+    forgetRecent();
     const book = getCurrentBook();
     const row = book && getLibraryBook(book.id);
     if (!row || navigator.onLine === false) return;
@@ -516,9 +572,11 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     renderOffer();
   });
   window.addEventListener('online', renderOffer);
+  window.addEventListener('offline', forgetRecent);
   window.addEventListener('offline', renderOffer);
   window.addEventListener('xandrio:authscopechange', () => configure(null));
   document.addEventListener('xandrio:importchange', () => {
+    forgetRecent();
     if (query?.results?.length) {
       let changed = false;
       results.querySelectorAll('.recording-result').forEach((row, i) => {

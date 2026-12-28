@@ -46,6 +46,7 @@
     "verify:playback-processing": "node scripts/verify-playback-processing-e2e.js",
     "verify:recordings": "node scripts/verify-recorded-audiobooks-e2e.js --browser",
     "benchmark:recordings": "node scripts/verify-recorded-audiobooks-e2e.js --benchmark",
+    "benchmark:recordings:results": "node scripts/verify-recorded-audiobooks-e2e.js --benchmark-results",
     "benchmark:recordings:play": "node scripts/verify-recorded-audiobooks-e2e.js --benchmark-play",
     "verify:recordings:play": "node scripts/verify-recorded-audiobooks-e2e.js --first-play-only",
     "verify:playback-reliability": "node scripts/verify-playback-reliability-e2e.js",

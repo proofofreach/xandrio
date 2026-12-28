@@ -77,6 +77,38 @@ function searchService({ failing = new Set() } = {}) {
   test(concurrentFailureResult.matchedFrom === searches[1].matchedFrom,
     'the earliest successful search still wins after failures');
 
+  // The audiobook jacket can use an exact title and author immediately.
+  // Keep the slower request open until the resolver cancels it.
+  const other = Promise.withResolvers();
+  const stalled = Promise.withResolvers();
+  const jacket = resolveOpenLibraryIdentity({ title: hobbit.title, author: input.author }, {
+    lookupImpl: publicLookup, preferExactCover: true,
+    fetchImpl: async (url, { signal }) => {
+      if (new URL(url).searchParams.get('q').includes('Tolkien')) {
+        await stalled.promise;
+        return Response.json({ docs: [{ ...hobbit, cover_i: 123 }] });
+      }
+      stalled.resolve();
+      signal.addEventListener('abort', () => other.resolve('cancelled'));
+      await other.promise;
+      return Response.json({ docs: [] });
+    }
+  });
+  const timer = setTimeout(() => other.resolve('timeout'), 1500);
+  const direct = await jacket;
+  test(direct.coverId === 123 && direct.confidence.level === 'high' && await other.promise === 'cancelled',
+    'exact audiobook jacket cancels the slower title-only fallback');
+  clearTimeout(timer);
+
+  const fallback = await resolveOpenLibraryIdentity({ title: hobbit.title, author: input.author }, {
+    lookupImpl: publicLookup, preferExactCover: true,
+    fetchImpl: async url => Response.json({ docs: [new URL(url).searchParams.get('q').includes('Tolkien')
+      ? { ...hobbit, author_name: ['Wrong Writer'], cover_i: 999 }
+      : { ...hobbit, cover_i: 123 }] })
+  });
+  test(fallback.coverId === 123 && fallback.matchedFrom === 'title',
+    'a conflicting author must not win because its picture arrived first');
+
   const slowService = searchService();
   const slowStarted = Date.now();
   await resolveOpenLibraryIdentity(input, { lookupImpl: publicLookup, fetchImpl: slowService.fetchImpl, searchConcurrency: 1 });

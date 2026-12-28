@@ -15,7 +15,14 @@ module.exports = async function checkFirstPlay({ dir, mode, request, headers, js
     await book.generate(dir);
     await mode(book.mode + '-hold');
     const { results } = await json(search, 'POST', { query: book.title }, 200, { ...headers, 'Cache-Control': 'no-cache' });
-    const { jobId } = await json('/api/audiobooks/import', 'POST', { selection: results[0].selection }, 202);
+    // The full E2E run already owns the three-track edition of Along
+    // the River. Exercise the new transfer, never the local Open action.
+    const choices = results.filter(row => row.selection);
+    assert.equal(choices.length, 1);
+    assert.equal(choices[0].title, book.title);
+    assert.equal(choices[0].fileCount, book.mode === 'listen-parts' ? 12 : 1);
+    assert(results.filter(row => row.recordingId).every(row => initial.includes(row.recordingId) && !row.selection));
+    const { jobId } = await json('/api/audiobooks/import', 'POST', { selection: choices[0].selection }, 202);
     const route = '/api/audiobooks/import/' + jobId + '/play/';
     const status = () => json('/api/download/' + jobId + '/status');
     await until(async () => {

@@ -1,6 +1,6 @@
 /** Offline contract tests for the public Z-Library client interface. */
 const assert = require('assert');
-const { settlesBefore } = require('./timing-helper');
+const { settlesBefore, withDeadline } = require('./timing-helper');
 // How long the stalled-DNS stub parks before resolving.
 const STALLED_LOOKUP_MS = 1000;
 const fs = require('fs').promises;
@@ -269,10 +269,7 @@ async function trackDownloadFileHandle(run) {
     }), { status: 200, headers: { 'content-type': 'application/json' } });
     const { client, directory } = await tempClient(fetchImpl, { requestTimeoutMs: 20 });
     await assert.rejects(
-      Promise.race([
-        client.connect({ email: 'reader@example.test', password: 'secret' }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('test deadline exceeded')), 5000))
-      ]),
+      withDeadline(client.connect({ email: 'reader@example.test', password: 'secret' }), 5000, 'test deadline exceeded'),
       error => error.code === 'ZLIB_TIMEOUT'
     );
     await fs.rm(directory, { recursive: true, force: true });

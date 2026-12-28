@@ -121,6 +121,11 @@ export function getLibraryBook(bookId) {
   return booksById.get(String(bookId)) || null;
 }
 
+export function getLibraryRecordings() {
+  if (libraryNeedsServer || libraryContentState !== 'ready') return [];
+  return librarySnapshot.books.filter(book => book.sourceFormat === 'Audiobook');
+}
+
 export function getCachedBookMeta(bookId) {
   return readJSON(BOOK_META_PREFIX + bookId, null);
 }
