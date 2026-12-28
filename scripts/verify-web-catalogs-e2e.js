@@ -152,7 +152,17 @@ async function run() {
     await visit(title);
     await page.locator('[data-result-add], [data-work-add]').first().waitFor();
     await page.locator('a[href^="https://welib.gl/search"]').first().waitFor();
-    await page.screenshot({ path: path.join(output, engine + '-mixed.png') });
+    await page.getByRole('link', { name: 'Search WeLib' }).waitFor();
+    assert.equal(await page.locator('[data-search-load-more-wrap] + .catalog-recovery').count(), 1);
+    assert.equal(await page.getByRole('button', { name: 'Add file' }).count(), 0);
+    const summary = await page.locator('#search-filter-summary').textContent();
+    assert.match(summary, /Search incomplete/);
+    assert.doesNotMatch(summary, /site check/i);
+    for (const width of [1100, 320]) {
+      await page.setViewportSize({ width, height: 740 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: path.join(output, engine + '-mixed-' + width + '.png'), fullPage: true });
+    }
     mode = 'blocked';
     const special = 'Dracula & "friends" #1';
     await visit(special);
@@ -166,7 +176,7 @@ async function run() {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({ path: path.join(output, engine + '-blocked.png') });
     const chooser = page.waitForEvent('filechooser');
-    await page.locator('[data-catalog-upload]').first().click();
+    await page.locator('#upload-btn').click();
     assert.equal(await (await chooser).element().getAttribute('id'), 'file-input');
     await page.setViewportSize({ width: 1100, height: 780 });
     await page.locator('#search-filter-toggle').click();

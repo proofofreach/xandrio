@@ -539,7 +539,8 @@
 }
 #search-view .search-incomplete p { min-width: 0; margin: 0; color: var(--text); font-size: var(--text-subhead); line-height: var(--leading-subhead); overflow-wrap: anywhere; }
 #search-view .search-incomplete .btn-secondary { flex: none; min-height: 44px; padding: 0 var(--space-4); background: var(--surface-2); }
-#search-view .catalog-recovery { margin: var(--space-3) 0; }
+#search-view .catalog-recovery { margin: var(--space-6) 0; padding-top: var(--space-4); border-top: 1px solid var(--border); }
+#search-view .catalog-recovery h3 { margin: 0 0 var(--space-1); font-size: var(--text-body); }
 #search-view .catalog-recovery p { margin: 0; color: var(--text-secondary); font-size: var(--text-subhead); }
 #search-view .catalog-actions .btn-secondary {
   display: inline-flex;
@@ -553,7 +554,7 @@
 }
 #search-view .catalog-actions { justify-content: flex-start; }
 @media (max-width: 520px) {
-  #search-view .empty-state-modern .catalog-actions { display: grid; width: 100%; }
+  #search-view .catalog-actions { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
 }
 
 /* Download error box: words and a warning glyph; red supports, never leads. */
