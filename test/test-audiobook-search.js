@@ -79,6 +79,40 @@ async function check(label, test) {
   }
 }
 async function run() {
+  const fifth = 'Harry Potter and the Order of the Phoenix';
+  const narrated = recording(45, fifth + ' - J.K. Rowling', [fifth + ' - Read by Stephen Fry/' + fifth]);
+  const related = recording(46, 'The Tales of Max Carrados - Read by Stephen Fry - Ernest Bramah');
+  const alternate = recording(47, fifth + ' - J.K. Rowling (Read by Jim Dale)');
+  const zip = { ...recording(48, 'Harry Potter 1-7 Read by Stephen Fry Enhanced Edition - J.K. Rowling'),
+    files: [{ id: 1, name: 'set.zip', size: 1000 }] };
+  for (const source of sources) await check([source, 'verified folder credit'], async () => {
+    const query = 'Harry Potter Stephen Fry';
+    const { results, requests, unavailable } = await search(query, [related, alternate, zip, narrated], { source });
+    assert.deepEqual(results.filter(row => searchRelevance(query, row)).map(row => row.id), [45]);
+    assert.equal(results[0].narrator, 'Stephen Fry');
+    assert.equal(results[0].author, 'J.K. Rowling');
+    assert.equal(results.find(row => row.id === 46).author, 'Ernest Bramah');
+    assert.equal(requests.length, 0);
+    if (source !== 'account') assert.equal(unavailable[0]?.reason, 'zip');
+  });
+  await check('no credit borrowed from another title, URL, artwork or conflicting audio', async () => {
+    const rows = ['Another Book - Read by Lane West/The Quiet City', 'The Quiet City - Read by https://bad.example/The Quiet City',
+      'The Quiet City - Read by Lane West/The Quiet City - Read by Jesse Brown', 'The Quiet City'].map((file, i) =>
+      recording(50 + i, 'The Quiet City - Mira Reed', [file]));
+    rows[3].files.push({ id: 2, name: 'The Quiet City - Read by Lane West/artwork.jpg', size: 1000 });
+    const { results } = await search('The Quiet City Lane West', rows);
+    assert.equal(results.length, rows.length);
+    assert(results.every(row => !row.narrator));
+  });
+  await check('a ZIP from another narrator cannot explain a missing edition', async () => {
+    const { unavailable } = await search('Harry Potter Jim Dale', [zip], { source: 'catalog' });
+    assert(!unavailable.some(row => row.reason === 'zip'));
+  });
+  await check('title-only catalog lookup can find a narrator in the audio path', async () => {
+    const { results } = await search('Harry Potter Stephen Fry', [narrated, related],
+      { source: 'catalog', index: term => term === 'Harry Potter' ? [narrated] : term === 'Stephen Fry' ? [related] : [] });
+    assert.deepEqual(results.map(row => [row.title, row.narrator]), [[fifth, 'Stephen Fry']]);
+  });
   // The series is also the first book. An exact match on that title must
   // not hide the other five. No part of discovery may depend on row order.
   for (const source of sources) {

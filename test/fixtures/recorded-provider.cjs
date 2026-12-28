@@ -27,6 +27,17 @@ const authorTitles = ['The Fountainhead', 'Atlas Shrugged', 'Anthem', 'We the Li
 const names = ['The Quiet City - Mira Reed', 'The Quiet City - Other Author', 'The Quiet City 2 - Mira Reed',
   'The Quiet City (Abridged) - Mira Reed', 'The Quiet City - Mira Reed', 'The Quiet City - Mira Reed',
   'The Quiet City [AI Narration] - Mira Reed', 'An unrelated work - John Reed'];
+const readerBook = 'Harry Potter and the Order of the Phoenix';
+const readerZip = 'Harry Potter 1-7 Read by Stephen Fry Enhanced Edition - J.K. Rowling';
+const readerSet = 'Harry Potter 1-7 UK Studio Collection reader Stephen Fry m4b';
+const readerFiles = () => {
+  const folder = 'J K Rowling - Harry Potter 1-7 Stephen Fry UK Studio Collection m4b/';
+  const titles = ['Philosophers Stone', 'Chamber of Secrets', 'Prisoner of Azkaban', 'Goblet of Fire',
+    'Order of the Phoenix', 'Half-Blood Prince', 'Deathly Hallows'];
+  return [{ id: 0, name: folder + readerSet + '.txt', size: 1092 }, ...titles.map((name, i) => ({
+    id: i + 1, name: folder + 'Harry Potter and the ' + name + ', Book ' + (i + 1) + ' (Unabridged).m4b', size: size('voice.m4b')
+  })).reverse()];
+};
 const size = name => fs.statSync(path.join(dir, name)).size;
 const download = (id, name, files) => ({
   id, name, hash: id === 42 ? hash : 'c'.repeat(40), download_finished: true, download_present: true, files
@@ -132,6 +143,42 @@ async function reply(url, { headers, method, body, signal }) {
   if (url.hostname !== 'api.torbox.app' && (auth || (decodeURIComponent(url.href).includes(key) && url.href !== delivery))) {
     trace('LEAK'); throw new Error('TorBox credential forwarded');
   }
+  if (['api.knaben.org', 'apibay.org'].includes(url.hostname)) {
+    const bay = url.hostname === 'apibay.org';
+    const data = bay ? null : JSON.parse(body);
+    const term = bay ? url.searchParams.get('q') : data.query;
+    if (!mode.startsWith('reader-') || (bay ? method !== 'GET' || route !== '/q.php' || url.searchParams.get('cat') !== '102'
+      : method !== 'POST' || route !== '/v1' || data.search_field !== 'title' || data.categories?.join() !== '1003000' ||
+        data.hide_unsafe !== true || JSON.stringify(data).includes(key))) {
+      trace('UNEXPECTED index query');
+      throw new Error('Wrong index request');
+    }
+    trace('lookup ' + term);
+    if (bay && mode === 'reader-forbidden') return new Response('private body', { status: 403 });
+    if (mode === 'reader-offline') return new Response('private body', { status: 429 });
+    const row = (title, id, count) => bay
+      ? { name: title, id: '912', info_hash: id.toUpperCase(), category: '102', seeders: String(count), username: 'never-public' }
+      : { title, hash: id.toUpperCase(), categoryId: [1000000, 1003000], tracker: 'The Pirate Bay', seeders: count,
+        magnetUrl: 'magnet:?private', details: 'https://other.example/ignored', description: 'private body' };
+    const hits = [
+      row(bay ? readerSet : readerSet + ' ...', hash, 43),
+      row('Harry Potter and the Sea - Read by Stephen Fry - J.K. Rowling', miss, 24),
+      row('Harry Potter and the Sea - Read by Stephen Fry - J.K. Rowling', miss, 24),
+      row('Harry Potter and the Sea - Read by Stephen Fry - J.K. Rowling', requestHash(12), 3),
+      row('Harry Potter Audio Books 1-7; Read by Stephen Fry [MP3]', fountainhead, 315),
+      row('Harry Potter 1-7 Read by Stephen Fry', requestHash(7), 99),
+      row('Harry Potter full set.zip', requestHash(8), 89),
+      row('Harry Potter and the Closed Door - Read by Stephen Fry (C', requestHash(16), 12),
+      row('Harry Potter and the Mountain ...', requestHash(17), 17),
+      row('Harry Potter U.K Edition 7 IPOD AudioBooks (Read by Stephen Fry)', requestHash(19), 2),
+      row('Harry Potter and the Deathly Hallows Read By Stephen Fry', requestHash(18), 9),
+      row('Harry Potter an the Chamber of Secrets by Stephen Fry', requestHash(20), 0),
+      row('Harry Potter bonus - J.K. Rowling', '0'.repeat(40), 123),
+      row('Harry Potter reference', 'bad', 10),
+      { ...row('Harry Potter movie', requestHash(9), 500), category: '201', categoryId: [2000000] }
+    ];
+    return Response.json(bay ? hits : { hits });
+  }
   if (url.href === selectedPage) {
     if (mode === 'request-listing-outage') return new Response('unavailable', { status: 503 });
     if (mode === 'request-redirect') return Response.redirect('https://other.example/announce');
@@ -179,6 +226,12 @@ async function reply(url, { headers, method, body, signal }) {
       catalogs: [{ id: 'latest', type: 'audiobook', extra: [{ name: 'search' }] }]
     });
     if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
+      if (mode.startsWith('reader-')) {
+        const metas = [{ id: 'reader-title', name: readerBook + ' - J.K. Rowling' },
+          { id: mode === 'reader-limited' ? 'limited-reader-zip' : 'reader-zip', name: readerZip }];
+        return Response.json({ metas: !preset || !/Harry%20Potter/i.test(route) ? [] :
+          mode === 'reader-zip' ? metas.slice(1) : metas });
+      }
       if (route.includes('Jack%20Kerouac')) {
         const names = route.includes('&skip=9') ? [0, 9, -1] : Array.from({ length: 9 }, (_, i) => i);
         if (mode === 'request-page-down' && route.includes('&skip=')) return new Response('private body', { status: 503 });
@@ -234,6 +287,17 @@ async function reply(url, { headers, method, body, signal }) {
       })) });
     }
     if (route.startsWith('/private/stream/audiobook/')) {
+      if (route.endsWith('/reader-title.json')) {
+        if (mode === 'reader-blip' && !fs.existsSync(path.join(dir, 'reader-retried'))) {
+          fs.writeFileSync(path.join(dir, 'reader-retried'), '');
+          return new Response('private body', { status: 503 });
+        }
+        return Response.json({ streams: [{ infoHash: atlas }] });
+      }
+      if (route.endsWith('reader-zip.json')) {
+        if (mode === 'reader-limited') return new Response('private body', { status: 429 });
+        return Response.json({ streams: [{ infoHash: fountainhead }] });
+      }
       if (decodeURIComponent(route).startsWith('/private/stream/audiobook/abb:aHR0cHM6')) {
         const sources = ['tracker:' + streamTracker, 'dht:bad.example:1', 'tracker:http://10.0.0.1/announce',
           'tracker:https://private.example/secret/announce', 'tracker:https://example.test/announce?passkey=' + key];
@@ -290,6 +354,7 @@ async function reply(url, { headers, method, body, signal }) {
     if (auth !== 'Bearer ' + key) return Response.json({ success: false, error: 'BAD_TOKEN', detail: key }, { status: 401 });
     if (route === 'user/me') return json({ id: 80, email: 'never-public@example.com' });
     if (route === 'downloads/search') {
+      if (mode.startsWith('reader-')) return json([]);
       if (mode.startsWith('listen-')) return json([listenBook(mode)]);
       if (mode === 'delayed-account') await held('account', signal);
       const query = url.searchParams.get('query');
@@ -335,6 +400,16 @@ async function reply(url, { headers, method, body, signal }) {
     if (route === 'torrents/checkcached' && method === 'POST') {
       const hashes = JSON.parse(body).hashes;
       if (url.searchParams.get('list_files') !== 'true' || hashes.length !== new Set(hashes).size) throw new Error('Invalid batch');
+      if (mode.startsWith('reader-')) {
+        const allowed = [hash, atlas, miss, fountainhead, ...[7, 12, 18, 20].map(requestHash)];
+        if (hashes.some(id => !allowed.includes(id))) trace('UNEXPECTED release');
+        return json([
+          { hash, name: readerSet, files: readerFiles() },
+          { hash: atlas, name: readerBook + ' - J.K. Rowling', files: [{ id: 1, size: 120000,
+            name: readerBook + ' - Read by Stephen Fry/' + readerBook + '.m4b' }] },
+          { hash: fountainhead, name: readerZip, files: [{ id: 1, size: 500000, name: 'set.zip' }] }
+        ].filter(item => hashes.includes(item.hash)));
+      }
       if (mode === 'cache-down') return new Response('private body', { status: 503 });
       if (mode === 'cache-blip' && !fs.existsSync(path.join(dir, 'retried'))) {
         fs.writeFileSync(path.join(dir, 'retried'), '');
@@ -410,6 +485,7 @@ async function reply(url, { headers, method, body, signal }) {
         if (mode === 'series-id-collision') item.files[1].id = item.files[2].id;
         return json(item);
       }
+      if (mode === 'reader-wide') return json(download(42, readerSet, readerFiles()));
       const item = single();
       if (mode === 'changed') item.files[0].size += 1024;
       return json(item);

@@ -14,6 +14,8 @@ function connectionSettings(save) {
   const key = el('audiobook-key');
   const catalog = el('audiobook-catalog');
   const includeCustom = el('audiobook-use-custom');
+  const pirateBay = el('audiobook-pirate-bay');
+  const knaben = el('audiobook-knaben');
   const manifest = el('audiobook-manifest');
   const auto = el('audiobook-auto');
   const seeders = el('audiobook-check-seeders');
@@ -26,6 +28,8 @@ function connectionSettings(save) {
     const custom = catalog.value === 'custom' || (all && includeCustom.checked);
     const saved = settings?.customConfigured;
     el('audiobook-custom-row').hidden = !all;
+    el('audiobook-pirate-bay-row').hidden = !all;
+    el('audiobook-knaben-row').hidden = !all;
     el('audiobook-seeders-row').hidden = !all;
     el('audiobook-manifest-field').hidden = !custom;
     manifest.required = custom && !saved;
@@ -51,18 +55,21 @@ function connectionSettings(save) {
       : 'Only admins can search and add recordings. Add only audio you can share with everyone in this library.';
     catalog.value = !configured || next.catalog === 'audiobookbay' ? 'all' : next.catalog;
     includeCustom.checked = next.customConfigured;
+    pirateBay.checked = Boolean(next.pirateBay);
+    knaben.checked = Boolean(next.knaben);
     auto.checked = next.autoSearch;
     seeders.checked = next.checkSeeders;
     key.required = !configured;
     key.placeholder = configured ? stored : '';
     submit.textContent = configured ? 'Save changes' : 'Connect TorBox';
     clear.hidden = !configured;
-    for (const input of [key, catalog, includeCustom, auto, seeders, manifest, submit]) input.disabled = !allowed;
+    for (const input of [key, catalog, includeCustom, pirateBay, knaben, auto, seeders, manifest, submit]) input.disabled = !allowed;
     showCatalog();
   }
   async function change(remove) {
     if (form.hasAttribute('aria-busy')) return;
-    const body = { catalog: catalog.value, autoSearch: auto.checked, checkSeeders: seeders.checked };
+    const body = { catalog: catalog.value, autoSearch: auto.checked, checkSeeders: seeders.checked,
+      pirateBay: pirateBay.checked, knaben: knaben.checked };
     if (key.value.trim()) body.apiKey = key.value.trim();
     if (catalog.value === 'all' && !includeCustom.checked) body.manifestUrl = '';
     else if (catalog.value !== 'none' && manifest.value.trim()) body.manifestUrl = manifest.value.trim();
@@ -110,7 +117,8 @@ function button(label, action, primary = false) {
 
 function details(item) {
   const size = !item.bytes ? '' : item.bytes >= 1e6 ? Math.ceil(item.bytes / 1e6) + ' MB' : Math.ceil(item.bytes / 1000) + ' KB';
-  const source = item.source === 'torbox' ? 'TorBox' : item.catalog === 'audiobookbay' ? 'AudioBookBay' : 'Custom catalog';
+  const catalogs = { audiobookbay: 'AudioBookBay', piratebay: 'The Pirate Bay', knaben: item.viaPirateBay ? 'The Pirate Bay via Knaben' : 'Knaben' };
+  const source = item.source === 'torbox' ? 'TorBox' : catalogs[item.catalog] || 'Custom catalog';
   let language = item.language;
   if (language && Intl.DisplayNames) {
     try { language = new Intl.DisplayNames(document.documentElement.lang || 'en', { type: 'language' }).of(language); }
@@ -140,7 +148,7 @@ async function addRecording(item) {
     });
     if (!body.confirmRequest) return;
   }
-  if (item.volume && item.source === 'stremio') {
+  if (item.volume && item.source !== 'torbox') {
     body.confirmSet = await confirmSheet({
       title: item.title,
       message: 'TorBox saves the full set to your account. Only this book goes into the shared library.',
@@ -181,7 +189,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     renderSettings(config);
     suggestion?.controller.abort();
     suggestion = null;
-    searchView?.onConnection(Boolean(config?.enabled), Boolean(config?.checkSeeders));
+    searchView?.onConnection(Boolean(config?.enabled), Boolean(config?.checkSeeders || config?.pirateBay || config?.knaben));
     renderOffer();
   }
 
@@ -362,6 +370,9 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
   function present(container, state, picker, keepRows = false) {
     const items = state.results || [];
     const hidden = !picker && state.all?.length > items.length;
+    const zip = !picker && !state.pending && state.unavailable?.some(item => item.reason === 'zip' &&
+      (!item.language || !state.language || state.language === 'all' || state.language === item.language)) &&
+      !items.some(item => item.directMatch && item.volume);
     if (items.length) {
       if (!keepRows) container.append(row(items[0], picker));
       let rest = container;
@@ -374,15 +385,15 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       const related = !picker && items.find(item => item.directMatch === false);
       if (related) {
         const complete = !state.pending && !state.error && !state.warnings?.length;
-        const noDirect = complete && state.all.every(item => item.directMatch === false);
+        const noDirect = complete && !zip && state.all.every(item => item.directMatch === false);
         const label = noDirect ? 'No direct match. Showing related audiobooks.' : 'Related audiobooks';
         rows.get(related.recordingId || related.selection).result.before(text('p', label, 'recording-hint'));
       }
       const available = items.filter(item => !item.needsRequest && !item.recordingId && !latestImport(item.selection)?.result?.bookId);
       if (available.length) {
-        const note = available.every(item => item.source === 'stremio')
+        const note = available.every(item => item.source !== 'torbox')
           ? 'Add saves a copy to TorBox and the shared library.'
-          : available.some(item => item.source === 'stremio')
+          : available.some(item => item.source !== 'torbox')
             ? 'Add saves a shared library copy. Catalog results also go to your TorBox account.'
             : 'Add saves a copy to the shared library.';
         container.append(text('p', note, 'recording-hint'));
@@ -390,7 +401,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     } else if (hidden && !state.pending) {
       container.append(text('p', 'No recordings meet this minimum.', 'recording-hint'));
     } else if (!state.pending && !state.error && !state.warnings?.length && (picker || searchView.audiobooksOnly())) {
-      container.append(text('p', 'No audiobook found.', 'recording-hint'));
+      if (!zip) container.append(text('p', 'No audiobook found.', 'recording-hint'));
       if (!picker && searchView.canSearchEbooks()) container.append(button('Search ebooks', searchView.searchEbooks));
     }
     if (state.pending) {
@@ -406,11 +417,12 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       return;
     }
     if (hidden) container.append(button('Show all recordings', searchView.clearMinimum));
-    const warning = state.error || (state.warnings?.length > 1
-      ? 'Couldn’t check all audiobook sources.' : state.warnings?.[0]);
-    if (warning) container.append(text('p', warning, 'recording-hint'));
+    if (zip) container.append(text('p', 'One matching set is a ZIP archive. Xandrio can’t play ZIP files.', 'recording-hint'));
+    const warnings = state.error ? [state.error] : picker && state.warnings?.length > 1
+      ? ['Couldn’t check all audiobook sources.'] : state.warnings || [];
+    for (const message of warnings) container.append(text('p', message, 'recording-hint'));
     const failedImport = items.some(item => latestImport(item.selection)?.status === 'failed');
-    if (warning || (picker && !items.length) || failedImport) {
+    if (warnings.length || (picker && !items.length) || failedImport) {
       container.append(button('Search again', () => picker ? lookup({ bookId: state.bookId }, null, true)
         : search(state.query, state.language, true)));
     }

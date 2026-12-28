@@ -695,6 +695,20 @@
                       </select>
                     </label>
                     <p id="audiobook-catalog-hint" class="settings-hint"></p>
+                    <label id="audiobook-pirate-bay-row" class="settings-row settings-row-switch" hidden>
+                      <span class="settings-label">
+                        <span class="settings-label-text">Include The Pirate Bay</span>
+                        <span class="settings-label-hint">Manual searches send your search terms and this server’s IP to API Bay for audiobook listings.</span>
+                      </span>
+                      <input id="audiobook-pirate-bay" type="checkbox" class="switch" role="switch">
+                    </label>
+                    <label id="audiobook-knaben-row" class="settings-row settings-row-switch" hidden>
+                      <span class="settings-label">
+                        <span class="settings-label-text">Include Knaben</span>
+                        <span class="settings-label-hint">Manual searches send your search terms and this server’s IP to Knaben, which indexes several audiobook sources.</span>
+                      </span>
+                      <input id="audiobook-knaben" type="checkbox" class="switch" role="switch">
+                    </label>
                     <label id="audiobook-seeders-row" class="settings-row settings-row-switch" hidden>
                       <span class="settings-label">
                         <span class="settings-label-text">Check audiobook seeders</span>
@@ -713,7 +727,7 @@
                     <label class="settings-row settings-row-switch">
                       <span class="settings-label">
                         <span class="settings-label-text">Check when I open a book</span>
-                        <span class="settings-label-hint">Sends the title to the selected sources when an admin opens an ebook. Adding a recording always takes a tap.</span>
+                        <span class="settings-label-hint">Opening an ebook as an admin sends its title to TorBox and any selected Stremio catalogs. Manual-only sources are skipped.</span>
                       </span>
                       <input id="audiobook-auto" type="checkbox" class="switch" role="switch">
                     </label>
@@ -1874,6 +1888,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=50"></script>
-  <script type="module" src="app.js?v=259"></script>
+  <script type="module" src="app.js?v=260"></script>
 </body>
 </html>
