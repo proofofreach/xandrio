@@ -47,7 +47,7 @@ function createHarness({
     appSource.indexOf('let loadChapterToken')
   );
   const events = {
-    hashes: [], pauses: 0, toasts: [], errors: [],
+    hashes: [], pauses: 0, importPauses: 0, toasts: [], errors: [],
     chapterLoads: [], restored: null, restoreStarted: 0, errorObjs: []
   };
   const player = {
@@ -71,6 +71,7 @@ function createHarness({
     encodeURIComponent,
     apiGet,
     getBookPlaybackSettings,
+    pauseImportPlayer() { events.importPauses++; },
     bindPlaybackAttemptToOpen() {},
     recordPlaybackEvent() {},
     shouldUseOfflineBookFallback: () => false,
@@ -176,6 +177,7 @@ async function run() {
     assert.strictEqual(harness.currentBook().id, 'prior');
     assert.strictEqual(harness.player.isPlaying, true);
     assert.strictEqual(harness.events.pauses, 0);
+    assert.strictEqual(harness.events.importPauses, 0, 'a missing book cannot interrupt an import in progress');
     assert.deepStrictEqual(harness.events.hashes, []);
     assert.strictEqual(harness.events.restored, null,
       'a failure BEFORE commit never triggers restoration');
@@ -217,6 +219,33 @@ async function run() {
     assert.deepStrictEqual(harness.events.hashes, []);
   });
 
+  await test('a recording that finishes during a library switch saves its place without replacing the new selection', async () => {
+    const metadata = deferred();
+    let saved, synced, resumed;
+    const harness = createHarness({
+      apiGet: async url => url.startsWith('/api/book/') ? metadata.promise : {},
+      getBookPlaybackSettings: async () => ({}),
+      overrides: {
+        getOfflineStorageScopeId: () => 'listener',
+        writePlaybackCheckpoint(scope, position) { saved = { scope, position }; },
+        serverNow: () => 341,
+        apiSend: async (method, url, position) => { synced = { method, url, position }; }
+      }
+    });
+    harness.context.resumeBook = async id => { resumed = id; return false; };
+    const pending = harness.openBook('selected');
+    harness.context.continueRecording({ id: 'recording', chapterDurations: [3, 60] }, 8, true);
+    assert.equal(resumed, undefined);
+    assert.equal(saved.scope, 'listener');
+    assert.equal(saved.position.bookId, 'recording');
+    assert.equal(saved.position.chapterIndex, 1);
+    assert.equal(saved.position.timestamp, 5);
+    assert.deepEqual(synced, { method: 'POST', url: '/api/position', position: saved.position });
+    metadata.resolve(bookData('selected'));
+    assert.equal(await pending, true);
+    assert.equal(harness.currentBook().id, 'selected');
+  });
+
   await test('a downloaded book uses its snapshot after a bounded metadata failure', async () => {
     let snapshots = 0;
     let bookBudget;
@@ -239,6 +268,7 @@ async function run() {
     assert.strictEqual(bookBudget, 1500);
     assert.strictEqual(snapshots, 1);
     assert.strictEqual(harness.currentBook().id, 'downloaded');
+    assert.strictEqual(harness.events.importPauses, 1, 'switching books pauses the opening audio');
     assert.strictEqual(harness.context.currentBookOfflineFallback, true);
   });
 

@@ -45,6 +45,17 @@ const series = () => download(42, seriesName, [
 const multiple = () => download(13, 'Along the River - Mira Reed [MP3]', [10, 2, 1].map((n, id) =>
   ({ id, name: `River/Chapter ${n}.mp3`, size: size('voice.mp3') })));
 const json = data => Response.json({ success: true, data });
+function listenBook(mode) {
+  const m4b = mode.includes('m4b');
+  const tracks = mode.includes('parts') ? 12 : 1;
+  const title = m4b ? 'The Quiet City' : tracks > 1 ? 'Along the River'
+    : mode.includes('large') ? 'In the Mountains' : 'The Long Trail';
+  const ext = m4b ? 'm4b' : 'mp3';
+  const bytes = size('voice.' + ext);
+  return { ...download(42, title + ' - Mira Reed', Array.from({ length: tracks }, (_, id) => ({
+    id, name: title + (tracks === 1 ? '' : ' - Chapter ' + (id + 1)) + '.' + ext, size: bytes
+  }))), download_type: 'torrent' };
+}
 function trace(value) { fs.appendFileSync(path.join(dir, 'requests'), value + '\n'); }
 async function held(name, signal) {
   trace('waiting ' + name);
@@ -58,6 +69,7 @@ async function held(name, signal) {
 
 function rangedAudio(file, headers, signal, mode) {
   const bytes = fs.statSync(file).size;
+  const index = /^listen-m4b-index-(\d+)-hold$/.exec(mode);
   const range = new Headers(headers).get('range');
   const match = /^bytes=(\d+)-(\d+)$/.exec(range);
   if (range) assertRange(match);
@@ -79,9 +91,18 @@ function rangedAudio(file, headers, signal, mode) {
     const stream = fs.createReadStream(file, { start, end, highWaterMark: 128 * 1024, signal });
     let sent = 0;
     for await (const chunk of stream) {
+      // A front index can be larger than the first seconds of audio.
+      if (index && start + sent > Number(index[1])) await held('listen', signal);
+      if (mode.startsWith('listen-') && mode.endsWith('-hold') && start + sent >= 2 * 1024 ** 2 &&
+          start + sent < bytes - 1024 ** 2) await held('listen', signal);
+      // Let the first seconds decode, then break a later AAC packet.
+      if (mode === 'listen-m4b-damaged-hold' && start + sent >= 2 * 1024 ** 2 &&
+          start + sent < 3 * 1024 ** 2) chunk.fill(0xff);
       if (mode === 'range-short' && start && sent + chunk.length > end - start) return;
       // Model a bandwidth-limited connection, not a delay per file.
-      if (mode === 'timed-media') await delay(chunk.length / (2 * 1024 ** 2) * 1000, null, { signal });
+      if (mode === 'timed-media' || mode.startsWith('listen-')) {
+        await delay(chunk.length / (2 * 1024 ** 2) * 1000, null, { signal });
+      }
       sent += chunk.length;
       yield chunk;
     }
@@ -245,6 +266,8 @@ async function reply(url, { headers, method, body, signal }) {
       if (url.searchParams.get('token') !== key) throw new Error('Missing download token');
       const id = url.searchParams.get('file_id');
       trace('file ' + id);
+      if (mode.startsWith('listen-')) return json('https://cdn.example/signed/voice.' +
+        (mode.includes('m4b') ? 'm4b' : 'mp3') + '?signature=topsecret');
       if (mode.startsWith('series') && id === '6') return json('https://cdn.example/signed/second.m4b?signature=topsecret');
       if (mode === 'cdn-lookalike') return json(delivery.replace('.earth', '.earth.example'));
       if (mode === 'cdn-encoded') return json(delivery.replace('tb-cdn.earth', 'other.example').replace(key, '%6f' + key.slice(1)));
@@ -259,6 +282,7 @@ async function reply(url, { headers, method, body, signal }) {
     if (auth !== 'Bearer ' + key) return Response.json({ success: false, error: 'BAD_TOKEN', detail: key }, { status: 401 });
     if (route === 'user/me') return json({ id: 80, email: 'never-public@example.com' });
     if (route === 'downloads/search') {
+      if (mode.startsWith('listen-')) return json([listenBook(mode)]);
       if (mode === 'delayed-account') await held('account', signal);
       const query = url.searchParams.get('query');
       if (query?.split(/\s+/).length > 10 || Array.from(query || '').length > 200) {
@@ -357,6 +381,7 @@ async function reply(url, { headers, method, body, signal }) {
       return json(item);
     }
     if (route === 'torrents/myitem' && url.searchParams.get('id') === '42') {
+      if (mode.startsWith('listen-')) return json(listenBook(mode));
       if (mode.startsWith('series')) {
         const item = series();
         if (mode === 'series-changed') item.files.shift();
@@ -369,13 +394,14 @@ async function reply(url, { headers, method, body, signal }) {
     }
   }
   if (url.hostname === 'cdn.example') {
+    if (mode === 'request-listen') return rangedAudio(path.join(dir, 'voice.m4b'), headers, signal, 'listen-m4b-hold');
     if (mode === 'pipeline' && route.endsWith('.mp3')) {
       trace('mp3 started');
       while ((fs.readFileSync(path.join(dir, 'requests'), 'utf8').match(/mp3 started/g) || []).length < 3) {
         await delay(10, null, { signal });
       }
     }
-    if (mode === 'timed-media' || mode.startsWith('range-')) {
+    if (mode === 'timed-media' || mode.startsWith('range-') || mode.startsWith('listen-')) {
       return rangedAudio(path.join(dir, path.basename(route)), headers, signal, mode);
     }
     if (mode === 'hold') await new Promise((_, reject) => {

@@ -1,8 +1,10 @@
-import { apiSend, apiGet, getCurrentUserId } from '../api.js';
+import { API_BASE, apiSend, apiGet, getCurrentUserId, syncHeaders } from '../api.js';
 import { readJSON, writeJSON } from '../util/storage.js';
+import { initImportPlayer, importPlayLabel, importPlaybackStatus, syncImportPlayer, toggleImportPlayer } from './import-player.js';
 
 const jobs = new Map();
 const dismissalTimers = new Map();
+const recordingStreams = new Map();
 const REQUEST_TIMEOUT_MS = 15000;
 const SUCCESS_DURATION_MS = 6000;
 let region;
@@ -40,7 +42,8 @@ function render(job) {
     card.className = 'import-activity-card download-progress-panel';
     card.dataset.importJob = job.jobId;
     card.tabIndex = -1;
-    card.innerHTML = '<div><strong data-import-title></strong><p data-import-label role="status"></p><p data-import-detail></p></div><div class="import-activity-actions"><button type="button" class="btn-secondary" data-import-cancel hidden>Cancel</button><button type="button" class="btn-secondary" data-import-open hidden>Open book</button><button type="button" class="btn-secondary" data-import-dismiss hidden>Dismiss</button></div>';
+    card.innerHTML = '<div><strong data-import-title></strong><p data-import-label role="status"></p><p data-import-detail></p></div><div class="import-activity-actions"><button type="button" class="btn-primary" data-import-play hidden>Play</button><button type="button" class="btn-secondary" data-import-cancel hidden>Cancel</button><button type="button" class="btn-secondary" data-import-open hidden>Open book</button><button type="button" class="btn-secondary" data-import-dismiss hidden>Dismiss</button></div>';
+    card.querySelector('[data-import-play]').addEventListener('click', () => toggleImportPlayer(jobs.get(card.dataset.importJob)));
     card.querySelector('[data-import-cancel]').addEventListener('click', async event => {
       const button = event.currentTarget;
       button.disabled = true;
@@ -85,18 +88,25 @@ function render(job) {
   }
   card.querySelector('[data-import-title]').textContent = job.title || 'Adding book';
   const done = terminal(job);
+  const play = card.querySelector('[data-import-play]');
+  const playLabel = importPlayLabel(job);
+  play.hidden = !playLabel;
+  if (playLabel) {
+    play.textContent = playLabel;
+    play.setAttribute('aria-label', playLabel + ' ' + job.title);
+  }
   card.classList.toggle('download-progress-panel', !done);
   const duplicate = Boolean(job.error?.existingBookId);
   const label = job.status === 'cancelled' ? 'Import cancelled' : job.cancellationRequested ? 'Cancelling…' : job.status === 'complete' ? 'Added to library'
     : duplicate ? 'Already in your library'
       : job.status === 'failed' ? 'Could not add book'
-        : job.label || 'Connecting to source…';
+        : playLabel ? importPlaybackStatus(job) : job.label || 'Connecting to source…';
   const labelNode = card.querySelector('[data-import-label]');
   if (labelNode.textContent !== label) labelNode.textContent = label;
   card.querySelector('[data-import-detail]').textContent = card.dataset.openError || (job.status === 'cancelled' ? job.detail || 'You can add this book again from Add books.' : job.status === 'complete'
     ? job.result?.usedAlternative ? 'A different edition was imported because the selected version could not be used reliably.' : ''
     : job.status === 'failed' ? duplicate ? 'Open the existing book to continue.' : job.error?.suggestion || job.error?.error || job.error?.message || 'Try again from Add books.'
-      : job.detail || 'You can keep browsing while this book is added.');
+      : job.playError || job.detail || (playLabel ? job.label : 'You can keep browsing while this book is added.'));
   card.querySelector('[data-import-open]').hidden = !(job.result?.bookId || job.error?.existingBookId);
   card.querySelector('[data-import-dismiss]').hidden = !done;
   const cancel = card.querySelector('[data-import-cancel]');
@@ -132,9 +142,28 @@ function merge(job) {
   if (previous && terminal(previous) && (!terminal(job) || previous.status === job.status)) return;
   const next = { ...previous, ...job };
   jobs.set(job.jobId, next);
+  syncImportPlayer(next);
+  if (terminal(next)) recordingStreams.get(job.jobId)?.abort();
+  else if (next.source === 'torbox' && next.step >= 2) followRecording(job.jobId);
   render(next);
   document.dispatchEvent(new Event('xandrio:importchange'));
   if (next.status === 'complete' && previous?.status !== 'complete') void showImportedBook(next, Boolean(previous));
+}
+
+// One long TorBox wait can report readiness immediately. Leave connections
+// available for local transfers, playback and search. The feed covers overflow.
+export function followRecording(id, waiting = false) {
+  if (recordingStreams.has(id) || recordingStreams.size >= 2 || !jobs.has(id) || terminal(jobs.get(id))) return;
+  if (waiting && [...recordingStreams.keys()].some(key => (jobs.get(key)?.step || 0) < 2)) return;
+  const controller = new AbortController();
+  const account = getCurrentUserId();
+  recordingStreams.set(id, controller);
+  const render = job => {
+    if (account === getCurrentUserId() && !controller.signal.aborted) merge(job);
+  };
+  streamImportJob(id, { render }, controller.signal).then(job => {
+    if (job) render(job);
+  }).finally(() => recordingStreams.delete(id));
 }
 
 async function refresh() {
@@ -168,6 +197,27 @@ export function initImportActivity(deps) {
   options = deps;
   region = document.getElementById('import-activity');
   if (!region) return;
+  window.addEventListener('xandrio:authscopechange', () => {
+    for (const controller of recordingStreams.values()) controller.abort();
+  });
+  initImportPlayer({
+    begin: deps.prepareRecording,
+    finish: deps.continueRecording,
+    change(id) {
+      const job = jobs.get(id);
+      if (!job) return;
+      delete job.playError;
+      render(job);
+      document.dispatchEvent(new Event('xandrio:importchange'));
+    },
+    interrupted(id) {
+      const job = jobs.get(id);
+      if (!job) return;
+      job.playError = 'Playback stopped. Try Play again or wait for the import to finish.';
+      render(job);
+      void refresh();
+    }
+  });
   clearInterval(timer);
   timer = setInterval(refresh, 4000);
   document.addEventListener('visibilitychange', refresh);
@@ -238,4 +288,65 @@ export function latestImport(hash) {
     found = job;
   }
   return found;
+}
+
+// The server sends a snapshot as soon as the stream opens and a heartbeat
+// every 15 s. Silence beyond these bounds means a proxy is buffering or the
+// connection stalled, so the client falls back to polling.
+const IMPORT_EVENTS_FIRST_BYTE_MS = 3000;
+const IMPORT_EVENTS_STALL_MS = 20000;
+
+// Follows the job's server-sent events so completion is seen immediately
+// instead of at the next poll. fetch() carries the same identity headers as
+// every other API call, which EventSource cannot. Resolves with the terminal
+// snapshot, or null when the stream is unavailable or ends early.
+export async function streamImportJob(jobId, downloadProgress, signal) {
+  if (typeof TextDecoder !== 'function' || typeof AbortController !== 'function') return null;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  let watchdog;
+  const expectDataWithin = ms => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => controller.abort(), ms);
+  };
+  try {
+    expectDataWithin(IMPORT_EVENTS_FIRST_BYTE_MS);
+    const response = await fetch(`${API_BASE}/api/download/${encodeURIComponent(jobId)}/events`, {
+      headers: syncHeaders({ Accept: 'text/event-stream' }),
+      cache: 'no-store',
+      signal: controller.signal
+    });
+    if (!response.ok || typeof response.body?.getReader !== 'function') return null;
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffered = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return null;
+      expectDataWithin(IMPORT_EVENTS_STALL_MS);
+      buffered += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');
+      let boundary;
+      while ((boundary = buffered.indexOf('\n\n')) >= 0) {
+        const block = buffered.slice(0, boundary);
+        buffered = buffered.slice(boundary + 2);
+        const data = block.split('\n')
+          .filter(line => line.startsWith('data:'))
+          .map(line => line.slice(5).replace(/^ /, ''))
+          .join('\n');
+        if (!data) continue;
+        let status;
+        try { status = JSON.parse(data); } catch { continue; }
+        if (!status || typeof status !== 'object') continue;
+        if (terminal(status)) return status;
+        if (status.status === 'running') downloadProgress.render(status);
+      }
+    }
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(watchdog);
+    signal?.removeEventListener('abort', abort);
+    controller.abort();
+  }
 }

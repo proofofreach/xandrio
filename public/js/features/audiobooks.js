@@ -1,6 +1,7 @@
 import { apiGet, apiSend, getCurrentUser } from '../api.js';
 import { confirmSheet } from '../ui/confirm.js';
-import { beginImport, latestImport, dismissImportedBook } from './import-activity.js';
+import { beginImport, latestImport, dismissImportedBook, followRecording } from './import-activity.js';
+import { importPlayLabel, toggleImportPlayer } from './import-player.js';
 
 const configPath = '/api/audiobooks/config';
 const el = id => document.getElementById(id);
@@ -151,6 +152,7 @@ async function addRecording(item) {
   try {
     const { jobId } = await apiSend('POST', '/api/audiobooks/import', body, { timeoutMs: 20000 });
     activity.attach(jobId);
+    followRecording(jobId, item.needsRequest);
   } catch (error) {
     activity.fail({ error: error.message });
   } finally { activity.stop(); }
@@ -160,7 +162,7 @@ async function addRecording(item) {
 // belongs to the pane and book that requested it, even during navigation.
 export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookData, openBook, updateNarration }) {
   let config, loading, revision = 0;
-  let query, suggestion, closePicker;
+  let query, suggestion, switchEdition, dismissPicker;
   let searchVersion = 0, searchView;
   const offer = el('audiobook-offer');
   const results = el('audiobook-results');
@@ -326,7 +328,8 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     const job = latestImport(item.selection);
     const id = item.recordingId || job?.result?.bookId;
     const progress = job && !['failed', 'cancelled', 'complete'].includes(job.status);
-    const state = JSON.stringify([id, job?.status, job?.label, job?.step, job?.transferPercent, job?.error?.error]);
+    const play = importPlayLabel(job);
+    const state = JSON.stringify([id, play, job?.status, job?.label, job?.step, job?.transferPercent, job?.error?.error]);
     if (state === actionStates.get(row)) return false;
     actionStates.set(row, state);
     const copy = row.querySelector(picker ? '.recording-copy' : '.result-card-copy');
@@ -334,16 +337,24 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     if (job?.status === 'failed') copy.append(text('span', job.error?.error || 'Could not add this audiobook.', 'recording-error'));
     const waiting = progress && item.needsRequest && (!job.step || job.step === 1);
     if (waiting && job.label) copy.append(text('p', job.label, 'recording-label result-import-status'));
-    const label = id ? 'Open' : waiting ? job.transferPercent || 'Pending' : progress ? 'Adding…'
-      : item.needsRequest ? 'Request' : job?.status === 'failed' ? 'Retry' : 'Add';
-    const action = button(label, () => id ? openBook(id) : addRecording(item), !progress);
-    action.disabled = Boolean(progress);
+    const label = id ? 'Open' : play || (waiting ? job.transferPercent || 'Pending' : progress ? 'Adding…'
+      : item.needsRequest ? 'Request' : job?.status === 'failed' ? 'Retry' : 'Add');
+    const action = button(label, () => {
+      if (id) return picker ? switchEdition(id) : openBook(id);
+      if (!play) return addRecording(item);
+      toggleImportPlayer(job);
+      if (picker && play === 'Play') dismissPicker?.();
+    }, !progress || Boolean(play));
+    action.disabled = Boolean(progress && !play);
     if (!picker) action.classList.add('result-card-action');
     const verb = waiting && job.label ? [job.label, job.transferPercent].filter(Boolean).join(' ') : label;
     action.setAttribute('aria-label', verb + ' ' + item.title + (picker ? '' : ' audiobook'));
     const previous = row.querySelector(':scope > .result-card-action');
-    if (previous) previous.replaceWith(action);
-    else row.append(action);
+    if (previous) {
+      const focused = document.activeElement === previous;
+      previous.replaceWith(action);
+      if (focused && !action.disabled) action.focus({ preventScroll: true });
+    } else row.append(action);
     return true;
   }
 
@@ -437,7 +448,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       if (id && navigator.onLine === false && !hasOfflineBookData(id)) {
         copy.append(text('span', 'Reconnect to open the other edition.', 'recording-label'));
       } else if (id) {
-        row.append(button(playing ? 'Open ebook' : 'Open', () => closePicker(id), !playing));
+        row.append(button(playing ? 'Open ebook' : 'Open', () => switchEdition(id), !playing));
         copy.append(text('span', 'Each edition keeps its own place.', 'recording-label'));
       } else copy.append(text('span', 'This edition has a fixed narration.', 'recording-label'));
       offer.append(row);
@@ -501,8 +512,9 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     bindSearch(view) { searchView = view; },
     search, refilter,
     clearResults, recommended,
-    openPicker(switchEdition) {
-      closePicker = switchEdition;
+    openPicker(openEdition, dismiss) {
+      switchEdition = openEdition;
+      dismissPicker = dismiss;
       renderOffer();
     }
   };
