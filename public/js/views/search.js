@@ -237,11 +237,12 @@ function updateFilterSummary() {
       const status = latestSourceStatus[source.id];
       const label = sourceFullName(source);
       if (status?.cached) return `${label} (cached)`;
-      if (status?.ok === false) return `${label} (${sourceIssueWords(status)})`;
+      if (status?.ok === false && status.errorCode !== 'CATALOG_VERIFICATION_REQUIRED') return `${label} (${sourceIssueWords(status)})`;
       return label;
     });
     if (audio) sources.unshift(minimum ? `Audiobooks (${minimum}+ seeders)` : 'Audiobooks');
     summary.textContent = [language, sources.length ? sources.join(', ') : 'No available sources'].join(' · ');
+    if (lastSearchWorks.length && ids.some(id => latestSourceStatus[id]?.errorCode === 'CATALOG_VERIFICATION_REQUIRED')) summary.textContent += ' · Search incomplete';
   }
 }
 
@@ -802,10 +803,10 @@ function renderSearchResults() {
   const correctionNotice = lastSearchCorrection?.correctedQuery
     ? `<p class="search-correction" role="status">Showing results for <strong>${escapeHTML(lastSearchCorrection.correctedQuery)}</strong></p>`
     : '';
-  searchResults.innerHTML = `${correctionNotice}${catalogRecovery(true)}<div data-search-incomplete></div><div class="search-load-more" data-search-load-more-wrap hidden>
+  searchResults.innerHTML = `${correctionNotice}<div data-search-incomplete></div><div class="search-load-more" data-search-load-more-wrap hidden>
     <button type="button" class="btn-secondary search-load-more-btn" data-search-load-more>Show more works</button>
     <span data-search-load-status aria-live="polite"></span>
-  </div>`;
+  </div>${catalogRecovery(true)}`;
   searchLoadMore = searchResults.querySelector('[data-search-load-more-wrap]');
   if (showingSeries()) {
     searchLoadMore.insertAdjacentHTML('beforebegin', '<h3 class="search-work-group-title">Ebooks</h3>');
@@ -957,24 +958,21 @@ function catalogActions(sites, edition) {
       try { book = new URL(edition.url); } catch { /* Use the search link. */ }
     }
     const direct = book && book.origin === url.origin && !book.username && !book.password;
-    return `<a class="btn-secondary" href="${safeAttr(direct ? book.href : url.href)}" target="_blank" rel="noopener noreferrer">Open ${escapeHTML(site.label)} <span aria-hidden="true">↗</span></a>`;
+    return `<a class="btn-secondary" href="${safeAttr(direct ? book.href : url.href)}" target="_blank" rel="noopener noreferrer">${direct ? 'Open' : 'Search'} ${escapeHTML(site.label)} <span aria-hidden="true">↗</span></a>`;
   });
-  return `<div class="search-recovery-actions catalog-actions">${links.join('')}
-    <button type="button" class="btn-secondary" data-catalog-upload>Add file</button></div>`;
+  return `<div class="search-recovery-actions catalog-actions">${links.join('')}</div>`;
 }
 
 function catalogRecovery(withResults) {
   const sites = SEARCH_SOURCES.filter(site => site.site && latestSourceStatus[site.id]?.ok === false);
   if (!sites.length) return '';
   const needsCheck = sites.every(site => latestSourceStatus[site.id].errorCode === 'CATALOG_VERIFICATION_REQUIRED');
-  const title = needsCheck ? 'Verification required' : 'Search incomplete';
-  const names = sites.map(site => site.label).join(' and ');
-  const reason = needsCheck ? names + (sites.length === 1 ? ' requires' : ' require') + ' a browser check.'
-    : 'Could not search ' + names + '.';
-  if (withResults) return `<aside class="catalog-recovery"><p>${escapeHTML(reason)}</p>${catalogActions(sites)}</aside>`;
-  return `<div class="empty-state-modern"><h3>${title}</h3>
-    <p>${escapeHTML(reason)} Open the same search on the site, then add your saved file here.</p>
-    ${catalogActions(sites)}</div>`;
+  const reason = needsCheck ? 'A browser check is required.'
+    : 'We couldn’t search ' + sites.map(site => site.label).join(' and ') + '.';
+  const hint = sites.length === 1 ? 'Search directly on this site.' : 'Search directly on these sites.';
+  const body = `<p>${escapeHTML(reason)} ${hint}</p>${catalogActions(sites)}`;
+  if (withResults) return `<aside class="catalog-recovery"><h3>Looking for more results?</h3>${body}</aside>`;
+  return `<div class="empty-state-modern"><h3>Search incomplete</h3>${body}</div>`;
 }
 
 function renderSourceFailure(sourceIds) {
@@ -1926,10 +1924,6 @@ export function initSearch(options = {}) {
   });
   document.addEventListener('xandrio:search-sources-changed', loadSearchSources);
   document.addEventListener('click', (e) => {
-    if (e.target.closest('[data-catalog-upload]')) {
-      fileInput?.click();
-      return;
-    }
     if (e.target.closest('[data-search-again]')) {
       searchBooks();
       return;

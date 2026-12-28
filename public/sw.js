@@ -1,7 +1,7 @@
 importScripts('/js/offline-range.js');
 importScripts('/js/offline-store.js');
 
-const CACHE_VERSION = 'xandrio-v322';
+const CACHE_VERSION = 'xandrio-v323';
 const OFFLINE_ROUTE_CONTRACT_VERSION = 2;
 const OFFLINE_AUDIO_CACHE = 'xandrio-offline-audio';
 const OFFLINE_TITLE_CACHE = 'xandrio-offline-titles';
@@ -20,7 +20,7 @@ const ASSET_VERSIONS = {
   '/sheets.css': 53,
   '/settings.css': 52,
   '/player.css': 53,
-  '/find.css': 58,
+  '/find.css': 59,
   '/js/ios-focus-zoom.js': 50,
   '/js/lifecycle.js': 50,
   '/favicon.ico': 1,
