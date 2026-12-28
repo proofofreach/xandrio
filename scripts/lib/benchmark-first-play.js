@@ -218,6 +218,64 @@ async function measure({ browser, dir, origin, headers, json, mode, trace, until
   } finally { if (!page.isClosed()) await page.close(); }
 }
 
+async function switchRecordings({ browser, dir, origin, headers, json, mode, until }) {
+  const file = name => path.join(dir, 'release-' + name);
+  const start = async (book, suffix) => {
+    await mode(book.mode + suffix);
+    const { results } = await json('/api/audiobooks/search', 'POST', { query: book.title }, 200,
+      { ...headers, 'Cache-Control': 'no-cache' });
+    const { jobId } = await json('/api/audiobooks/import', 'POST', { selection: results[0].selection }, 202);
+    const status = () => json('/api/download/' + jobId + '/status');
+    await until(async () => (await status()).canPlay, 'concurrent import ' + book.title);
+    return { jobId, status };
+  };
+  await fs.rm(file('listen'), { force: true });
+  await fs.rm(file('second'), { force: true });
+  const first = await start(books[0], '-hold');
+  const second = await start(books[1], '-second-hold');
+  assert.notEqual(first.jobId, second.jobId);
+  const page = await browser.newPage({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 },
+    extraHTTPHeaders: { Authorization: headers.Authorization } });
+  const control = job => page.locator('[data-import-job="' + job.jobId + '"] [data-import-play]');
+  const heard = async (from = 0) => {
+    const audio = page.locator('body > audio');
+    await page.waitForFunction(position => {
+      const a = document.querySelector('body > audio');
+      return a && !a.paused && a.currentTime > position + 0.4;
+    }, from);
+    return audio.evaluate(a => a.currentTime);
+  };
+  try {
+    await page.goto(origin + '/#/search');
+    await control(first).tap();
+    await heard();
+    await control(first).tap();
+    const firstTime = await page.locator('body > audio').evaluate(a => a.currentTime);
+    await control(second).tap();
+    await heard();
+    await control(first).tap();
+    assert.equal(await control(second).innerText(), 'Play');
+    assert(await page.locator('body > audio').evaluate(a => a.currentTime) >= firstTime - 0.05);
+    await heard(firstTime);
+    await control(first).tap();
+    const place = await page.locator('body > audio').evaluate(a => a.currentTime);
+    await control(second).tap();
+    await heard();
+    await fs.writeFile(file('listen'), '');
+    const id = await until(async () => (await first.status()).result?.bookId, 'first recording done');
+    const saved = await until(async () => (await json('/api/position/' + id)).position, 'bookmark after switching imports');
+    assert(Math.abs(saved.timestamp - place) < 0.2 && saved.timestamp > 0);
+    assert.equal(await control(second).innerText(), 'Pause');
+    assert(page.url().endsWith('#/search'));
+    await heard();
+    await json('/api/download/' + second.jobId + '/cancel', 'POST', {});
+    await until(async () => (await second.status()).status === 'cancelled', 'second recording cancelled');
+    await page.locator('body > audio').waitFor({ state: 'detached' });
+    await json('/api/book/' + id, 'DELETE');
+    console.log('PASS switching imports saves the first bookmark and leaves the second recording playing');
+  } finally { await page.close(); }
+}
+
 module.exports = async function benchmarkFirstPlay(options, verify = false) {
   const { credentials, json, dir } = options;
   await json('/api/audiobooks/config', 'PUT', { apiKey: credentials.apiKey, catalog: 'none' });
@@ -238,6 +296,7 @@ module.exports = async function benchmarkFirstPlay(options, verify = false) {
   const browser = await { chromium, webkit }[engine].launch();
   try {
     if (verify) {
+      await switchRecordings({ ...options, browser });
       await measure({ ...options, browser }, books[0], 1, 'continue');
       await measure({ ...options, browser }, books[1], 1, 'pause');
       await measure({ ...options, browser }, books[0], 1, 'damage');

@@ -94,7 +94,7 @@ function rangedAudio(file, headers, signal, mode) {
       // A front index can be larger than the first seconds of audio.
       if (index && start + sent > Number(index[1])) await held('listen', signal);
       if (mode.startsWith('listen-') && mode.endsWith('-hold') && start + sent >= 2 * 1024 ** 2 &&
-          start + sent < bytes - 1024 ** 2) await held('listen', signal);
+          start + sent < bytes - 1024 ** 2) await held(mode === 'listen-parts-second-hold' ? 'second' : 'listen', signal);
       // Let the first seconds decode, then break a later AAC packet.
       if (mode === 'listen-m4b-damaged-hold' && start + sent >= 2 * 1024 ** 2 &&
           start + sent < 3 * 1024 ** 2) chunk.fill(0xff);

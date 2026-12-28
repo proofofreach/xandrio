@@ -5,11 +5,14 @@ import { API_BASE, getCurrentUserId, syncHeaders } from '../api.js';
 // stay in memory until the ordinary book player can take over.
 let active;
 let controls;
+// Only the foreground player is attached. Paused imports keep their current
+// part and time until that specific job finishes, fails or is cancelled.
+const sessions = new Map();
 
 export function initImportPlayer(options) {
   controls = options;
-  window.addEventListener('xandrio:authscopechange', stopImportPlayer);
-  window.addEventListener('xandrio:signedout', stopImportPlayer);
+  window.addEventListener('xandrio:authscopechange', clearImportPlayers);
+  window.addEventListener('xandrio:signedout', clearImportPlayers);
   document.addEventListener('play', event => {
     if (active && event.target !== active.audio && event.target instanceof HTMLMediaElement) pause(active);
   }, true);
@@ -21,9 +24,10 @@ export function importPlayLabel(job) {
 }
 
 export function importPlaybackStatus(job) {
-  if (active?.id !== job.jobId) return 'Ready to play';
-  if (!active.playing) return 'Paused';
-  return active.loading ? 'Buffering…' : 'Playing';
+  const session = sessions.get(job.jobId);
+  if (!session) return 'Ready to play';
+  if (!session.playing) return 'Paused';
+  return session.loading ? 'Buffering…' : 'Playing';
 }
 
 function pause(session) {
@@ -37,10 +41,14 @@ export function pauseImportPlayer() {
   if (active) pause(active);
 }
 
-function stopImportPlayer() {
-  if (!active) return;
-  const { audio, url, abort, id } = active;
-  active = null;
+function clearImportPlayers() {
+  for (const session of sessions.values()) stopImportPlayer(session);
+}
+
+function stopImportPlayer(session) {
+  const { audio, url, abort, id } = session;
+  sessions.delete(id);
+  if (active === session) active = null;
   abort.abort();
   audio.pause();
   audio.removeAttribute('src');
@@ -51,10 +59,12 @@ function stopImportPlayer() {
 }
 
 export function syncImportPlayer(job) {
-  if (!active || active.id !== job.jobId || importPlayLabel(job)) return;
-  const { account, playing, audio, offset } = active;
+  const session = sessions.get(job.jobId);
+  if (!session || importPlayLabel(job)) return;
+  const { account, audio, offset } = session;
+  const playing = active === session && session.playing;
   const elapsed = offset + audio.currentTime;
-  stopImportPlayer();
+  stopImportPlayer(session);
   if (job.status === 'complete' && job.result?.book && account === getCurrentUserId()) {
     controls.finish(job.result.book, elapsed, playing);
   }
@@ -108,13 +118,18 @@ async function play(session) {
 export function toggleImportPlayer(job) {
   if (!importPlayLabel(job)) return;
   if (active?.id === job.jobId && active.playing) return pause(active);
-  if (active?.id !== job.jobId) {
-    stopImportPlayer();
+  if (active && active.id !== job.jobId) {
+    pause(active);
+    active.audio.remove();
+    active = null;
+  }
+  if (!active) active = sessions.get(job.jobId);
+  if (!active) {
     const audio = document.createElement('audio');
     audio.hidden = true;
-    document.body.append(audio);
     const session = active = { audio, id: job.jobId, account: getCurrentUserId(),
       abort: new AbortController(), index: 0, offset: 0 };
+    sessions.set(session.id, session);
     audio.addEventListener('ended', () => play(session));
     audio.addEventListener('pause', () => {
       if (active === session && audio.paused && !audio.ended && !session.loading) pause(session);
@@ -128,6 +143,7 @@ export function toggleImportPlayer(job) {
     });
     audio.load();
   }
+  if (!active.audio.isConnected) document.body.append(active.audio);
   controls.begin(active.audio);
   active.playing = true;
   if (active.url) controls.change(active.id);

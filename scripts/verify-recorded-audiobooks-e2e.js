@@ -625,7 +625,7 @@ async function main() {
     assert.doesNotMatch(log, forbidden);
     assert.deepEqual((await trace()).split('\n').filter(line => /UNEXPECTED|LEAK/.test(line)), []);
     console.log('PASS independent deletion, member access, no token or signed URL in logs');
-    console.log(process.argv.includes('--browser') ? '38 passed, 0 failed' : '22 passed, 0 failed');
+    console.log(process.argv.includes('--browser') ? '39 passed, 0 failed' : '22 passed, 0 failed');
   } catch (error) {
     if (!forbidden.test(log)) console.error(log.slice(-1600));
     throw error;
