@@ -229,6 +229,8 @@ export default {
   "Audiobook available": "有录制版",
   "Recommended": "推荐",
   "Possible match": "可能匹配",
+  "Searching for audiobooks…": "正在查找有声书…",
+  "Searching for more audiobooks…": "正在查找更多有声书…",
   "Checking for recorded audiobooks…": "正在查找录制版有声书…",
   "Other recordings": "其他录音",
   "Add saves a shared library copy. Catalog results also go to your TorBox account.": "添加后会在共享书库中保存副本。从目录选择的录音也会添加到 TorBox 账号。",
