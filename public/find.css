@@ -471,6 +471,15 @@
 
 /* Loading: calm placeholder rows with a words status; shimmer only when the
    person has not asked for reduced motion. */
+#search-view .recording-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-3) 0;
+  color: var(--text);
+  font-size: var(--text-subhead);
+}
+#search-view .recording-loading .source-spinner { color: var(--accent-text); }
 #search-view .search-loading-note {
   margin: var(--space-3) 0 0;
   color: var(--text-secondary);

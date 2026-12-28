@@ -86,9 +86,24 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
       await (await close.isVisible() ? close : page.locator('#search-filter-toggle')).click();
     };
     await mode('browser-tail');
+    const audioGate = Promise.withResolvers();
+    await page.route('**/api/audiobooks/search', async route => {
+      await audioGate.promise;
+      await route.continue();
+    }, { times: 1 });
     await submit('Ayn Rand');
     const recordings = page.locator('#audiobook-results');
     const ebooks = page.locator('#search-results');
+    const loading = recordings.locator('.recording-loading');
+    try {
+      await ebooks.locator('.result-card').first().waitFor();
+      await loading.locator('.source-spinner').waitFor();
+      assert.equal(await loading.innerText(), 'Searching for audiobooks…');
+      assert((await loading.boundingBox()).y < (await ebooks.boundingBox()).y);
+      await shot('audiobooks-loading');
+    } finally {
+      audioGate.resolve();
+    }
     await recordings.getByText('Atlas Shrugged', { exact: true }).first().waitFor();
     const anthem = recordings.getByRole('button', { name: 'Request Anthem audiobook', exact: true });
     await anthem.waitFor();
@@ -108,7 +123,7 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     const atlas = recordings.locator('.recording-result').filter({ hasText: 'Atlas Shrugged' });
     await atlas.locator('.edition-disclosure summary').click();
     assert(await atlas.locator('[data-edition-choice]').isVisible());
-    await recordings.getByText('Checking for recorded audiobooks…').waitFor();
+    assert.equal(await loading.innerText(), 'Searching for more audiobooks…');
     assert(await recordings.getByRole('button', { name: 'Add Atlas Shrugged audiobook', exact: true }).isEnabled());
     assert(await anthem.isEnabled());
     await anthem.focus();
@@ -116,7 +131,7 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     // Counts for the first batch must appear even with one catalog entry blocked.
     await recordings.locator('.recording-result').filter({ hasText: 'Anthem' }).getByText('6 seeders').waitFor();
     await releaseDetail();
-    await recordings.getByText('Checking for recorded audiobooks…').waitFor({ state: 'hidden' });
+    await loading.waitFor({ state: 'hidden' });
     const noDeadEnds = async () => {
       assert.equal(await recordings.locator('.recording-unavailable').count(), 0);
       assert.doesNotMatch(await recordings.textContent(), /Availability unknown|Unavailable recordings|Not cached on TorBox/);
@@ -226,7 +241,7 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await recordings.getByText('No recordings meet this minimum.').waitFor();
     await mode('');
     await submit('Ayn Rand');
-    await recordings.getByText('Checking for recorded audiobooks…').waitFor({ state: 'hidden' });
+    await loading.waitFor({ state: 'hidden' });
     await atlas.waitFor();
     assert.equal(await titles.count(), 2, 'ready recordings always stay visible');
     await recordings.getByRole('button', { name: 'Show all recordings' }).click();

@@ -1752,7 +1752,7 @@ function renderFormat() {
     button.classList.toggle('active', selected);
     button.setAttribute('aria-pressed', String(selected));
   });
-  searchBtn.textContent = searchFormat === 'audiobook' ? 'Search audiobooks' : 'Search sources';
+  searchBtn.textContent = searchFormat === 'audiobook' ? 'Search audiobooks' : 'Search';
   updateFilterSummary();
 }
 

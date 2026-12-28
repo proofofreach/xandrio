@@ -375,7 +375,15 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       if (!picker && searchView.canSearchEbooks()) container.append(button('Search ebooks', searchView.searchEbooks));
     }
     if (state.pending) {
-      container.append(text('p', 'Checking for recorded audiobooks…', 'recording-hint'));
+      if (picker) {
+        container.append(text('p', 'Checking for recorded audiobooks…', 'recording-hint'));
+      } else {
+        const status = text('p', items.length ? 'Searching for more audiobooks…' : 'Searching for audiobooks…', 'recording-loading');
+        const spinner = text('span', '', 'source-spinner');
+        spinner.setAttribute('aria-hidden', 'true');
+        status.prepend(spinner);
+        container.prepend(status);
+      }
       return;
     }
     if (hidden) container.append(button('Show all recordings', searchView.clearMinimum));

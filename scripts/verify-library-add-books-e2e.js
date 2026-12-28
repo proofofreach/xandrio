@@ -279,7 +279,7 @@ async function verifyAddBooks(browser, origin, viewport) {
     await openSearchTab(page);
     assert.equal(await page.locator('.search-header h2').textContent(), 'Add books');
     await page.getByRole('searchbox', { name: 'Title or author to add' }).waitFor();
-    await page.getByRole('button', { name: 'Search sources' }).waitFor();
+    await page.getByRole('button', { name: 'Search', exact: true }).waitFor();
     await page.getByRole('button', { name: /^Language and sources/ }).waitFor();
     assert.equal(await page.getByRole('button', { name: /^Upload a file/ }).isVisible(), true);
   });
@@ -415,7 +415,7 @@ async function verifyChinese(browser, origin, viewport) {
     await online(page).click();
     await page.locator('.result-card[data-work-id="shared"]').waitFor();
     assert.equal(await page.locator('.search-header h2').textContent(), '添加图书');
-    assert.equal(await page.locator('#search-btn').textContent(), '搜索来源');
+    assert.equal(await page.locator('#search-btn').textContent(), '搜索');
     assert.equal(await page.locator('#search-input').getAttribute('placeholder'), '要添加的书名或作者');
     assert.equal(await page.locator('[data-work-id="shared"] [data-result-holding]').textContent(), '共享书库中');
     assert.equal(await page.locator('[data-work-id="owned"] [data-result-holding]').textContent(), '已在我的书架');
