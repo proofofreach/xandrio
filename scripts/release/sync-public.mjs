@@ -31,6 +31,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { stagePublicSnapshot } from './public-snapshot.mjs';
+import { assertPublicIdentities, assertPublicMerge, publicGitEnv, PUBLIC_EMAIL, redactAddresses } from './public-identity.mjs';
 import { openPullRequestUrl, withGitHubRetry } from './github-retry.mjs';
 import {
   assertRevisionChecked, driftedPaths, mergeCheckedRelease, publishedRevision, PUBLIC_EXCLUDED_PATHS
@@ -56,6 +57,10 @@ const PUBLIC_REPO = 'ProofOfReach/xandrio';
 const GH_ATTEMPTS = Number(process.env.XANDRIO_GH_ATTEMPTS || 6);
 
 const git = (...a) => execFileSync('git', a, { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
+// Cherry-picks preserve the private author, even when user.email is safe.
+function publicCommit(...args) {
+  execFileSync('git', ['commit', ...args], { cwd: REPO_ROOT, env: publicGitEnv() });
+}
 const ghOnce = (...a) => execFileSync('gh', a, { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
 const retryOptions = () => ({ attempts: GH_ATTEMPTS, sleep, log: message => console.log(message) });
 const gh = (...a) => withGitHubRetry(() => ghOnce(...a), retryOptions());
@@ -125,7 +130,7 @@ export function scrubMessage(message) {
   const lines = String(message).split('\n').filter(line =>
     !ATTRIBUTION_TRAILER.test(line.trim()) && !ATTRIBUTION_CONTENT.test(line));
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  const scrubbed = lines.join('\n').trim();
+  const scrubbed = redactAddresses(lines.join('\n').trim());
   return scrubbed ? `${scrubbed}\n` : 'sync: publish development changes\n';
 }
 
@@ -251,6 +256,9 @@ for (const sha of afterCheckpoint) {
   if (published.has(sha.toLowerCase())) recoveredCheckpoint = sha;
 }
 if (recoveredCheckpoint !== baseLimit) {
+  // A retry may first observe the server's merge here, before --finish.
+  const revision = publishedRevision({ git, source: recoveredCheckpoint, ref: `${REMOTE}/${TARGET}` });
+  assertPublicMerge(git, revision);
   if (!DRY_RUN) persistCheckpoint(recoveredCheckpoint);
   baseLimit = recoveredCheckpoint;
   console.log(`Recovered public-sync-base at ${git('rev-parse', '--short', baseLimit)}.`);
@@ -282,6 +290,7 @@ if (!pending.length) {
   if (!DRY_RUN && STEPS[0] === '--finish') {
     try {
       const revision = publishedRevision({ git, source: baseLimit, ref: `${REMOTE}/${TARGET}` });
+      assertPublicMerge(git, revision);
       assertRevisionChecked({
         revision,
         pullRequests: JSON.parse(gh('api', `repos/${PUBLIC_REPO}/commits/${revision}/pulls`)),
@@ -296,7 +305,7 @@ if (!pending.length) {
   process.exit(0);
 }
 console.log(`Syncing ${pending.length} commit(s) from ${source} to ${REMOTE}/${TARGET}:`);
-for (const sha of pending) console.log(`  ${git('log', '-1', '--format=%h %s', sha)}`);
+for (const sha of pending) console.log(`  ${scrubMessage(git('log', '-1', '--format=%h %s', sha)).trim()}`);
 if (DRY_RUN) process.exit(0);
 
 const sourceSha = git('rev-parse', source);
@@ -313,6 +322,7 @@ function reusableRelease() {
   } catch {
     return null;
   }
+  assertPublicIdentities(git, `${REMOTE}/${TARGET}..${release.head}`);
   return release;
 }
 
@@ -337,7 +347,7 @@ function openRelease() {
     const containsMerge = Boolean(git('rev-list', '--merges', `${baseLimit}..${source}`));
     if (containsMerge) {
       stagePublicSnapshot({ repository: REPO_ROOT, base: baseLimit, source, excludedPaths: [...PUBLIC_EXCLUDED_PATHS] });
-      git('commit', '--allow-empty', '-m', publicationMessage('Sync merged development changes', git('rev-parse', source)));
+      publicCommit('--allow-empty', '-m', publicationMessage('Sync merged development changes', git('rev-parse', source)));
     } else {
       for (const sha of pending) {
         try {
@@ -354,12 +364,13 @@ function openRelease() {
             throw new Error(`cherry-pick of ${sha.slice(0, 7)} conflicts with ${REMOTE}/${TARGET}; resolve manually (${err.message})`);
           }
         }
-        git('commit', '--amend', '--no-edit', '-m',
+        publicCommit('--amend', '--reset-author', '--allow-empty', '--no-edit', '-m',
           publicationMessage(git('log', '-1', '--format=%B', sha), sha));
       }
     }
 
     assertSameTree(branch, sourceSha);
+    assertPublicIdentities(git, `${REMOTE}/${TARGET}..${branch}`);
 
     // Secret-scan exactly what will be pushed: a single-branch clone whose
     // history is the public lineage plus the new commits.
@@ -375,7 +386,7 @@ function openRelease() {
       rmSync(scanDir, { recursive: true, force: true });
     }
 
-    const subject = git('log', '-1', '--format=%s', pending[pending.length - 1]);
+    const subject = scrubMessage(git('log', '-1', '--format=%s', pending[pending.length - 1])).trim();
     const body = ['Automated sync from the development branch.', '', 'Commits:',
       ...pending.map(sha => `- ${scrubMessage(git('log', '-1', '--format=%s', sha)).trim()}`)].join('\n');
 
@@ -403,18 +414,20 @@ function openRelease() {
 function finishRelease() {
   const release = readRelease();
   if (release?.source !== sourceSha) fail(`no open release for ${sourceSha.slice(0, 7)}; run --open first`);
+  assertPublicIdentities(git, `${REMOTE}/${TARGET}..${release.head}`);
   console.log(`Waiting for the public checks and the protected merge: ${release.prUrl}`);
   const merged = mergeCheckedRelease({
     release,
     view: () => viewPullRequest(release.prUrl),
     unresolvedThreads: () => countUnresolvedThreads(release.prUrl),
     requestMerge: () => ghOnce('pr', 'merge', '--repo', PUBLIC_REPO, '--auto', '--merge',
-      '--match-head-commit', release.head, release.prUrl),
+      '--match-head-commit', release.head, '--author-email', PUBLIC_EMAIL, release.prUrl),
     abandon: abandonRelease,
     sleep
   });
   gitRemote('fetch', REMOTE, TARGET);
   assertSameTree(merged, release.source);
+  assertPublicMerge(git, merged);
   persistCheckpoint(release.source);
   rmSync(RELEASE_FILE, { force: true });
   console.log(`Public release merged at ${merged}; public-sync-base advanced to ${release.source.slice(0, 7)}.`);
