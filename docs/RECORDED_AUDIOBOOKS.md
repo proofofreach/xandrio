@@ -29,7 +29,9 @@ Search and import require an admin. Everyone with library access can play an imp
 
 Xandrio recommends strong title and author matches with no known language conflict. A title-only result can appear as **Possible match**. Incomplete or misleading metadata can hide a recording or identify it incorrectly. The app cannot verify the speaker or whether every word is present. Check the release before adding it. If no recording is available, the ebook and its chosen TTS voice continue to work.
 
-**Search never starts a download.** You can choose **Add** or **Request** while the other sources keep searching. Repeating a successful search within 90 seconds can reuse the results. An exact title from a recent author search can appear while the full title search runs. **Search again** checks the sources afresh.
+**Search never starts a download.** A matching recording already in the library can show **Open** as soon as you submit. You can choose **Add** or **Request** while the other sources keep searching. Requests still need confirmation.
+
+For up to 90 seconds, submitting the same search or narrowing it to a title can bring back checked matches immediately, even if another source was slow. When a search found only requestable books, Xandrio rechecks TorBox using the same listings in case one is ready now. **Search again** checks the sources afresh.
 
 ## Listen during import
 
@@ -92,6 +94,8 @@ The key and selected manifest URLs are stored in plaintext in `DATA_DIR/audioboo
 Turn off automatic checks to search manually, select **My TorBox downloads only** to drop the catalogs, or choose **Disconnect** to remove the local connection. Disabling unverified sources blocks both lookups and imports while retaining the saved connection. Existing recordings stay playable without a provider. Delete either edition from the library independently. See [Privacy and data flow](PRIVACY.md) for outbound data.
 
 ## Verify locally
+
+Run `RECORDINGS_RTT_MS=80 npm run benchmark:recordings:results` to measure five runs in a phone viewport. Add `RECORDINGS_BROWSER=webkit` for WebKit. The benchmark uses a local speech sample for a saved recording and simulated sources for new searches, repeats, an author-to-title search and a series-to-volume search. It measures milliseconds from Enter to the first visible enabled action, loaded cover (when available) and end of the search. The optional delay applies only to the submitted search request. No live accounts or downloads are involved.
 
 `npm run benchmark:recordings:play` measures the time from clicking **Add** to the browser's first unmuted `playing` event. It clicks **Play** as soon as it appears and checks that audio time advances. It also measures when the book joins the library and verifies the position after the player takes over. The samples use local speech to make a one-hour chaptered M4B with a trailing index, twelve five-minute MP3s and a single MP3 of about three hours. The simulated TorBox files are ready when the run starts. Each connection delivers up to 2 MiB/s. The measurement excludes any wait for TorBox to acquire a recording.
 

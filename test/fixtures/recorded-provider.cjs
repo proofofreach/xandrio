@@ -134,7 +134,8 @@ async function reply(url, { headers, method, body, signal }) {
   const route = preset ? '/private' + url.pathname : url.pathname.replace('/v1/api/', '');
   const auth = new Headers(headers).get('authorization');
   trace(`${method} ${url.hostname} ${route}`);
-  if (mode.startsWith('timed-')) {
+  if (mode === 'reader-held' || mode === 'request-held') await held(mode, signal);
+  if (mode.startsWith('timed-') || mode === 'reader-timed') {
     const ms = route === 'downloads/search' ? 310 : route.includes('/catalog/') ? 100 :
       route.includes('/stream/') ? mode === 'timed-tail' && route.endsWith('author%3A7.json') ? 4800 : 70 :
       route === 'torrents/checkcached' ? 250 : url.hostname === 'jackets.example' ? 45 : 0;
@@ -232,6 +233,10 @@ async function reply(url, { headers, method, body, signal }) {
         return Response.json({ metas: !preset || !/Harry%20Potter/i.test(route) ? [] :
           mode === 'reader-zip' ? metas.slice(1) : metas });
       }
+      if (route.includes('Big%20Sur')) {
+        return Response.json({ metas: [{ id: listingId(selectedPage), name: 'Big Sur - Jack Kerouac',
+          poster: 'https://jackets.example/atlas.png?signature=topsecret' }] });
+      }
       if (route.includes('Jack%20Kerouac')) {
         const names = route.includes('&skip=9') ? [0, 9, -1] : Array.from({ length: 9 }, (_, i) => i);
         if (mode === 'request-page-down' && route.includes('&skip=')) return new Response('private body', { status: 503 });
@@ -287,6 +292,12 @@ async function reply(url, { headers, method, body, signal }) {
       })) });
     }
     if (route.startsWith('/private/stream/audiobook/')) {
+      if (mode === 'refine-mid-search' && route.endsWith('/road-4.json')) await held(mode, signal);
+      if (mode === 'request-staggered') {
+        if (route.endsWith('/road-1.json')) await held('first-checked', signal);
+        if (route.includes('abb%3A')) await held('second-checked', signal);
+        if (route.endsWith('/road-4.json')) await held(mode, signal);
+      }
       if (route.endsWith('/reader-title.json')) {
         if (mode === 'reader-blip' && !fs.existsSync(path.join(dir, 'reader-retried'))) {
           fs.writeFileSync(path.join(dir, 'reader-retried'), '');
@@ -380,7 +391,7 @@ async function reply(url, { headers, method, body, signal }) {
         return json(mode === 'series-account' && ['Quiet City', 'quiet city mystery of silver moon'].includes(query)
           ? [{ ...series(), download_type: 'torrent' }] : []);
       }
-      if (query === 'Ayn Rand' || query === 'Jack Kerouac') return json([]);
+      if (query === 'Ayn Rand' || query === 'Jack Kerouac' || query === 'Big Sur') return json([]);
       if (mode === 'web') return json([{ download_type: 'webdl', id: 44 }]);
       if (mode === 'account-match') {
         return json([{ ...single(), name: 'Mira Reed - The Quiet City (Unabridged).m4b', download_type: 'torrent' }]);
@@ -399,6 +410,10 @@ async function reply(url, { headers, method, body, signal }) {
     if (route === 'webdl/myitem') return json({ ...single(), id: 44, hash: null });
     if (route === 'torrents/checkcached' && method === 'POST') {
       const hashes = JSON.parse(body).hashes;
+      if (mode === 'request-staggered') {
+        const batch = hashes.includes(requestHash(1)) ? 'second' : 'first';
+        fs.writeFileSync(path.join(dir, 'release-' + batch + '-checked'), '');
+      }
       if (url.searchParams.get('list_files') !== 'true' || hashes.length !== new Set(hashes).size) throw new Error('Invalid batch');
       if (mode.startsWith('reader-')) {
         const allowed = [hash, atlas, miss, fountainhead, ...[7, 12, 18, 20].map(requestHash)];
@@ -411,6 +426,10 @@ async function reply(url, { headers, method, body, signal }) {
         ].filter(item => hashes.includes(item.hash)));
       }
       if (mode === 'cache-down') return new Response('private body', { status: 503 });
+      if (mode === 'request-now-ready' && hashes.includes(requestHash(3))) {
+        return json([{ hash: requestHash(3), name: 'Big Sur - Jack Kerouac',
+          files: [{ id: 1, size: size('voice.m4b'), name: 'Big Sur.m4b' }] }]);
+      }
       if (mode === 'cache-blip' && !fs.existsSync(path.join(dir, 'retried'))) {
         fs.writeFileSync(path.join(dir, 'retried'), '');
         return new Response('private body', { status: 502 });

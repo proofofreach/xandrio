@@ -7,7 +7,7 @@ const tls = require('tls');
 const { mkdtempSync, rmSync } = require('fs');
 const { Readable } = require('stream');
 const { Agent: UndiciAgent } = require('undici');
-const { requestRemote, pinnedUndiciFetch, readBoundedBuffer } = require('../lib/remote-fetch');
+const { requestRemote, pinnedUndiciFetch, readBoundedBuffer, createPinnedPool } = require('../lib/remote-fetch');
 
 let passed = 0;
 let failed = 0;
@@ -71,6 +71,36 @@ function responseStream(body) {
     }
     await new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(dispatcherClosed, true);
+  });
+
+  await test('catalog reuse keeps DNS validation per request and isolates origins and approved addresses', async () => {
+    const pool = createPinnedPool(2);
+    const closed = [], sent = [];
+    let lookups = 0;
+    async function read(origin, address) {
+      const remote = await requestRemote(origin, {
+        pool,
+        lookupImpl: async () => { lookups++; return [{ address, family: 4 }]; },
+        dispatcherFactory: options => ({ options, close() { closed.push(this); } }),
+        directFetchImpl: async (_, { dispatcher }) => { sent.push(dispatcher); return new Response('ok'); }
+      });
+      try { assert.strictEqual(await remote.response.text(), 'ok'); } finally { remote.close(); }
+    }
+    try {
+      await read('https://catalog.example/one', '93.184.216.34');
+      await read('https://catalog.example/two', '93.184.216.34');
+      assert.strictEqual(sent[0], sent[1]);
+      assert.deepStrictEqual(closed, []);
+      await assert.rejects(read('https://catalog.example/three', '127.0.0.1'), /public addresses/);
+      await read('https://catalog.example/three', '93.184.216.35');
+      await read('https://books.example/three', '93.184.216.35');
+      assert.strictEqual(lookups, 5);
+      assert.strictEqual(new Set(sent).size, 3);
+      assert.deepStrictEqual(closed, [sent[0]]);
+    } finally {
+      pool.close();
+    }
+    assert.deepStrictEqual(closed, [sent[0], sent[2], sent[3]]);
   });
 
   await test('proxy transport sends the hostname authority while preserving TLS identity', async () => {

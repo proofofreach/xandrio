@@ -15,7 +15,7 @@ import { initPronunciationRepair } from './js/features/pronunciations.js';
 import { initQueueStatus } from './js/features/queue-status.js';
 import { loadClientSettings, getSkipInterval, isSmartRewindEnabled, isRollingOfflineEnabled, isPauseKeepAwakeEnabled } from './js/client-settings.js';
 import { initSystemLanguage } from './js/system-language.js';
-import { initLibrary, loadLibrary, focusLibrarySearch, libraryHoldings, saveToShelf, cacheBookMeta, getRecentInProgress, getLibraryBook, listeningPlaceFor, bookDownloadAction, runBookDownloadAction } from './js/views/library.js';
+import { initLibrary, loadLibrary, focusLibrarySearch, libraryHoldings, saveToShelf, cacheBookMeta, getRecentInProgress, getLibraryBook, getLibraryRecordings, listeningPlaceFor, bookDownloadAction, runBookDownloadAction } from './js/views/library.js';
 import { initShell, openUploadSection } from './js/ui/shell.js';
 import { initSearch, searchOnline } from './js/views/search.js';
 import { initImportActivity, dismissImportedBook, completedRecordingId } from './js/features/import-activity.js';
@@ -1421,7 +1421,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   initListeningQueue({ openBook: resumeBook });
   const audiobooks = initAudiobooks({
-    getCurrentBook: () => currentBook, getLibraryBook, hasOfflineBookData, openBook, updateNarration: updatePlayerVoiceStatus
+    getCurrentBook: () => currentBook, getLibraryBook, getLibraryRecordings, hasOfflineBookData, openBook, updateNarration: updatePlayerVoiceStatus
   });
   initSearch({ openBook, navigateTo, libraryHoldings, saveToShelf, audiobooks });
   initSleepTimer({

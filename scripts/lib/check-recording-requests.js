@@ -31,7 +31,7 @@ module.exports = async function checkRequests({ dir, mode, look, json, trace, st
   const warm = await look(query);
   assert.notEqual(warm.requests[0].selection, first.requests[0].selection);
   const repeated = (await trace()).slice(previous.length);
-  assert.doesNotMatch(repeated, /\/stream\/audiobook/);
+  assert.doesNotMatch(repeated, /\/(?:catalog|stream)\/audiobook/, 'a repeat needs no new catalog lookup');
   assert.match(repeated, /checkcached/, 'reuse metadata but recheck for newly ready books');
   assert.equal(previous.slice(offset).match(/\/stream\/audiobook/g)?.length, 10);
   await json(add, 'POST', { selection: choice.selection, confirmSet: true }, 409);

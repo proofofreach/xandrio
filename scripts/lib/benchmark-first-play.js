@@ -64,15 +64,22 @@ async function measure({ browser, dir, origin, headers, json, mode, trace, until
     await page.locator('#search-filter-close').click();
     await page.locator('#search-input').fill(book.title);
     await page.locator('#search-input').press('Enter');
-    const action = page.locator('#audiobook-results .result-card-action').first();
+    // Select the exact transfer under test even if the library contains
+    // a different recording with this title and an immediate Open button.
+    const row = page.locator('#audiobook-results .recording-result').filter({
+      has: page.locator('.result-card-edition-meta').filter({ hasText: book.mode === 'listen-parts' ? '12 × MP3'
+        : book.mode === 'listen-m4b' ? 'M4B' : 'MP3' })
+    });
+    const action = row.locator('.result-card-action');
     await action.waitFor();
+    assert.equal(await row.locator('h3').innerText(), book.title);
     if (hold) {
       const previous = page.locator('[data-import-dismiss]:visible');
       while (await previous.count()) await previous.first().click();
     }
     assert.equal(await action.innerText(), 'Add');
     const baseline = (await trace()).length;
-    await page.evaluate(() => {
+    await row.evaluate(result => {
       const m = window.playTimes = {};
       const now = () => Math.round(performance.now() - m.start);
       document.addEventListener('click', event => {
@@ -112,7 +119,7 @@ async function measure({ browser, dir, origin, headers, json, mode, trace, until
       }, true);
       new MutationObserver(() => {
         if (!m.start) return;
-        const button = document.querySelector('#audiobook-results .result-card-action:enabled');
+        const button = result.querySelector('.result-card-action:enabled');
         if (button && /^(Open|Play|Play now)$/.test(button.textContent)) m.action ??= now();
         if (m.jobId && document.querySelector('[data-import-job="' + m.jobId + '"][data-status="complete"]')) m.completed ??= now();
       }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'data-status'] });
@@ -348,7 +355,9 @@ async function switchRecordings({ browser, dir, origin, headers, json, mode, unt
     await mode(book.mode + suffix);
     const { results } = await json('/api/audiobooks/search', 'POST', { query: book.title }, 200,
       { ...headers, 'Cache-Control': 'no-cache' });
-    const { jobId } = await json('/api/audiobooks/import', 'POST', { selection: results[0].selection }, 202);
+    const matches = results.filter(row => row.title === book.title && row.selection);
+    assert.equal(matches.length, 1);
+    const { jobId } = await json('/api/audiobooks/import', 'POST', { selection: matches[0].selection }, 202);
     const status = () => json('/api/download/' + jobId + '/status');
     await until(async () => (await status()).canPlay, 'concurrent import ' + book.title);
     return { jobId, status };
