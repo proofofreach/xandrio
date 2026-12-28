@@ -1,8 +1,12 @@
 import { API_BASE, apiSend, apiGet, getCurrentUserId, syncHeaders } from '../api.js';
 import { readJSON, writeJSON } from '../util/storage.js';
+import { showToast } from '../ui/toast.js';
 import { initImportPlayer, importPlayLabel, importPlaybackStatus, syncImportPlayer, toggleImportPlayer } from './import-player.js';
 
 const jobs = new Map();
+export function completedRecordingId(jobId) {
+  return jobs.get(jobId)?.result?.bookId;
+}
 const dismissalTimers = new Map();
 const recordingStreams = new Map();
 const REQUEST_TIMEOUT_MS = 15000;
@@ -201,8 +205,18 @@ export function initImportActivity(deps) {
     for (const controller of recordingStreams.values()) controller.abort();
   });
   initImportPlayer({
+    audio: deps.audio,
     begin: deps.prepareRecording,
     finish: deps.continueRecording,
+    stop: deps.stopRecording,
+    progress: deps.recordingProgress,
+    playback: deps.recordingPlayback,
+    async recheck(id, signal) {
+      const account = getCurrentUserId();
+      const job = await apiGet('/api/download/' + encodeURIComponent(id) + '/status',
+        { signal, timeoutMs: 2500, cache: 'no-store' });
+      if (!signal.aborted && getCurrentUserId() === account && job.jobId === id) merge(job);
+    },
     change(id) {
       const job = jobs.get(id);
       if (!job) return;
@@ -214,6 +228,7 @@ export function initImportActivity(deps) {
       const job = jobs.get(id);
       if (!job) return;
       job.playError = 'Playback stopped. Try Play again or wait for the import to finish.';
+      showToast(job.playError, 'error');
       render(job);
       void refresh();
     }

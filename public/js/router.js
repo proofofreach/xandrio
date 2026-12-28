@@ -162,8 +162,14 @@ export function navigateTo(view, param = null, { replace = false } = {}) {
 // (library tap, post-download, post-upload). This keeps the address bar and
 // history in sync without re-triggering the router for a book that is already
 // being opened.
-export function syncPlayerHash(bookId, { replace = false } = {}) {
+export function syncPlayerHash(bookId, { replace = false, replaceSheet = false } = {}) {
   const hash = `#/player/${encodeURIComponent(bookId)}`;
+  // Play from the narrator picker must keep its user gesture. Consume that
+  // sheet in place so an asynchronous history.back() cannot undo the tap.
+  if (replaceSheet && window.history.state?.xandrioSheet && sheetStack.length) {
+    sheetStack.pop()();
+    replace = true;
+  }
   if (window.location.hash === hash) {
     lastRenderedKey = `player:${bookId}`;
     return;

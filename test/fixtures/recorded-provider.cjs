@@ -304,7 +304,8 @@ async function reply(url, { headers, method, body, signal }) {
           });
           return json([{ ...download(42, 'The Complete Harry Potter - J. K. Rowling', files), download_type: 'torrent' }]);
         }
-        return json(mode === 'series-account' && query === 'Quiet City' ? [{ ...series(), download_type: 'torrent' }] : []);
+        return json(mode === 'series-account' && ['Quiet City', 'quiet city mystery of silver moon'].includes(query)
+          ? [{ ...series(), download_type: 'torrent' }] : []);
       }
       if (query === 'Ayn Rand' || query === 'Jack Kerouac') return json([]);
       if (mode === 'web') return json([{ download_type: 'webdl', id: 44 }]);

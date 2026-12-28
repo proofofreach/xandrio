@@ -179,7 +179,8 @@ export function syncPlaybackProgressScope() {
     button.classList.toggle('active', active);
   });
   const slider = document.getElementById('progress-slider');
-  slider?.setAttribute('aria-label', playbackProgressScope === 'book' ? 'Book progress' : 'Chapter progress');
+  slider?.setAttribute('aria-label', deps.getCurrentBook?.()?.importing ? 'Available audio' :
+    playbackProgressScope === 'book' ? 'Book progress' : 'Chapter progress');
   document.getElementById('chapter-progress-total')?.setAttribute(
     'aria-label',
     `Toggle ${playbackProgressScope === 'book' ? 'book' : 'chapter'} time display`
@@ -237,7 +238,7 @@ export function paintChapterTimes(data) {
     total,
     remaining: total - current,
     percent: data.progressPercent,
-    context: chapterProgressContext(deps.getChapters(), deps.getCurrentChapter())
+    context: deps.getCurrentBook?.()?.importing ? 'Available audio' : chapterProgressContext(deps.getChapters(), deps.getCurrentChapter())
   });
 }
 
@@ -1539,7 +1540,7 @@ export function syncMiniPlayerInfo() {
   if (!deps.getCurrentBook()) return;
   const titleEl = document.getElementById('mini-player-title');
   const coverEl = document.getElementById('mini-player-cover');
-  if (titleEl) titleEl.textContent = deps.getCurrentBook().title + (deps.getCurrentBook().sourceFormat === 'Audiobook' ? ' · Audiobook' : '');
+  if (titleEl) titleEl.textContent = deps.getCurrentBook().title + (!deps.getCurrentBook().importing && deps.getCurrentBook().sourceFormat === 'Audiobook' ? ' · Audiobook' : '');
   syncMiniPlayerTimeLeft();
   if (coverEl) {
     coverEl.src = libraryCoverSrc(deps.getCurrentBook()) || coverPlaceholderSrc(deps.getCurrentBook().title);
@@ -1574,7 +1575,8 @@ export function syncMiniPlayerTimeLeft({ force = false } = {}) {
   const failure = status && isPlayerFailureState(status.state) && String(status.bookId) === String(book.id)
     ? playerStatusShortLabel(status)
     : '';
-  const line = failure ? [failure, context].filter(Boolean).join(' · ') : [context, timeLeft].filter(Boolean).join(' · ');
+  const line = book.importing ? 'Adding audiobook' :
+    failure ? [failure, context].filter(Boolean).join(' · ') : [context, timeLeft].filter(Boolean).join(' · ');
   if (chapterEl && line !== lastMiniLine) {
     chapterEl.textContent = line;
     chapterEl.classList.toggle('is-failed', Boolean(failure));

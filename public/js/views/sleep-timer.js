@@ -34,7 +34,10 @@ export function checkAutomaticSleepTimer(now = new Date()) {
   const windowKey = autoSleepWindowKey(autoSleepSchedule, now);
   if (!windowKey || sleepTimerMode || !deps.getCurrentBook?.() || !deps.getChunkPlayer?.()?.isPlaying) return;
   if (autoSleepSkipKey === windowKey || readText(AUTO_SLEEP_SKIP_KEY, '') === windowKey) return;
-  if (autoSleepSchedule.mode === 'chapter') setSleepTimerToChapterEnd();
+  if (autoSleepSchedule.mode === 'chapter') {
+    // Opening audio has no chapter boundary. The saved book checks again.
+    if (!deps.getCurrentBook().importing) setSleepTimerToChapterEnd();
+  }
   else {
     setSleepTimer(autoSleepSchedule.minutes);
     showToast(`Automatic sleep timer · ${autoSleepSchedule.minutes} minutes`);

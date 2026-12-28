@@ -1,6 +1,6 @@
 # Recorded audiobooks
 
-Search **Add books** once for a title or author. With TorBox connected, admins see ready audiobooks first, followed by recordings they can request. A matching ebook appears under **Ebook version**. Open **Language and sources** to narrow the format or tap **All sources** to include every enabled ebook source and your configured audiobook sources for this search.
+Search **Add books** once for a title or author. With TorBox connected, admins see direct matches first. Among those matches, ready recordings come before ones you can request. Search a series name for all volumes. A shortened title brings the matching volume to the top, followed by **Related audiobooks**. A full title can narrow a set to that book. When only related audiobooks turn up, Xandrio says **No direct match**. A matching ebook normally appears under **Ebook version**. For a series, the **Ebooks** section follows the whole run of recordings. Open **Language and sources** to narrow the format or tap **All sources** to include every enabled ebook source and your configured audiobook sources for this search.
 
 TorBox searches downloads in your account and checks which catalog results it can deliver from cache. AudioBookBay is the built-in catalog and uses the Stremio add-on protocol. You do not need to run the Stremio app. A different add-on may have a different collection. Supplying the same AudioBookBay manifest a second time does not expand the search.
 
@@ -29,7 +29,9 @@ Xandrio recommends strong title and author matches with no known language confli
 
 ## Listen during import
 
-After you choose **Add** or confirm **Request**, look for **Play** beside the recording or in the import card. Tap it to listen while the rest of the book downloads. **Pause** leaves the import running. When the recording is ready, the player continues at your place. If you paused, Xandrio saves that place and waits for you to resume.
+After you choose **Add** or confirm **Request**, tap **Play** beside the recording or in the import card. The regular player opens while the rest of the book downloads. You can change speed, skip or scrub within the available audio and set a timed stop. **Pause** leaves the import running. Collapse the player to use the mini player or see transfer details.
+
+Keep the tab open to carry your place and any queued bookmarks into the saved book. When the import finishes, chapter controls become available. The player continues at your place without changing screens. If you paused, Xandrio saves that place and waits for you to resume.
 
 Only the admin who started the import can hear it early. TorBox has to finish fetching any uncached recording first. Xandrio reuses the same transfer to check the opening, copies the audio without re-encoding it and checks each subsequent part before playing it. Other listeners get access after the full import succeeds. Cancellation or a failed import stops early playback.
 
@@ -54,8 +56,8 @@ Xandrio asks for aggregate counts using [UDP tracker scrapes](https://www.bittor
 
 - A single identifiable release offers **Request** even if TorBox cannot check its cache. Xandrio skips ambiguous releases, unverified sets and known incompatible files. The size and format may only become known after TorBox finishes.
 - If an availability check fails, **Search again** rechecks recordings and leaves your ebook results in place. After an audiobook-only search with no matches, **Search ebooks** uses the same words and language with your selected ebook sources.
-- Search checks up to ten matching titles per catalog and up to fifty distinct hashes from each. Exact author or title matches get priority. For a full nine-result author page on AudioBookBay, Xandrio also checks the next page within those limits. Searching by a particular title can uncover a release omitted from a broad author search.
-- For a title like *Quiet City and the Sea*, Xandrio also checks the selected sources for *Quiet City*. This uses up to two of the ten catalog slots for complete sets. Only a numbered book matching the full title can appear from that shorter search.
+- The list shows up to 60 ready recordings and tells you when more matched. Search checks up to ten matching titles per catalog and up to fifty distinct hashes from each. Exact author or title matches get priority. For a full nine-result author page on AudioBookBay, Xandrio also checks the next page within those limits. Searching by a particular title can uncover a release omitted from a broad author search.
+- For a title like *Quiet City and the Sea*, Xandrio also checks the selected sources for *Quiet City*. It reserves up to two catalog slots to look inside complete sets or check a standalone edition by subtitle. A set found this way must contain the requested title. The same strict checks for edition identity and file order still apply when you add a book.
 
 ## How imports work
 

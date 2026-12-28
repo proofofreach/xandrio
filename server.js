@@ -2081,6 +2081,7 @@ function importJobSnapshot(job) {
     requestHash: job.requestHash,
     cancellationRequested: job.cancellationRequested,
     ...(job.source === 'torbox' ? { canPlay: Boolean(job.opening && job.status === 'running' && !job.cancellationRequested) } : {}),
+    ...(job.opening && job.status === 'running' ? { recording: job.recording } : {}),
     canCancel: Boolean(job.requestHash && job.status === 'running' && job.step < 7 && !job.cancellationRequested),
     status: job.status,
     step: job.step,

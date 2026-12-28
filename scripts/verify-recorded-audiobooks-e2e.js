@@ -39,6 +39,14 @@ async function checkSeries({ mode, trace, look, finish, json, request, headers, 
   ]);
   assert(results.every(r => r.author === 'Mira Reed' && r.selection && r.source === 'stremio' && r.format === 'M4B'));
   assert.equal(new Set(results.map(r => r.selection)).size, 3);
+  assert(results.every(r => r.directMatch), 'a series search keeps every volume');
+  for (const text of ['Quiet City mystery of silver moon', 'Mystery of the Silver Moon', 'Quiet City and the Mystery of Silver Moon']) {
+    const matches = await look({ query: text }, true);
+    assert.deepEqual(matches.results.map(r => [r.volume, r.directMatch]), [[3, true], [1, false], [2, false]], text);
+  }
+  const near = await look({ query: 'Quiet amber fox' }, true);
+  assert(near.results.length && near.results.every(item => item.directMatch === false), 'only related recordings');
+  assert.doesNotMatch((await trace()).slice(offset), /createtorrent|requestdl/);
   assert.doesNotMatch(JSON.stringify(results), /Set\/|Pt\.? [12]\.m4b/);
   await mode('series-prefix');
   const shortened = await look({ query: 'Quiet City Mystery of Silver Moon' }, true);
@@ -102,6 +110,9 @@ async function checkSeries({ mode, trace, look, finish, json, request, headers, 
   assert.equal(book.title, choice.title);
   assert.deepEqual(chapters.map(ch => ch.title), ['Dawn', 'Evening', 'Night', 'Midnight']);
   await mode('series-account');
+  const short = await look({ query: 'quiet city mystery of silver moon' }, true);
+  assert.deepEqual(short.results.map(r => [r.source, r.volume, r.directMatch]),
+    [['torbox', 3, true], ['torbox', 1, false], ['torbox', 2, false]]);
   const local = (await look(query, true)).results;
   assert.equal(local.length, 3);
   assert(local.every(r => r.source === 'torbox'));
@@ -116,9 +127,11 @@ async function checkSeries({ mode, trace, look, finish, json, request, headers, 
   await mode('series-standalone');
   const standalone = await look({ query: 'Harry Potter Order of Phoenix' }, true);
   assert.deepEqual(standalone.results.map(item => item.title), ['Harry Potter and the Order of the Phoenix']);
+  assert.equal(standalone.results[0].directMatch, true);
   await mode('series-eight');
   const directSet = await look({ query: 'Harry Potter Order of Phoenix' }, true);
   assert.deepEqual(directSet.results.map(item => item.volume), [5, 1, 2, 3, 4, 6, 7, 8]);
+  assert.deepEqual(directSet.results.filter(item => item.directMatch).map(item => item.volume), [5]);
   assert.equal(new Set(directSet.results.map(item => item.selection)).size, 8);
   await mode('series-long');
   const broad = await look({ query: 'Harry Potter' }, true);
@@ -129,6 +142,7 @@ async function checkSeries({ mode, trace, look, finish, json, request, headers, 
     const expected = query === 'Harry Potter and the Order of the Phoenix' ? [5]
       : [5, ...broad.results.map(item => item.volume).filter(volume => volume !== 5)];
     assert.deepEqual(response.results.map(item => item.volume), expected, query);
+    assert.deepEqual(response.results.filter(item => item.directMatch).map(item => item.volume), [5], query);
     assert.equal(response.results[0].recommended, false);
   }
   assert.deepEqual((await look({ query: 'Harry Potter and the Order of the Moon' }, true)).results, []);

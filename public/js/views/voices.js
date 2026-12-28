@@ -941,7 +941,7 @@ async function openVoiceSheet() {
   document.getElementById('player-voice-filter-bar').hidden = recording;
   document.getElementById('player-voice-list').hidden = recording;
   voiceSheet.querySelector('.voice-sheet-header p').hidden = recording;
-  deps.audiobooks?.openPicker(openOtherEdition, closeVoiceSheet);
+  deps.audiobooks?.openPicker(openOtherEdition);
   voiceSheetController?.open();
   if (recording) return;
   voiceSheet.setAttribute('aria-busy', 'true');

@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="shell.css?v=55">
   <link rel="stylesheet" href="sheets.css?v=53">
   <link rel="stylesheet" href="settings.css?v=52">
-  <link rel="stylesheet" href="player.css?v=52">
+  <link rel="stylesheet" href="player.css?v=53">
   <link rel="stylesheet" href="find.css?v=58">
   <script src="/js/ios-focus-zoom.js?v=50" defer></script>
   <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=1">
@@ -1373,6 +1373,10 @@
 
         <!-- Chapter: Previous, the chapter (opens the chapter list), Next. -->
         <div class="pl-chapter" role="group" aria-label="Chapter">
+          <div id="player-import-status" role="status">
+            <span class="pl-chrow-ordinal">Adding audiobook</span>
+            <span class="pl-chrow-name">Available audio</span>
+          </div>
           <button id="prev-chapter-btn" class="pl-chbtn" type="button" aria-label="Previous chapter">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 5h2.2v14H5zM19 6.2v11.6a.8.8 0 0 1-1.24.67L9 12.67a.8.8 0 0 1 0-1.34l8.76-5.8A.8.8 0 0 1 19 6.2z"/></svg>
           </button>
@@ -1870,6 +1874,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=50"></script>
-  <script type="module" src="app.js?v=258"></script>
+  <script type="module" src="app.js?v=259"></script>
 </body>
 </html>

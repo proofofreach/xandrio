@@ -18,8 +18,8 @@ import { initSystemLanguage } from './js/system-language.js';
 import { initLibrary, loadLibrary, focusLibrarySearch, libraryHoldings, saveToShelf, cacheBookMeta, getRecentInProgress, getLibraryBook, listeningPlaceFor, bookDownloadAction, runBookDownloadAction } from './js/views/library.js';
 import { initShell, openUploadSection } from './js/ui/shell.js';
 import { initSearch, searchOnline } from './js/views/search.js';
-import { initImportActivity, dismissImportedBook } from './js/features/import-activity.js';
-import { pauseImportPlayer } from './js/features/import-player.js';
+import { initImportActivity, dismissImportedBook, completedRecordingId } from './js/features/import-activity.js';
+import { releaseImportPlayer } from './js/features/import-player.js';
 import { createWarmStart } from './js/features/warm-start.js';
 import { initSettings } from './js/views/settings.js';
 import { initAudiobooks } from './js/features/audiobooks.js';
@@ -1509,7 +1509,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   // every view and listener above is ready before the initial route renders.
   initRouter({
     showView,
-    openBook,
+    openBook(bookId) {
+      if (!bookId.startsWith('import-player-')) return openBook(bookId);
+      // Back and reload can revisit a temporary address after the source
+      // has been replaced or the tab that owned it has gone away.
+      const id = completedRecordingId(bookId.slice('import-player-'.length));
+      navigateTo(id ? 'player' : 'search', id, { replace: true });
+      return false;
+    },
     openGuide: openBookGuide,
     isBookOpen: (bookId) => currentBook?.id === bookId,
     getRestoredBookId: () => {
@@ -1524,12 +1531,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   initImportActivity({
     openBook,
     loadLibrary,
-    prepareRecording(openingPlayer) {
-      cancelPendingBookOpen();
-      pausePlaybackForUser({ keepAwake: false });
-      // Both play calls follow async work. Authorize both on this tap.
-      grantPlaybackGesture(openingPlayer);
-      grantPlaybackGesture();
+    audio: audioPlayer,
+    prepareRecording,
+    stopRecording,
+    recordingProgress: handleChunkTimeUpdate,
+    recordingPlayback(playing, loading) {
+      playbackPausedByUser = !playing;
+      setPlaybackBuffering(playing && loading);
+      if (playing) {
+        pauseKeepAwake.stop();
+        checkAutomaticSleepTimer();
+      }
+      updatePlaybackUI(playing);
     },
     continueRecording,
     libraryHasBook: async bookId => {
@@ -1588,9 +1601,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     skip: (seconds) => { if (currentBook) skip(seconds); },
     chapter: (direction) => { if (currentBook) changeTrack(direction); },
     speed: (direction) => { if (currentBook) stepPlaybackSpeed(direction); },
-    chapters: () => { if (currentBook) openChapterSheet(); },
-    voices: () => { if (currentBook) document.getElementById('voice-btn')?.click(); },
-    bookmark: () => { if (currentBook) addBookmarkAtCurrentPosition(); },
+    chapters: () => { if (currentBook && !currentBook.importing) openChapterSheet(); },
+    voices: () => { if (currentBook && !currentBook.importing) document.getElementById('voice-btn')?.click(); },
+    bookmark: bookmarkCurrentPlayback,
     search: focusVisibleSearch,
     help: () => openShortcutOverlay(),
   });
@@ -2008,9 +2021,7 @@ function setupEventListeners() {
     jumpToChapter(nextChapter).catch(error => console.error('Chapter selection failed:', error));
   });
   // Bookmark button — bookmarks the current playback position.
-  bookmarkBtn?.addEventListener('click', () => {
-    if (currentBook) addBookmarkAtCurrentPosition();
-  });
+  bookmarkBtn?.addEventListener('click', bookmarkCurrentPlayback);
   rebuildChaptersBtn?.addEventListener('click', async () => {
     if (!currentBook?.id || !currentBook.canRebuildChapters) return;
     const bookId = currentBook.id;
@@ -2030,9 +2041,7 @@ function setupEventListeners() {
 
   // The Speed tool is #speed-sheet-btn and the Sleep tool #timer-btn-inline;
   // their own modules bind them.
-  document.getElementById('utility-bookmark-btn')?.addEventListener('click', () => {
-    if (currentBook) addBookmarkAtCurrentPosition();
-  });
+  document.getElementById('utility-bookmark-btn')?.addEventListener('click', bookmarkCurrentPlayback);
 
   startOverModalController = registerSheet(startOverModal, { bodyClass: '' });
   startOverBtn?.addEventListener('click', openStartOverModal);
@@ -2095,7 +2104,7 @@ function showView(viewName, route = null) {
   }
 
   // A fresh launch returns to the player only when it was left open.
-  saveLastView(getOfflineStorageScopeId(), viewName, currentBook?.id);
+  saveLastView(getOfflineStorageScopeId(), viewName, currentBook?.importing ? null : currentBook?.id);
 
   // Mini player: show on non-player views when a book is loaded
   updateMiniPlayer(viewName);
@@ -2169,6 +2178,7 @@ function renderBookIdentity(book) {
   // Until a book's chapters are loaded the player has no position to show,
   // so its chapter row, scrubber, transport and tools stay hidden (CSS).
   if (playerView) playerView.dataset.book = book && book === currentBook ? 'loaded' : 'none';
+  playerView?.toggleAttribute('data-importing', Boolean(book?.importing));
   const title = book?.title || '';
   const author = book?.author || '';
   bookTitle.textContent = title;
@@ -2186,8 +2196,12 @@ function renderBookIdentity(book) {
     const element = document.getElementById(id);
     if (element) element.textContent = author;
   }
-  document.getElementById('player-about-btn')?.setAttribute('aria-label',
-    `${title}${author ? ` by ${author}` : ''}. About this book`);
+  const about = document.getElementById('player-about-btn');
+  if (about) {
+    about.disabled = Boolean(book?.importing);
+    const identity = `${title}${author ? ` by ${author}` : ''}`;
+    about.setAttribute('aria-label', book?.importing ? identity : identity + '. About this book');
+  }
 
   const cleanDescription = cleanDisplayText(book?.description);
   if (!book) bookDescription.textContent = '';
@@ -2290,7 +2304,7 @@ function renderChapterIdentity() {
 }
 
 async function prioritizeForegroundBook(bookId = currentBook?.id) {
-  if (!bookId || navigator.onLine === false) return false;
+  if (!bookId || (currentBook?.importing && bookId === currentBook.id) || navigator.onLine === false) return false;
   const signaledAt = Date.now();
   const previousSignal = foregroundPrioritySignals.get(bookId) || 0;
   if (signaledAt - previousSignal < FOREGROUND_PRIORITY_TTL_MS) return true;
@@ -2411,30 +2425,97 @@ function grantPlaybackGesture(player = audioPlayer) {
 // can restore what the user was doing if a late open failure strands them.
 let previousSession = null;
 let resumePauseRevision = 0;
+
+// A verified opening uses the same native player, transport, lock screen and
+// mini player as a saved chapter. Leave the library unchanged until success.
+function prepareRecording(player) {
+  cancelPendingBookOpen();
+  openBookToken++;
+  if (player !== chunkPlayer) {
+    if (currentBook && !currentBook.importing) void savePosition();
+    pausePlaybackForUser({ keepAwake: false });
+    chapterLoadIntent = previousSession = null;
+    clearPlaybackRecoveryTimers();
+    clearTimeout(pendingServerPositionTimer);
+    warmStart?.release();
+    chunkedPlayer.cancelPendingLoad({ releaseSource: true });
+    playbackSession.setBook(player.book);
+    playbackSession.adoptEngine(player, 'import');
+    chapters = [{ title: 'Adding audiobook' }];
+    currentBookPlaybackSettings = player.settings;
+    currentBookOfflineFallback = false;
+    playerFailureRetry = null;
+    playerStatus.set({ state: 'ready', bookId: player.bookId, chapterIndex: 0 });
+    renderBookIdentity(currentBook);
+    syncMiniPlayerInfo();
+    updateMediaSessionMetadata();
+    loadPlaybackSpeed(player.settings.playbackSpeed);
+    restoreSleepTimer();
+    handleChunkTimeUpdate({ currentTime: player.position, totalTime: player.getTotalTime(), progressPercent: 0 });
+  }
+  grantPlaybackGesture();
+  syncPlayerHash(player.bookId, { replaceSheet: true });
+  showView('player');
+}
+
+function stopRecording(player) {
+  if (chunkPlayer !== player) return;
+  const inPlayer = playerView.classList.contains('active');
+  setPlaybackBuffering(false);
+  void clearDeletedBookFromPlayer(player.bookId);
+  if (inPlayer && !openingBookId) navigateTo('search', null, { replace: true });
+}
+
+function bookmarkCurrentPlayback() {
+  if (!currentBook) return;
+  if (!currentBook.importing) return addBookmarkAtCurrentPosition();
+  if (openingBookId) return;
+  chunkPlayer.bookmarks.add(chunkPlayer.getCurrentTime());
+  showToast('Bookmark queued until this book is added.');
+}
+
 // A new recording gets a library ID and chapter map only after validation.
-// Save the opening's time under that exact layout before the player opens.
-function continueRecording(book, seconds, playing) {
+function recordingPlace(book, seconds) {
   const durations = book.chapterDurations || [];
   let chapterIndex = 0;
   while (chapterIndex + 1 < durations.length && seconds >= durations[chapterIndex]) {
     seconds -= durations[chapterIndex++];
   }
-  const checkpoint = { bookId: book.id, chapterIndex, timestamp: seconds, chunkTime: seconds,
-    chunkIndex: 0, chapterStructureKey: book.chapterStructureKey, updatedAt: serverNow(), finished: false };
+  return { bookId: book.id, chapterIndex, timestamp: seconds, chapterStructureKey: book.chapterStructureKey };
+}
+
+function continueRecording(book, seconds, playing, player, selected) {
+  const place = recordingPlace(book, seconds);
+  const checkpoint = { ...place, chunkTime: place.timestamp,
+    chunkIndex: 0, updatedAt: serverNow(), finished: false };
   writePlaybackCheckpoint(getOfflineStorageScopeId(), checkpoint);
-  // A later library selection owns navigation even while its metadata loads.
-  if (playing && !openingBookId) {
-    void resumeBook(book.id).then(started => {
-      if (started) dismissImportedBook(book.id);
-    });
-  } else if (seconds > 0 || chapterIndex > 0) {
+  for (const time of player?.bookmarks || []) {
+    void apiSend('POST', '/api/bookmarks', { ...recordingPlace(book, time), positionApproximate: true })
+      .catch(() => showToast('Could not save bookmark', 'error'));
+  }
+  if (player && Object.keys(player.settings).length) {
+    void saveBookPlaybackSettings(book.id, player.settings).catch(() => showToast('Could not save book settings', 'error'));
+  }
+  if ((!playing || openingBookId) && seconds > 0) {
     void apiSend('POST', '/api/position', checkpoint).catch(() => {});
   }
+  // A later library selection owns navigation even while its metadata loads.
+  if (!selected || chunkPlayer !== player) return;
+  if (openingBookId) return stopRecording(player);
+  // Keep Pause live even while the metadata for the saved edition is in
+  // flight. Its chapter load will take over this intent on success.
+  const intent = beginChapterLoadIntent(currentBook, 0, playing ? resumePauseRevision : null);
+  setPlaybackBuffering(playing);
+  const open = playing ? resumeBook : openBook;
+  void open(book.id, { handoff: player }).then(ok => {
+    if (ok) dismissImportedBook(book.id);
+    else if (chunkPlayer === player) stopRecording(player);
+  }).finally(() => clearChapterLoadIntent(intent));
 }
 
 // Continue, Recent and library switches explicitly resume. Route opens retain
 // the paused loading behavior; only this intent may start the loaded source.
-async function resumeBook(bookId, { navigationReady = null } = {}) {
+async function resumeBook(bookId, { navigationReady = null, handoff = null } = {}) {
   const targetId = String(bookId);
   const attempt = beginPlaybackAttempt(targetId, 'resume');
   const pauseRevision = resumePauseRevision;
@@ -2468,7 +2549,7 @@ async function resumeBook(bookId, { navigationReady = null } = {}) {
     }
     if (navigationReady) await navigationReady;
     if (token !== openBookToken || pauseRevision !== resumePauseRevision) return false;
-    const opening = openBook(bookId, { attempt });
+    const opening = openBook(bookId, { attempt, handoff });
     token = openBookToken;
     const opened = await opening;
     if (token !== openBookToken || pauseRevision !== resumePauseRevision) return false;
@@ -2482,7 +2563,7 @@ async function resumeBook(bookId, { navigationReady = null } = {}) {
   return token === openBookToken && String(currentBook?.id || '') === targetId && Boolean(chunkPlayer?.isPlaying);
 }
 
-async function openBook(bookId, { attempt = null } = {}) {
+async function openBook(bookId, { attempt = null, handoff = null } = {}) {
   cancelPendingBookOpen();
   const detailsAhead = warmStart?.claim(bookId);
   const token = ++openBookToken;
@@ -2559,6 +2640,7 @@ async function openBook(bookId, { attempt = null } = {}) {
       reason: usedOfflineFallback ? 'offline-snapshot' : 'network'
     });
     const nextPlaybackSettings = await settingsPromise;
+    if (handoff) Object.assign(nextPlaybackSettings, handoff.settings);
     if (token !== openBookToken) return false;
 
     // Snapshot the outgoing session so any failure AFTER this point (chapter
@@ -2570,7 +2652,7 @@ async function openBook(bookId, { attempt = null } = {}) {
     const offset = Number.isFinite(liveTime) && liveTime > 0
       ? liveTime
       : Number(checkpoint?.timestamp ?? checkpoint?.currentTime ?? checkpoint?.chunkTime) || 0;
-    previousSession = currentBook ? {
+    previousSession = currentBook && !currentBook.importing ? {
       token,
       bookId: String(currentBook.id),
       chapterIndex: currentChapter,
@@ -2586,7 +2668,7 @@ async function openBook(bookId, { attempt = null } = {}) {
     } : null;
     // Do not disturb the active session until the target can be opened. From
     // here, this request owns the player, route, and chapter-selection work.
-    pauseImportPlayer();
+    releaseImportPlayer();
     loadChapterToken++;
     if (currentBook?.id && String(currentBook.id) !== String(bookId)) {
       try { chunkPlayer?.pause?.(); } catch {}
@@ -2600,7 +2682,10 @@ async function openBook(bookId, { attempt = null } = {}) {
     }
     // Keep the address bar/history in sync no matter who called us (router,
     // library tap, post-download/upload flow).
-    syncPlayerHash(bookId);
+    if (!handoff) syncPlayerHash(bookId);
+    else if (window.location.hash === '#/player/' + encodeURIComponent(handoff.bookId)) {
+      syncPlayerHash(bookId, { replace: true });
+    }
     currentBook = nextBook;
     // Invalidate an outgoing session transition before awaiting position.
     // Its late commit must not put the previous book behind the new UI.
@@ -2680,7 +2765,7 @@ async function openBook(bookId, { attempt = null } = {}) {
     renderChapterIdentity();
     renderOfflineState();
 
-    showView('player');
+    if (!handoff || window.location.hash === '#/player/' + encodeURIComponent(bookId)) showView('player');
     loadVoices();
     
     // Load saved playback speed
@@ -3238,6 +3323,10 @@ function smartRewindIsEnabled() {
 async function saveCurrentBookPlaybackSettings(bookId, settings) {
   const userId = getCurrentUserId();
   const book = currentBook;
+  if (String(bookId).startsWith('import-player-')) {
+    if (book?.id === bookId && book.importing) Object.assign(currentBookPlaybackSettings, settings);
+    return currentBookPlaybackSettings;
+  }
   const saved = await saveBookPlaybackSettings(bookId, settings);
   if (getCurrentUserId() === userId && currentBook === book && currentBook?.id === bookId) {
     currentBookPlaybackSettings = { ...saved };
@@ -3414,7 +3503,7 @@ async function togglePlayPause(forcePlay = false, { attempt = null } = {}) {
       attempt.mediaReady = true;
       applySmartRewindForResume();
       await chunkPlayer.play();
-      if (!stillSelected() || token.cancelled || playbackPausedByUser) return;
+      if (!stillSelected() || token.cancelled || playbackPausedByUser || selectedBook.importing) return;
       setResumePromptVisible(false);
       updatePlaybackUI(true);
     } else {
@@ -3487,6 +3576,7 @@ function chooseFreshestPosition(localPosition, serverPosition) {
 }
 
 function buildPlaybackCheckpoint(options = {}) {
+  if (currentBook?.importing) return null;
   const checkpoint = playbackSession.buildCheckpoint({
     ...options,
     playbackRate: getCurrentPlaybackSpeed()
@@ -3606,7 +3696,6 @@ const pauseKeepAwake = createPauseKeepAwake({
 });
 
 function pausePlaybackForUser({ keepAwake = true } = {}) {
-  pauseImportPlayer();
   recordPlaybackEvent({ type: 'pause-intent', chapterIndex: currentChapter });
   const wasPlaying = Boolean(chunkPlayer?.isPlaying);
   activePlaybackAttempt = null;
@@ -3618,7 +3707,7 @@ function pausePlaybackForUser({ keepAwake = true } = {}) {
     cancelPlaybackRecovery({ preserveReadySource: true });
   }
   deferredSmartRewind = null;
-  recordSmartRewindPause();
+  if (!currentBook?.importing) recordSmartRewindPause();
   chunkPlayer?.pause();
   setPlaybackBuffering(false);
   setResumePromptVisible(false);
@@ -3680,6 +3769,7 @@ function scrubTo(target, move, options) {
 }
 
 function scrubWithinChapter(seconds, options) {
+  if (currentBook?.importing) return seekWithinChapter(seconds);
   return scrubTo({ chapterIndex: currentChapter, chapterTime: seconds }, () => seekWithinChapter(seconds), options);
 }
 
@@ -3687,6 +3777,7 @@ function scrubWithinChapter(seconds, options) {
 // restarts a chapter that is under way, else goes to the chapter before.
 async function changeTrack(direction, { remote = false } = {}) {
   if (!currentBook || !chunkPlayer) return;
+  if (currentBook.importing) return;
   const undo = direction < 0 && !chapterLoadIntent ? trackJumps.undoNext(currentBook.id) : null;
   if (undo) {
     trackJumps.clear();

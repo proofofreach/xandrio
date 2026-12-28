@@ -9,7 +9,7 @@ Xandrio is a self-hosted personal reading server. You run it on your hardware an
 
 It imports EPUB, MOBI, AZW, AZW3, PRC, and PDF files; searches supported sources; and provides mobile-friendly, offline-capable audiobook playback. Narration can use Microsoft Edge, local Kokoro, or local Chatterbox.
 
-Prefer an existing recording? [Connect TorBox](docs/RECORDED_AUDIOBOOKS.md) in **Settings → Book sources**, then search **Add books** by title or author. Ready recordings appear first, with matching ebooks under the same title. In the player, a matching recording appears above generated voices. Each edition keeps its own listening position and bookmarks.
+Prefer an existing recording? [Connect TorBox](docs/RECORDED_AUDIOBOOKS.md) in **Settings → Book sources**, then search **Add books** by title or author. Direct matches appear first. For a series, related recordings stay together above the ebooks. In the player, a matching recording appears above generated voices. Each edition keeps its own listening position and bookmarks.
 
 Existing Calibre users can install the Xandrio desktop plugin from **Settings → Calibre**, pair it with a one-time code, then send selected books or their full library with metadata and cover art. See [docs/CALIBRE.md](docs/CALIBRE.md).
 

@@ -265,7 +265,8 @@ async function verifyOffline(browser, origin, viewport) {
 async function verifyLongResults(browser, origin, viewport) {
   const recordings = [5, 1, 2, 3, 4, 6, 7, 8].map(volume => ({
     title: volume === 5 ? 'Harry Potter and the Order of the Phoenix' : 'Harry Potter ' + volume,
-    volume, selection: 'recording-' + volume, author: 'J. K. Rowling', format: 'M4B', source: 'torbox', bytes: 500000000
+    volume, directMatch: volume === 5, selection: 'recording-' + volume, author: 'J. K. Rowling',
+    format: 'M4B', source: 'torbox', bytes: 500000000
   }));
   const { page, context, state } = await openPage(browser, origin, viewport, { recordings });
   await check(viewport.name + ': scroll past book four to the last audiobook and ebook', async () => {
@@ -273,6 +274,9 @@ async function verifyLongResults(browser, origin, viewport) {
     works.splice(0, 3, work('four', ...[1, 2, 3].map(n => edition('four-' + n, 'Harry Potter 4', 'J. K. Rowling'))));
     state.answer = answerWith(works, { gutenberg: ok });
     await openSearchTab(page);
+    // Test keyboard paging even when the lazy-load observer hasn't fired.
+    // Mobile still follows the normal observer path.
+    if (!viewport.mobile) await page.evaluate(() => { delete window.IntersectionObserver; });
     await page.locator('#search-input').fill('Harry Potter Order of Phoenix');
     await page.locator('#search-input').press('Enter');
     await page.getByText('8 audiobooks · 29 ebooks', { exact: true }).waitFor({ timeout: 5000 });
@@ -280,6 +284,12 @@ async function verifyLongResults(browser, origin, viewport) {
     assert.deepEqual(await rows.locator('.result-card-title').allTextContents(), recordings.map(item => item.title));
     assert.equal(await rows.locator('.result-card-action:enabled').count(), 8);
     assert.equal(await rows.locator('.edition-disclosure').count(), 0);
+    const related = page.getByText('Related audiobooks', { exact: true });
+    assert.equal(await related.count(), 1);
+    assert.equal(await page.getByText(/No direct match/).count(), 0);
+    assert((await rows.first().boundingBox()).y < (await related.boundingBox()).y);
+    assert((await related.boundingBox()).y < (await rows.nth(1).boundingBox()).y);
+    await shot(page, viewport, 'direct-series-match');
     const heading = page.locator('#search-results').getByRole('heading', { name: 'Ebooks', exact: true });
     assert((await rows.last().boundingBox()).y < (await heading.boundingBox()).y);
     await page.locator('#search-results .result-card[data-work-id="four"] .edition-disclosure').waitFor();
@@ -296,10 +306,11 @@ async function verifyLongResults(browser, origin, viewport) {
     await page.mouse.move(viewport.width / 2, viewport.height / 2);
     const targets = [rows.last(), page.locator('.result-card[data-work-id="w28"]')];
     if (viewport.mobile) targets.unshift(rows.nth(4));
+    const visible = box => box && box.y >= 0 && box.y + box.height <= viewport.height - (viewport.mobile ? 60 : 0);
     for (const row of targets) {
       for (let i = 0; i < 24; i++) {
         const box = await row.count() && await row.boundingBox();
-        if (box && box.y >= 0 && box.y + box.height < viewport.height - 60) break;
+        if (visible(box)) break;
         if (!viewport.mobile) {
           const before = await page.evaluate(() => scrollY);
           await page.keyboard.press('PageDown');
@@ -313,7 +324,7 @@ async function verifyLongResults(browser, origin, viewport) {
         }
       }
       const box = await row.boundingBox({ timeout: 1000 });
-      assert(box && box.y >= 0 && box.y < viewport.height, JSON.stringify(box));
+      assert(visible(box), JSON.stringify(box));
     }
     assert.deepEqual(state.errors, []);
   });

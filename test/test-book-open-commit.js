@@ -71,7 +71,7 @@ function createHarness({
     encodeURIComponent,
     apiGet,
     getBookPlaybackSettings,
-    pauseImportPlayer() { events.importPauses++; },
+    releaseImportPlayer() { events.importPauses++; },
     bindPlaybackAttemptToOpen() {},
     recordPlaybackEvent() {},
     shouldUseOfflineBookFallback: () => false,

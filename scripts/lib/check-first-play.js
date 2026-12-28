@@ -39,6 +39,7 @@ module.exports = async function checkFirstPlay({ dir, mode, request, headers, js
       }, 'verified part ' + index);
       assert.equal(response.status, 200);
       assert.equal(response.headers.get('x-audio-offset'), index ? '8' : '0');
+      assert.equal(response.headers.get('x-audio-duration'), index ? '30' : '8');
       assert.match(response.headers.get('cache-control'), /no-store/);
       const file = path.join(dir, 'playing-' + index + (book.mode === 'listen-m4b' ? '.m4a' : '.mp3'));
       const bytes = Buffer.from(await response.arrayBuffer());

@@ -136,6 +136,10 @@ export function coverPlaceholderSrc(title) {
 export function libraryCoverSrc(book) {
   const id = String(book?.id || '');
   if (!id || book.coverUnavailable) return '';
+  if (book.importing) {
+    if (book.coverKey) return API_BASE + '/api/search-cover/' + encodeURIComponent(book.coverKey);
+    return book.recordingFor ? API_BASE + '/api/cover/' + encodeURIComponent(book.recordingFor) : '';
+  }
   const url = `${API_BASE}/api/cover/${encodeURIComponent(id)}`;
   // An offline title snapshot points to the account-scoped cache. Keep
   // that address for the player, ambient color and lock-screen artwork.

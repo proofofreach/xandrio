@@ -914,6 +914,23 @@ strong.pl-card-title,
    transport to show, only the identity and the failure card. */
 #player-view[data-book="none"] :is(.pl-narr-line, .pl-chapter, .pl-scrub, .pl-transport, .pl-tools) { display: none; }
 
+/* The opening uses the normal transport. Only the verified range is seekable.
+   The import card, including Cancel, remains available outside the player. */
+#player-import-status { display: none; }
+#player-view[data-importing] #player-import-status {
+  grid-column: 1 / -1;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+}
+body:has(#player-view.active[data-importing]) #import-activity,
+body:has(#player-view[data-importing]) .timer-option[data-mode="chapter"],
+#player-view[data-importing] :is(.pl-chapter > button, #chapter-select, .pl-narration, #player-book-line) { display: none; }
+#player-view[data-importing] #player-more-btn { visibility: hidden; }
+#player-view[data-importing] .pl-id { cursor: default; background: none; opacity: 1; }
+
 /* The one-time "Press and hold the player bar" hint steps aside while an
    error toast shows: one message at a time, and the toast drops back to its
    usual place above the mini player. */

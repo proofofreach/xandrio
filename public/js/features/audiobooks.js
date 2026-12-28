@@ -162,7 +162,7 @@ async function addRecording(item) {
 // belongs to the pane and book that requested it, even during navigation.
 export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookData, openBook, updateNarration }) {
   let config, loading, revision = 0;
-  let query, suggestion, switchEdition, dismissPicker;
+  let query, suggestion, switchEdition;
   let searchVersion = 0, searchView;
   const offer = el('audiobook-offer');
   const results = el('audiobook-results');
@@ -232,6 +232,8 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     const accept = frame => {
       if (signal.aborted) return;
       const all = [...(frame.results || []), ...(frame.requests || []).map(item => ({ ...item, needsRequest: true }))].filter(matches);
+      // A request for the right title comes before a ready but unrelated book.
+      if (!forBook) all.sort((a, b) => Number(a.directMatch === false) - Number(b.directMatch === false));
       const items = forBook ? all : filtered(all);
       const unchanged = items.length && JSON.stringify(items) === JSON.stringify(state.results);
       Object.assign(state, frame, { all, results: items, pending: Boolean(frame.partial) });
@@ -343,7 +345,6 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
       if (id) return picker ? switchEdition(id) : openBook(id);
       if (!play) return addRecording(item);
       toggleImportPlayer(job);
-      if (picker && play === 'Play') dismissPicker?.();
     }, !progress || Boolean(play));
     action.disabled = Boolean(progress && !play);
     if (!picker) action.classList.add('result-card-action');
@@ -370,6 +371,13 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
         container.append(rest);
       }
       if (!keepRows) for (const item of items.slice(1)) rest.append(row(item, picker));
+      const related = !picker && items.find(item => item.directMatch === false);
+      if (related) {
+        const complete = !state.pending && !state.error && !state.warnings?.length;
+        const noDirect = complete && state.all.every(item => item.directMatch === false);
+        const label = noDirect ? 'No direct match. Showing related audiobooks.' : 'Related audiobooks';
+        rows.get(related.recordingId || related.selection).result.before(text('p', label, 'recording-hint'));
+      }
       const available = items.filter(item => !item.needsRequest && !item.recordingId && !latestImport(item.selection)?.result?.bookId);
       if (available.length) {
         const note = available.every(item => item.source === 'stremio')
@@ -512,9 +520,8 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, hasOfflineBookD
     bindSearch(view) { searchView = view; },
     search, refilter,
     clearResults, recommended,
-    openPicker(openEdition, dismiss) {
+    openPicker(openEdition) {
       switchEdition = openEdition;
-      dismissPicker = dismiss;
       renderOffer();
     }
   };

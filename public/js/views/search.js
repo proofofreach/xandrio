@@ -1801,6 +1801,12 @@ export function initSearch(options = {}) {
     const step = { ArrowDown: 48, ArrowUp: -48, PageDown: page, PageUp: -page }[event.key];
     if (!step) return;
     event.preventDefault();
+    // A repeated Page Down can overtake IntersectionObserver. Render the
+    // next batch before the browser clamps this step to the previous end.
+    if (step > 0 && searchLoadMore?.isConnected && !searchLoadMore.hidden &&
+        searchLoadMore.getBoundingClientRect().top <= window.innerHeight + step) {
+      appendSearchResultBatch();
+    }
     window.scrollBy(0, step);
   });
   searchBtn?.addEventListener('click', searchBooks);

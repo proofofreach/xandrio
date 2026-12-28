@@ -280,9 +280,20 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     console.log('PASS explicit search, changing query and ebook fallback with the same search');
     await format('audiobook');
     await mode('series');
+    await submit('Quiet City mystery of silver moon');
+    await recordings.getByText('Quiet City and the Mystery of the Silver Moon', { exact: true }).waitFor();
+    await recordings.getByText('Related audiobooks', { exact: true }).waitFor();
+    assert.deepEqual(await recordings.locator('.result-card-title').allTextContents(),
+      ['Quiet City and the Mystery of the Silver Moon', 'Quiet City and the River', 'Quiet City and the Sea']);
+    assert.equal(await recordings.getByText(/No direct match/).count(), 0);
+    await submit('Quiet amber fox');
+    await recordings.getByText(/No direct match/).waitFor();
+    assert.equal(await recordings.locator('.recording-result').count(), 3);
+    await shot('related-only');
     await submit('Quiet City');
     const second = recordings.getByRole('button', { name: 'Add Quiet City and the Sea audiobook', exact: true });
     await second.waitFor();
+    assert.equal(await recordings.getByText(/No direct match/).count(), 0);
     assert.equal(await recordings.locator('.recording-result').count(), 3);
     await waitForJacket(192);
     await noDeadEnds();

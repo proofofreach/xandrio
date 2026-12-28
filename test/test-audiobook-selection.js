@@ -1,7 +1,22 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { describeRelease, matchBook, audioFiles, seriesVolumes } = require('../lib/audiobook-selection');
+const { describeRelease, matchBook, audioFiles, seriesVolumes, searchRelevance } = require('../lib/audiobook-selection');
+const fifth = { title: 'Harry Potter and the Order of the Phoenix', author: 'J.K. Rowling' };
+for (const title of ['harry potter order of phoenix', 'Harry Potter & the Order of Phoenix',
+  'Order of the Phoenix', 'Order of Phoenix', 'Harry Potter', 'J.K. Rowling', 'Harry Potter order opf phoenix']) {
+  assert(searchRelevance(title, fifth) > 0, title);
+}
+assert(searchRelevance(fifth.title, fifth) > searchRelevance('harry potter order of phoenix', fifth));
+assert.equal(searchRelevance('Harry Potter Goblet of Fire', fifth), 0);
+assert.equal(searchRelevance('Harry Potter order of phoen', fifth), 0);
+assert.equal(searchRelevance('Harry Potter order of phoennix', fifth), 0);
+assert.equal(searchRelevance('Harry Potter order opf moon', fifth), 0);
+assert.equal(searchRelevance('Harry Potter phoenix order', fifth), 0);
+assert.equal(searchRelevance('It', { title: 'A Quiet City' }), 0);
+assert.equal(searchRelevance('A', { title: 'The Long Road' }), 0);
+assert(searchRelevance('海边', { title: '海边' }) > 0);
+assert.equal(matchBook({ title: 'Harry Potter order of Phoenix' }, fifth), null, 'search never relaxes edition identity');
 const book = { title: 'The Quiet City', author: 'Mira Reed', language: 'en' };
 const match = (name, metadata = {}) => matchBook(book, describeRelease({ name, ...metadata }));
 for (const name of ['The Quiet City - Mira Reed', 'Mira Reed - The Quiet City [MP3]', 'The_Quiet_City by Mira Reed (Unabridged).m4b',
