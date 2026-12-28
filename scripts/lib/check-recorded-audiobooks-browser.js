@@ -278,6 +278,59 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await ebooks.getByRole('button', { name: 'Edit search' }).click();
     assert(await page.locator('#search-input').evaluate(input => input === document.activeElement));
     console.log('PASS explicit search, changing query and ebook fallback with the same search');
+    await mode('series-dune');
+    await submit('Dune book 5');
+    const rows = recordings.locator('.recording-result');
+    await rows.nth(5).waitFor();
+    await loading.waitFor({ state: 'hidden' });
+    await ebooks.getByRole('heading', { name: 'Ebooks', exact: true }).waitFor();
+    assert.deepEqual(await rows.locator('.result-card-title').allTextContents(), [
+      'Heretics of Dune', 'Dune', 'Dune Messiah', 'Children of Dune', 'God Emperor of Dune', 'Chapterhouse: Dune'
+    ]);
+    assert.equal(await rows.locator('.result-card-action:enabled').count(), 6);
+    assert.equal(await rows.locator('.edition-disclosure').count(), 0);
+    assert.equal(await recordings.getByText('Related audiobooks', { exact: true }).count(), 1);
+    assert.equal(await recordings.getByText(/No direct match/).count(), 0);
+    assert((await rows.last().boundingBox()).y < (await ebooks.boundingBox()).y);
+    await shot('dune-volume');
+    await page.bringToFront();
+    await page.keyboard.press('PageDown');
+    await page.waitForFunction(() => {
+      const last = document.querySelectorAll('.recording-result')[5].getBoundingClientRect();
+      return last.top >= 0 && last.bottom <= innerHeight;
+    });
+    await submit('Dune');
+    await rows.first().getByText('Dune', { exact: true }).waitFor();
+    await rows.nth(5).waitFor();
+    await loading.waitFor({ state: 'hidden' });
+    assert.equal(await rows.count(), 6);
+    assert.equal(await recordings.getByText('Related audiobooks', { exact: true }).count(), 0);
+    assert.equal(await recordings.locator('.edition-disclosure').count(), 0);
+    assert.equal(imports.length, 0);
+    console.log('PASS search a numbered book and its series, keyboard access through the last recording before ebooks');
+    await mode('series-eight');
+    await submit('Harry Potter Order of Phoenix');
+    await rows.nth(7).waitFor();
+    await loading.waitFor({ state: 'hidden' });
+    await ebooks.getByRole('heading', { name: 'Ebooks', exact: true }).waitFor();
+    assert.deepEqual(await rows.locator('.recording-label').allTextContents(),
+      [5, 1, 2, 3, 4, 6, 7, 8].map(number => 'Audiobook · Book ' + number));
+    assert.equal(await rows.first().locator('.result-card-title').innerText(), 'Harry Potter and the Order of the Phoenix');
+    const buttons = rows.locator('.result-card-action:enabled');
+    assert.equal(await buttons.count(), 8);
+    assert.equal(await rows.locator('.edition-disclosure').count(), 0);
+    assert((await rows.last().boundingBox()).y < (await ebooks.boundingBox()).y);
+    // On macOS WebKit the default Tab order skips native buttons.
+    // Option-Tab includes them without changing the user's settings.
+    const nextControl = name === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+    await buttons.first().focus();
+    for (let i = 1; i < 8; i++) {
+      await page.keyboard.press(nextControl);
+      assert(await buttons.nth(i).evaluate(button => button === document.activeElement), 'reach recording ' + (i + 1));
+    }
+    assert.equal(imports.length, 0);
+    console.log('PASS shortened series title leads with book five and keyboard focus reaches all eight recordings before ebooks');
+    await mode('');
     await format('audiobook');
     await mode('series');
     await submit('Quiet City mystery of silver moon');

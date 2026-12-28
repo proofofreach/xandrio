@@ -30,6 +30,26 @@ async function until(check, name) {
 }
 
 async function checkSeries({ mode, trace, look, finish, json, request, headers, dir }) {
+  await mode('series-dune');
+  const start = (await trace()).length;
+  for (const [query, first] of [['Dune', 1], ['Dune Messiah', 2], ['Children of Dune', 3],
+    ['Dune Children of Dune', 3], ['Dune Book 5', 5]]) {
+    const { results, requests } = await look({ query }, true);
+    assert.equal(results[0]?.volume, first, query);
+    assert(results[0].directMatch && !results[0].recommended && results[0].selection, query);
+    assert.equal(requests.length, 0);
+    if (query === 'Dune') {
+      assert.deepEqual(results.map(r => r.volume), [1, 2, 3, 4, 5, 6]);
+      assert(results.every(r => r.directMatch));
+    } else assert.deepEqual(results.filter(r => r.directMatch).map(r => r.volume), [first]);
+  }
+  const chosen = (await look({ query: 'Dune book 3' }, true)).results[0];
+  assert.doesNotMatch((await trace()).slice(start), /createtorrent|requestdl/);
+  await json(add, 'POST', { selection: chosen.selection }, 409);
+  const added = await finish(await json(add, 'POST', { selection: chosen.selection, confirmSet: true }, 202));
+  assert.equal((await json('/api/book/' + added)).book.title, 'Children of Dune');
+  assert.deepEqual((await trace()).slice(start).match(/file \d+/g), ['file 3'], 'only the selected volume transfers');
+  await json('/api/book/' + added, 'DELETE');
   const query = { query: 'Quiet City' };
   await mode('series');
   let offset = (await trace()).length;
@@ -666,7 +686,7 @@ async function main() {
     assert.doesNotMatch(log, forbidden);
     assert.deepEqual((await trace()).split('\n').filter(line => /UNEXPECTED|LEAK/.test(line)), []);
     console.log('PASS independent deletion, member access, no token or signed URL in logs');
-    console.log(process.argv.includes('--browser') ? '39 passed, 0 failed' : '22 passed, 0 failed');
+    console.log(process.argv.includes('--browser') ? '40 passed, 0 failed' : '22 passed, 0 failed');
   } catch (error) {
     if (!forbidden.test(log)) console.error(log.slice(-1600));
     throw error;

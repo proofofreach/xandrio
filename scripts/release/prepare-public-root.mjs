@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { assertPublicIdentities, publicGitEnv, PUBLIC_EMAIL, PUBLIC_NAME } from './public-identity.mjs';
 
 const scriptRoot = resolve(import.meta.dirname, '..', '..');
 const args = process.argv.slice(2);
@@ -65,9 +66,6 @@ try {
   if (status) throw new Error('source worktree is not clean');
 
   const sourceCommit = run('git', ['-C', sourceRoot, 'rev-parse', `${sourceRef}^{commit}`]);
-  const configuredName = run('git', ['-C', sourceRoot, 'config', 'user.name']);
-  const configuredEmail = run('git', ['-C', sourceRoot, 'config', 'user.email']);
-  if (!configuredName || !configuredEmail) throw new Error('Git user.name and user.email must identify the release owner');
 
   const gates = [
     'scripts/release/verify-release-consistency.mjs',
@@ -92,10 +90,12 @@ try {
   }
 
   run('git', ['-C', output, 'init', '--initial-branch=main']);
-  run('git', ['-C', output, 'config', 'user.name', configuredName]);
-  run('git', ['-C', output, 'config', 'user.email', configuredEmail]);
+  run('git', ['-C', output, 'config', 'user.name', PUBLIC_NAME]);
+  run('git', ['-C', output, 'config', 'user.email', PUBLIC_EMAIL]);
   run('git', ['-C', output, 'add', '--all']);
-  run('git', ['-C', output, 'commit', '--no-gpg-sign', '-m', 'release: create sanitized public source root']);
+  run('git', ['-C', output, 'commit', '--no-gpg-sign', '-m', 'release: create sanitized public source root'],
+    { env: publicGitEnv() });
+  assertPublicIdentities((...args) => run('git', ['-C', output, ...args]), 'HEAD');
 
   const scannerArgs = [resolve(scriptRoot, 'scripts/release/scan-git-history.mjs'), '--repo', output];
   if (gitleaks) scannerArgs.push('--gitleaks', resolve(gitleaks));
