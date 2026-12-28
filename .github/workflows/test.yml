@@ -37,7 +37,12 @@ jobs:
           cache: npm
       - name: Install media tools and Node dependencies in parallel
         run: |
-          npm ci &
+          # Prefetch while APT runs. The next step installs and validates
+          # system dependencies before any suite starts.
+          (
+            npm ci &&
+            PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 node_modules/.bin/playwright install chromium webkit --only-shell
+          ) &
           npm_pid=$!
           sudo apt-get update
           sudo apt-get install -y ffmpeg poppler-utils
@@ -60,7 +65,11 @@ jobs:
           cache: npm
       - name: Install media tools and Node dependencies in parallel
         run: |
-          npm ci &
+          # Defer host validation to the mandatory --with-deps step below.
+          (
+            npm ci &&
+            PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 node_modules/.bin/playwright install chromium --only-shell
+          ) &
           npm_pid=$!
           sudo apt-get update
           sudo apt-get install -y ffmpeg poppler-utils
