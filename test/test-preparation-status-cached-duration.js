@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { withDeadline } = require('./timing-helper');
 const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 const route = fs.readFileSync(path.join(__dirname, '..', 'lib/routes/audio-prep-routes.js'), 'utf8');
 const begin = server.indexOf('const narrationDurations = new Map();');
@@ -31,8 +32,7 @@ assert(begin >= 0 && end > begin);
   vm.createContext(context);
   vm.runInContext(server.slice(begin, end) + '\nthis.status = getPreparationStatus;', context);
   const cached = () => context.status('id', book, {}, { cachedDurationsOnly: true });
-  const first = await Promise.race([cached(), new Promise((_, reject) =>
-    setTimeout(() => reject(new Error('cached queue status waited for a probe')), 5000))]);
+  const first = await withDeadline(cached(), 5000, 'cached queue status waited for a probe');
   assert.equal(first.readyChapters, 1);
   assert.equal(first.readyAudioSeconds, 20);
   assert.equal(first.durationEstimated, true);

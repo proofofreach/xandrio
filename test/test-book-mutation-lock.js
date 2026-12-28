@@ -1,5 +1,6 @@
 const assert = require('assert');
 const { createBookMutationLocks } = require('../lib/book-mutation-lock');
+const { withDeadline } = require('./timing-helper');
 
 (async () => {
   const locks = createBookMutationLocks();
@@ -140,8 +141,7 @@ const { createBookMutationLocks } = require('../lib/book-mutation-lock');
   guideWork = abortable.withBookStateLock('book', async () => abortEvents.push('guide-ran'),
     { signal: controller.signal }).then(() => 'resolved', error => error.name);
   later = abortable.withBookStateLock('book', async () => abortEvents.push('later'));
-  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('deadlock')), 1000));
-  const waiterSettled = await Promise.race([deletion, timeout]);
+  const waiterSettled = await withDeadline(deletion, 1000, 'deadlock');
   await later;
   assert.strictEqual(waiterSettled, 'AbortError', 'an aborted waiter rejects while the holder still runs');
   assert.deepStrictEqual(abortEvents, ['delete-start', 'delete-end', 'later'],

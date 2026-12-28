@@ -6,8 +6,6 @@
 // under test was perfectly correct, and a test that fails for reasons unrelated
 // to its subject trains everyone to re-run rather than read it.
 //
-// Two mechanisms replace them.
-//
 // `settlesBefore` states the real property: this work short-circuited some slow
 // path instead of waiting it out. The bound comes from that slow path — the
 // configured timeout, the retry backoff, the stalled lookup — so it stays
@@ -18,8 +16,9 @@
 // test passes; it exists so a test that would otherwise wait forever reports
 // what it was waiting for. Its bound should be generous.
 //
-// Neither leaves a timer holding the process open, and neither leaves an
-// unhandled rejection behind once the work it guarded has finished.
+// Use `withDeadline` for a single guarded operation, or `orNullAfter` when
+// the caller handles a timeout itself. Cancel the timer as soon as the
+// operation settles so a completed suite can exit.
 //
 // One kind of wall-clock bound is legitimate and deliberately left alone:
 // complexity guards, such as the ones in test-catalog-search, test-epub-zip-limits
@@ -40,17 +39,27 @@ function rejectAfter(ms, message) {
   return { promise, cancel: () => clearTimeout(timer) };
 }
 
+function withDeadline(work, ms, message) {
+  const guard = rejectAfter(ms, message);
+  return Promise.race([work, guard.promise]).finally(guard.cancel);
+}
+
+function orNullAfter(work, ms) {
+  let timer;
+  const timeout = new Promise(resolve => { timer = setTimeout(resolve, ms, null); });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
 // Resolves with the settled outcome of `work` — `{ status: 'fulfilled', value }`
 // or `{ status: 'rejected', reason }` — so the caller still asserts on the error
 // it expected. Rejects only when the slow path elapsed first, which is the one
 // failure this is here to catch.
 function settlesBefore(work, slowPathMs, message) {
-  const guard = rejectAfter(slowPathMs, message);
   const reflected = Promise.resolve(work).then(
     value => ({ status: 'fulfilled', value }),
     reason => ({ status: 'rejected', reason })
   );
-  return Promise.race([reflected, guard.promise]).finally(guard.cancel);
+  return withDeadline(reflected, slowPathMs, message);
 }
 
-module.exports = { HANG_GUARD_MS, rejectAfter, settlesBefore };
+module.exports = { HANG_GUARD_MS, rejectAfter, settlesBefore, withDeadline, orNullAfter };

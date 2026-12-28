@@ -1,4 +1,5 @@
 const { BookImportError, createBookImporter } = require('../lib/book-importer');
+const { orNullAfter } = require('./timing-helper');
 
 let passed = 0;
 let failed = 0;
@@ -979,10 +980,7 @@ section('Successful direct import');
       }
     }
   });
-  const concurrentResult = await Promise.race([
-    concurrentLookups.importer.import(command()),
-    new Promise(resolve => setTimeout(() => resolve(null), 1000))
-  ]);
+  const concurrentResult = await orNullAfter(concurrentLookups.importer.import(command()), 1000);
   releaseLookups();
   assert(concurrentResult?.book?.openLibraryWorkKey === 'OL1W',
     'enrichment and identity resolution run concurrently instead of one after the other');
