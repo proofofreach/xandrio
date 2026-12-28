@@ -199,7 +199,7 @@ async function seed(dir) {
   encode('-t', '8', path.join(dir, 'generated.wav'));
 }
 
-async function main() {
+async function main(group) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'xandrio-recordings-'));
   let child, origin, log = '';
   const spoken = [];
@@ -335,6 +335,27 @@ async function main() {
     if (process.argv.includes('--seeders-only')) return await checkSeeders();
     const checkCatalogs = () => require('./lib/check-audiobook-catalogs')({ mode, trace, look, json, finish, credentials });
     if (process.argv.includes('--catalogs-only')) return await checkCatalogs();
+    // Catalog and transfer checks can use a fresh instance. Keep the CLI
+    // and browser run end to end, and let the suite runner schedule these
+    // independently within its normal job and timeout limits.
+    async function checkSources() {
+      await json(config, 'PUT', credentials);
+      await checkSeries({ mode, trace, look, finish, json, request, headers, dir });
+      await json(config, 'DELETE');
+      await checkSeeders();
+      await checkRequests();
+      await checkCatalogs();
+    }
+    async function checkTrace() {
+      assert.doesNotMatch(log, forbidden);
+      assert.deepEqual((await trace()).split('\n').filter(line => /UNEXPECTED|LEAK/.test(line)), []);
+    }
+    if (group === 'sources') {
+      await checkSources();
+      await checkTrace();
+      console.log('7 passed, 0 failed');
+      return;
+    }
     for (const manifestUrl of [
       `https://addon.example/${credentials.apiKey}/manifest.json`,
       'http://addon.example/manifest.json', 'https://127.0.0.1/manifest.json',
@@ -642,12 +663,7 @@ async function main() {
       const added = (await json('/api/book/quiet')).book.recordingId;
       await json('/api/book/' + added, 'DELETE');
     }
-    await json(config, 'PUT', credentials);
-    await checkSeries({ mode, trace, look, finish, json, request, headers, dir });
-    await json(config, 'DELETE');
-    await checkSeeders();
-    await checkRequests();
-    await checkCatalogs();
+    if (group === 'all') await checkSources();
     const samples = ['voice.m4b', 'voice.mp3'].map(name => path.join(dir, name));
     const originalSamples = await Promise.all(samples.map(file => fs.readFile(file)));
     await require('./lib/benchmark-first-play')({ dir, origin, headers, json, request, mode, trace, credentials, until }, true);
@@ -686,10 +702,10 @@ async function main() {
     const memberAudio = await request(`/api/audio/${solo}/0`, 'GET', undefined, { ...member, Range: 'bytes=0-511' });
     assert.equal(memberAudio.status, 206);
     assert.equal((await memberAudio.arrayBuffer()).byteLength, 512);
-    assert.doesNotMatch(log, forbidden);
-    assert.deepEqual((await trace()).split('\n').filter(line => /UNEXPECTED|LEAK/.test(line)), []);
+    await checkTrace();
     console.log('PASS independent deletion, member access, no token or signed URL in logs');
-    console.log(process.argv.includes('--browser') ? '49 passed, 0 failed' : '26 passed, 0 failed');
+    const passed = group === 'library' ? 19 : process.argv.includes('--browser') ? 49 : 26;
+    console.log(passed + ' passed, 0 failed');
   } catch (error) {
     if (!forbidden.test(log)) console.error(log.slice(-1600));
     throw error;
@@ -699,4 +715,10 @@ async function main() {
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+function run(group) {
+  assert(['all', 'sources', 'library'].includes(group));
+  return main(group).catch(error => { console.error(error); process.exitCode = 1; });
+}
+
+if (require.main === module) run('all');
+module.exports = run;
