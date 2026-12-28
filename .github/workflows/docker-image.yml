@@ -86,7 +86,7 @@ jobs:
         run: |
           git ls-files --error-unmatch THIRD_PARTY_NOTICES.md
           git diff --exit-code -- THIRD_PARTY_NOTICES.md
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: source-dependency-inventories
           path: |
@@ -171,7 +171,7 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           severity: HIGH,CRITICAL
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installed-python-sbom-${{ matrix.engine }}
           path: artifacts/xandrio-${{ matrix.engine }}-installed.*
@@ -517,11 +517,11 @@ jobs:
           to link completed manual/exact-digest evidence for this commit and digest.
           Workflow success alone is insufficient.
           EOF
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-evidence-${{ steps.release.outputs.version }}
           path: release/CANDIDATE_EVIDENCE.md
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: first-release-restore-evidence-${{ steps.release.outputs.version }}
           path: release/first-release/backup/
