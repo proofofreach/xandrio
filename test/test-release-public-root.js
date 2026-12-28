@@ -90,7 +90,11 @@ exit 0
   chmodSync(fakeGitleaks, 0o700);
 
   check('exports exactly one root commit and excludes removed private history', () => {
-    const result = invoke(source, output, fakeGitleaks, { GITLEAKS_TEST_LOG: gitleaksLog });
+    const result = invoke(source, output, fakeGitleaks, {
+      GITLEAKS_TEST_LOG: gitleaksLog,
+      GIT_AUTHOR_EMAIL: 'author@example.invalid', GIT_COMMITTER_EMAIL: 'committer@example.invalid',
+      GIT_AUTHOR_NAME: 'Private Author', GIT_COMMITTER_NAME: 'Private Committer'
+    });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.equal(git(output, ['rev-list', '--all', '--count']), '1');
     assert.equal(git(output, ['status', '--porcelain=v1']), '');
@@ -98,6 +102,13 @@ exit 0
     assert.equal(readFileSync(resolve(output, 'current.txt'), 'utf8'), 'public snapshot content\n');
     assert.equal(git(output, ['log', '--all', '--format=%H', '--', 'historical-secret.txt']), '');
     assert.match(readFileSync(gitleaksLog, 'utf8'), /--log-opts=--all/);
+  });
+
+  check('a sanitized root cannot inherit either private Git identity', () => {
+    const email = '212620013+proofofreach@users.noreply.github.com';
+    assert.equal(git(output, ['show', '-s', '--format=%an|%ae|%cn|%ce']),
+      `ProofOfReach|${email}|ProofOfReach|${email}`);
+    assert.equal(git(output, ['config', '--local', 'user.email']), email);
   });
 
   check('refuses a dirty private source and removes no pre-existing data', () => {

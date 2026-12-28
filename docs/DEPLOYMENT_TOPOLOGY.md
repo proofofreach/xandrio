@@ -112,6 +112,17 @@ order:
    automatically restores the previous release on failure. If flag-gated,
    enable the flag in the production `.env`.
 
+The public release account uses its GitHub no-reply address for source
+snapshots, cherry-picks and the final GitHub merge. Keep **Keep my email
+addresses private** and **Block command line pushes that expose my email**
+enabled in [GitHub email settings](https://github.com/settings/emails).
+The publisher checks the raw author, committer and message of every outgoing
+commit before pushing. It supplies the merge author separately to GitHub and
+checks the returned merge before recording or deploying it, including on retry.
+If an identity check fails, inspect the affected revision privately. A failed
+check after a merge means the commit is already public. A follow-up commit
+cannot remove it from history.
+
 "Local has more than production" therefore means more *enabled flags*, never
 more *code*: both instances run the same lineage, and divergence lives in
 `.env` alone.

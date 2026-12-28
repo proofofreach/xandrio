@@ -21,6 +21,7 @@ import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { isTransientGitHubFailure, withGitHubRetry } from './github-retry.mjs';
 import { assertRevisionChecked, publishedRevision } from './merge-release.mjs';
+import { assertPublicMerge } from './public-identity.mjs';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..');
 
@@ -279,7 +280,9 @@ async function main() {
 
   // The merge that published this source, whatever has reached public main
   // since, and only if its own checks passed.
-  const publicRevision = publishedRevision({ git: (...args) => run('git', args), source: base });
+  const git = (...args) => run('git', args);
+  const publicRevision = publishedRevision({ git, source: base });
+  assertPublicMerge(git, publicRevision);
   const github = (...args) => JSON.parse(withGitHubRetry(() => run('gh', args), retry));
   assertRevisionChecked({
     revision: publicRevision,
