@@ -18,7 +18,8 @@ import { initSystemLanguage } from './js/system-language.js';
 import { initLibrary, loadLibrary, focusLibrarySearch, libraryHoldings, saveToShelf, cacheBookMeta, getRecentInProgress, getLibraryBook, listeningPlaceFor, bookDownloadAction, runBookDownloadAction } from './js/views/library.js';
 import { initShell, openUploadSection } from './js/ui/shell.js';
 import { initSearch, searchOnline } from './js/views/search.js';
-import { initImportActivity } from './js/features/import-activity.js';
+import { initImportActivity, dismissImportedBook } from './js/features/import-activity.js';
+import { pauseImportPlayer } from './js/features/import-player.js';
 import { createWarmStart } from './js/features/warm-start.js';
 import { initSettings } from './js/views/settings.js';
 import { initAudiobooks } from './js/features/audiobooks.js';
@@ -1523,6 +1524,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   initImportActivity({
     openBook,
     loadLibrary,
+    prepareRecording(openingPlayer) {
+      cancelPendingBookOpen();
+      pausePlaybackForUser({ keepAwake: false });
+      // Both play calls follow async work. Authorize both on this tap.
+      grantPlaybackGesture(openingPlayer);
+      grantPlaybackGesture();
+    },
+    continueRecording,
     libraryHasBook: async bookId => {
       await initialLibrary?.catch(() => {});
       return Boolean(getLibraryBook(bookId));
@@ -2391,17 +2400,38 @@ function clearChapterLoadIntent(intent) {
 // WebKit HTMLMediaElement::attributeChanged(autoplayAttr) grants the gesture
 // without playing or reloading, so play() may follow later work. Call it in the
 // tap's own task.
-function grantPlaybackGesture() {
-  const autoplay = audioPlayer.autoplay;
-  const autoplayAttribute = audioPlayer.getAttribute('autoplay');
-  audioPlayer.autoplay = !autoplay;
-  audioPlayer.autoplay = autoplay;
-  if (autoplayAttribute !== null) audioPlayer.setAttribute('autoplay', autoplayAttribute);
+function grantPlaybackGesture(player = audioPlayer) {
+  const autoplay = player.autoplay;
+  const autoplayAttribute = player.getAttribute('autoplay');
+  player.autoplay = !autoplay;
+  player.autoplay = autoplay;
+  if (autoplayAttribute !== null) player.setAttribute('autoplay', autoplayAttribute);
 }
 // Snapshot of the outgoing session, filled at commit time so the catch block
 // can restore what the user was doing if a late open failure strands them.
 let previousSession = null;
 let resumePauseRevision = 0;
+// A new recording gets a library ID and chapter map only after validation.
+// Save the opening's time under that exact layout before the player opens.
+function continueRecording(book, seconds, playing) {
+  const durations = book.chapterDurations || [];
+  let chapterIndex = 0;
+  while (chapterIndex + 1 < durations.length && seconds >= durations[chapterIndex]) {
+    seconds -= durations[chapterIndex++];
+  }
+  const checkpoint = { bookId: book.id, chapterIndex, timestamp: seconds, chunkTime: seconds,
+    chunkIndex: 0, chapterStructureKey: book.chapterStructureKey, updatedAt: serverNow(), finished: false };
+  writePlaybackCheckpoint(getOfflineStorageScopeId(), checkpoint);
+  // A later library selection owns navigation even while its metadata loads.
+  if (playing && !openingBookId) {
+    void resumeBook(book.id).then(started => {
+      if (started) dismissImportedBook(book.id);
+    });
+  } else if (seconds > 0 || chapterIndex > 0) {
+    void apiSend('POST', '/api/position', checkpoint).catch(() => {});
+  }
+}
+
 // Continue, Recent and library switches explicitly resume. Route opens retain
 // the paused loading behavior; only this intent may start the loaded source.
 async function resumeBook(bookId, { navigationReady = null } = {}) {
@@ -2556,6 +2586,7 @@ async function openBook(bookId, { attempt = null } = {}) {
     } : null;
     // Do not disturb the active session until the target can be opened. From
     // here, this request owns the player, route, and chapter-selection work.
+    pauseImportPlayer();
     loadChapterToken++;
     if (currentBook?.id && String(currentBook.id) !== String(bookId)) {
       try { chunkPlayer?.pause?.(); } catch {}
@@ -3575,6 +3606,7 @@ const pauseKeepAwake = createPauseKeepAwake({
 });
 
 function pausePlaybackForUser({ keepAwake = true } = {}) {
+  pauseImportPlayer();
   recordPlaybackEvent({ type: 'pause-intent', chapterIndex: currentChapter });
   const wasPlaying = Boolean(chunkPlayer?.isPlaying);
   activePlaybackAttempt = null;

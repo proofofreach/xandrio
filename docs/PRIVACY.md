@@ -4,6 +4,8 @@ Xandrio runs on hardware chosen by its operator. The project does not operate a 
 
 ## Local storage and retention
 
+During an audiobook import, only the admin who started it can listen to verified audio from the unfinished book. Xandrio prepares short sections in the private import directory and keeps a bounded number in memory. These responses use `Cache-Control: private, no-store`. The server releases the sections when the import ends. The shared library receives only the completed recording.
+
 [Recorded audiobooks](RECORDED_AUDIOBOOKS.md) are stored under `CACHE_DIR/recording-<id>.recording/` until deleted from the library. They remain playable after a provider disconnect. The TorBox key and optional add-on URL are stored in plaintext in the owner-only `DATA_DIR/audiobooks.json`. Protect that file in backups. The admin interface returns only configuration status.
 
 The server can share an in-progress audiobook search between tabs of the same admin. It keeps successful matches, queries and optional seeder estimates in memory for up to 90 seconds and catalog item URLs, stream hashes and public tracker hints for up to five minutes. These caches are bounded, scoped to the admin and the current connection, and cleared when that connection changes. Each response gets fresh, user-specific choices. Signed download links stay out of these caches.

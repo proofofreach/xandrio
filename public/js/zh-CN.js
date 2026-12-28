@@ -597,6 +597,7 @@ export default {
   "Already in your library": "书库中已有此书",
   "Adding to your library…": "正在添加到书库…",
   "Adding…": "正在添加…",
+  "Playback stopped. Try Play again or wait for the import to finish.": "播放已停止。请重新点按播放，或等待导入完成。",
   "Search incomplete": "搜索不完整",
   "Sources unavailable": "来源不可用",
   "Search failed": "搜索失败",

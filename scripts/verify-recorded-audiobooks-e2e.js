@@ -225,6 +225,11 @@ async function main() {
     await json(config, 'PUT', credentials, 409);
     assert.equal(await trace(), '');
     await policy(true);
+    if (process.argv.includes('--benchmark-play') || process.argv.includes('--first-play-only')) {
+      await require('./lib/benchmark-first-play')({ dir, origin, headers, json, request, mode, trace, credentials, until },
+        process.argv.includes('--first-play-only'));
+      return;
+    }
     if (process.argv.includes('--benchmark-request')) {
       // Use real timers, including the old two-minute polling ceiling. The
       // same simulated release becomes ready at the same time on both builds.
@@ -579,6 +584,11 @@ async function main() {
     await json(config, 'DELETE');
     await checkSeeders();
     await checkRequests();
+    const samples = ['voice.m4b', 'voice.mp3'].map(name => path.join(dir, name));
+    const originalSamples = await Promise.all(samples.map(file => fs.readFile(file)));
+    await require('./lib/benchmark-first-play')({ dir, origin, headers, json, request, mode, trace, credentials, until }, true);
+    await Promise.all(samples.map((file, i) => fs.writeFile(file, originalSamples[i])));
+    await json(config, 'DELETE');
     // Add the recording independently in the account-only mode. Check
     // automatic pairing, no duplicate fetch, then delete the ebook first.
     await mode('web');
@@ -604,7 +614,8 @@ async function main() {
     await json('/api/accounts', 'POST', { username: 'listener', password, role: 'member' });
     const auth = await request('/api/auth/login', 'POST', { username: 'listener', password });
     const member = { Cookie: auth.headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json', Origin: origin };
-    for (const [route, method] of [[config, 'GET'], [config, 'PUT'], [config, 'DELETE'], [search, 'POST'], [add, 'POST']]) {
+    for (const [route, method] of [[config, 'GET'], [config, 'PUT'], [config, 'DELETE'], [search, 'POST'], [add, 'POST'],
+      [add + '/unknown/play/0', 'GET']]) {
       assert.equal((await request(route, method, method === 'GET' ? undefined : {}, member)).status, 403);
     }
     assert.equal((await request('/api/book/' + separate, 'GET', undefined, member)).status, 200);
@@ -614,7 +625,7 @@ async function main() {
     assert.doesNotMatch(log, forbidden);
     assert.deepEqual((await trace()).split('\n').filter(line => /UNEXPECTED|LEAK/.test(line)), []);
     console.log('PASS independent deletion, member access, no token or signed URL in logs');
-    console.log(process.argv.includes('--browser') ? '32 passed, 0 failed' : '19 passed, 0 failed');
+    console.log(process.argv.includes('--browser') ? '39 passed, 0 failed' : '22 passed, 0 failed');
   } catch (error) {
     if (!forbidden.test(log)) console.error(log.slice(-1600));
     throw error;

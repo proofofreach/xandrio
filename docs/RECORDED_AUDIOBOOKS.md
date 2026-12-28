@@ -27,6 +27,14 @@ Xandrio recommends strong title and author matches with no known language confli
 
 **Search never starts a download.** You can choose **Add** or **Request** while the other sources keep searching. Repeating a successful search within 90 seconds can reuse the results. An exact title from a recent author search can appear while the full title search runs. **Search again** checks the sources afresh.
 
+## Listen during import
+
+After you choose **Add** or confirm **Request**, look for **Play** beside the recording or in the import card. Tap it to listen while the rest of the book downloads. **Pause** leaves the import running. When the recording is ready, the player continues at your place. If you paused, Xandrio saves that place and waits for you to resume.
+
+Only the admin who started the import can hear it early. TorBox has to finish fetching any uncached recording first. Xandrio reuses the same transfer to check the opening, copies the audio without re-encoding it and checks each subsequent part before playing it. Other listeners get access after the full import succeeds. Cancellation or a failed import stops early playback.
+
+If the first file needs a different codec, its index is unavailable or the connection falls behind, you may need to wait for more data or for **Open**. The server gets audio only from TorBox delivery links. The browser receives local audio without the provider URL or key.
+
 ## Choose a recording
 
 Ready recordings appear first. They need no seeders. For books that need a request, a seeder is someone reporting a complete copy. When enabled, seeder estimates appear beside the source as they arrive. Among equally relevant requests, books with more reported seeders appear first.
@@ -59,7 +67,7 @@ For a new transfer with no peers, seeds or downloaded bytes after 90 seconds, Xa
 
 **Add** rechecks the selected files. For catalog results it asks TorBox to add the torrent only if still cached, with seeding disabled. An existing account download is reused. TorBox plan limits and transfer usage can apply. Cancelling stops the local import. It does not remove a download already added to TorBox. If availability or the file list changed, search again.
 
-Xandrio can fetch up to four small tracks at once. For files of at least 16 MiB, it can download up to [16 parts in parallel](https://support.torbox.app/en/articles/15030073-why-are-zip-files-slow-downloading-to-my-computer) when the server identifies the same file with a strong ETag on every part. A server without that support gets a single download. Xandrio also falls back to one connection after a short [rate limit](https://support.torbox.app/en/articles/15315517-why-are-my-download-links-not-working). A changed file or incomplete part stops the import.
+Xandrio can fetch up to four small tracks at once. For files of at least 16 MiB, it can download up to [16 parts in parallel](https://support.torbox.app/en/articles/15030073-why-are-zip-files-slow-downloading-to-my-computer). For a first M4B or M4A track of at least 2 MiB, Xandrio can fetch the sample index alongside the opening audio, even when the index is at the end. The same bytes go into the saved book. Parallel transfers require a matching strong ETag on every part. A server without that support gets a single download. Xandrio also falls back to one connection after a short [rate limit](https://support.torbox.app/en/articles/15315517-why-are-my-download-links-not-working). A changed file or incomplete part stops the import.
 
 The server needs `ffprobe` and `ffmpeg` with the MP3 encoder. It accepts unprotected MP3, M4A and M4B files. Xandrio keeps MP3 and ordinary mono or stereo AAC-LC audio intact. It checks the AAC audio and puts the original packets into seekable M4A chapters. ALAC and other supported AAC profiles use an MP3 compatibility copy. Continuous streaming and compact offline downloads have their own encoding steps. Embedded chapter starts and natural track order are preserved. Long files without chapter markers are split for seeking.
 
@@ -76,6 +84,10 @@ The key and selected manifest URLs are stored in plaintext in `DATA_DIR/audioboo
 Turn off automatic checks to search manually, select **My TorBox downloads only** to drop the catalogs, or choose **Disconnect** to remove the local connection. Disabling unverified sources blocks both lookups and imports while retaining the saved connection. Existing recordings stay playable without a provider. Delete either edition from the library independently. See [Privacy and data flow](PRIVACY.md) for outbound data.
 
 ## Verify locally
+
+`npm run benchmark:recordings:play` measures the time from clicking **Add** to the browser's first unmuted `playing` event. It clicks **Play** as soon as it appears and checks that audio time advances. It also measures when the book joins the library and verifies the position after the player takes over. The samples use local speech to make a one-hour chaptered M4B with a trailing index, twelve five-minute MP3s and a single MP3 of about three hours. The simulated TorBox files are ready when the run starts. Each connection delivers up to 2 MiB/s. The measurement excludes any wait for TorBox to acquire a recording.
+
+Use `RECORDINGS_BROWSER=webkit` to test WebKit, `RECORDING_CASE=m4b`, `parts` or `mp3` for one sample and `RECORDING_RUNS=5` to change the number of runs per sample. For a larger test, run `RECORDING_CASE=large npm run benchmark:recordings:play` with at least 3 GiB free. It builds a 128 kbps MP3 of about 810 MiB and checks all 30 chapters. `npm run verify:recordings:play` holds the rest of the transfer back to check listening, cancellation, access control, pause and automatic handoff.
 
 `npm run verify:recordings` runs an isolated Xandrio instance with simulated provider responses, real FFmpeg media processing and Chromium playback. It stops the server and reloads the player to verify that the recording and artwork work offline. Use `RECORDINGS_BROWSER=webkit npm run verify:recordings` for WebKit. Install the corresponding Playwright browser first. No TorBox key is required.
 

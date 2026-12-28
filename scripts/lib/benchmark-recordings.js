@@ -63,20 +63,7 @@ module.exports = async function benchmarkRecordings({ dir, request, headers, jso
   }
   await mode('timed-media');
   await connect();
-  // One hour of the project's own voice sample. Include chapter markers so
-  // that timings cover splitting, validation and publishing the whole book.
-  const wav = path.resolve(__dirname, '../../tts-benchmark-samples/kokoro-af-heart.wav');
-  const meta = path.join(dir, 'long-chapters.txt');
-  await fs.writeFile(meta, ';FFMETADATA1\n' + Array.from({ length: 12 }, (_, i) =>
-    `[CHAPTER]\nTIMEBASE=1/1\nSTART=${i * 300}\nEND=${i * 300 + 300}\ntitle=Section ${i + 1}\n`).join(''));
-  const excerpt = path.join(dir, 'sample.aac');
-  const hour = path.join(dir, 'hour.aac');
-  await execFile('ffmpeg', ['-nostdin', '-v', 'error', '-stream_loop', '-1', '-i', wav, '-t', '60', '-ar', '44100',
-    '-ac', '2', '-c:a', 'aac', '-b:a', '96k', '-f', 'adts', excerpt]);
-  const sample = await fs.readFile(excerpt);
-  for (let minute = 0; minute < 60; minute++) await fs.appendFile(hour, sample);
-  await execFile('ffmpeg', ['-y', '-nostdin', '-v', 'error', '-f', 'aac', '-i', hour, '-i', meta,
-    '-map_chapters', '1', '-t', '3600', '-c:a', 'copy', '-f', 'mp4', path.join(dir, 'voice.m4b')]);
+  await makeChapteredBook(dir);
   const { results: [choice] } = await json('/api/audiobooks/search', 'POST', { bookId: 'quiet' });
   const jacket = await request(choice.coverUrl);
   assert.equal(jacket.status, 200);
@@ -115,3 +102,23 @@ module.exports = async function benchmarkRecordings({ dir, request, headers, jso
     await json('/api/book/' + id, 'DELETE');
   }
 };
+
+async function makeChapteredBook(dir) {
+  // One hour of the project's own voice sample. Include chapter markers so
+  // that timings cover splitting, validation and publishing the whole book.
+  const wav = path.resolve(__dirname, '../../tts-benchmark-samples/kokoro-af-heart.wav');
+  const meta = path.join(dir, 'long-chapters.txt');
+  await fs.writeFile(meta, ';FFMETADATA1\n' + Array.from({ length: 12 }, (_, i) =>
+    `[CHAPTER]\nTIMEBASE=1/1\nSTART=${i * 300}\nEND=${i * 300 + 300}\ntitle=Section ${i + 1}\n`).join(''));
+  const excerpt = path.join(dir, 'sample.aac');
+  const hour = path.join(dir, 'hour.aac');
+  await execFile('ffmpeg', ['-y', '-nostdin', '-v', 'error', '-stream_loop', '-1', '-i', wav, '-t', '60', '-ar', '44100',
+    '-ac', '2', '-c:a', 'aac', '-b:a', '96k', '-f', 'adts', excerpt]);
+  const sample = await fs.readFile(excerpt);
+  await fs.rm(hour, { force: true });
+  for (let minute = 0; minute < 60; minute++) await fs.appendFile(hour, sample);
+  await execFile('ffmpeg', ['-y', '-nostdin', '-v', 'error', '-f', 'aac', '-i', hour, '-i', meta,
+    '-map_chapters', '1', '-t', '3600', '-c:a', 'copy', '-f', 'mp4', path.join(dir, 'voice.m4b')]);
+}
+
+module.exports.makeChapteredBook = makeChapteredBook;
