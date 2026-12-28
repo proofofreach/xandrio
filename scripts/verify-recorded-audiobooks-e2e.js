@@ -40,6 +40,10 @@ async function checkSeries({ mode, trace, look, finish, json, request, headers, 
   assert(results.every(r => r.author === 'Mira Reed' && r.selection && r.source === 'stremio' && r.format === 'M4B'));
   assert.equal(new Set(results.map(r => r.selection)).size, 3);
   assert.doesNotMatch(JSON.stringify(results), /Set\/|Pt\.? [12]\.m4b/);
+  await mode('series-prefix');
+  const shortened = await look({ query: 'Quiet City Mystery of Silver Moon' }, true);
+  assert.deepEqual(shortened.results.map(item => item.volume), [3]);
+  await mode('series');
   const choice = results[1];
   const addVolume = () => json(add, 'POST', { selection: choice.selection, confirmSet: true }, 202);
   await json(add, 'POST', { selection: choice.selection }, 409);
@@ -109,6 +113,19 @@ async function checkSeries({ mode, trace, look, finish, json, request, headers, 
   assert.deepEqual(saved.results.map(item => item.recordingId), [id]);
   assert.doesNotMatch((await trace()).slice(offset), /catalog\/audiobook|\/stream\/audiobook|createtorrent|requestdl/);
   await json('/api/book/' + id, 'DELETE');
+  await mode('series-standalone');
+  const standalone = await look({ query: 'Harry Potter Order of Phoenix' }, true);
+  assert.deepEqual(standalone.results.map(item => item.title), ['Harry Potter and the Order of the Phoenix']);
+  await mode('series-long');
+  const broad = await look({ query: 'Harry Potter' }, true);
+  assert.deepEqual(broad.results.map(item => item.volume), Array.from({ length: 14 }, (_, i) => i + 1));
+  for (const query of ['Harry Potter and the Order of the Phoenix', 'Harry Potter Order of Phoenix',
+    'Harry Potter and the Order of Phoenix', 'Harry Potter order opf phoenix']) {
+    const response = await look({ query }, true);
+    assert.deepEqual(response.results.map(item => item.volume), [5], query);
+    assert.equal(response.results[0].recommended, false);
+  }
+  assert.deepEqual((await look({ query: 'Harry Potter and the Order of the Moon' }, true)).results, []);
   await mode('');
   console.log('PASS individual books from a cached set, revalidation, ordered parts, account deduplication and reuse');
 }
@@ -225,6 +242,10 @@ async function main() {
     await json(config, 'PUT', credentials, 409);
     assert.equal(await trace(), '');
     await policy(true);
+    if (process.argv.includes('--series-only')) {
+      await json(config, 'PUT', credentials);
+      return await checkSeries({ mode, trace, look, finish, json, request, headers, dir });
+    }
     if (process.argv.includes('--benchmark-play') || process.argv.includes('--first-play-only')) {
       await require('./lib/benchmark-first-play')({ dir, origin, headers, json, request, mode, trace, credentials, until },
         process.argv.includes('--first-play-only'));

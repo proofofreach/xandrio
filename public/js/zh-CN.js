@@ -79,6 +79,7 @@ export default {
   "English": "英语",
   "Any Language": "不限语言",
   "Search": "搜索",
+  "Search results": "搜索结果",
   "Search sources": "搜索来源",
   "Sources": "来源",
   "Use defaults": "使用默认设置",

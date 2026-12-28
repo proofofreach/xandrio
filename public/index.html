@@ -402,8 +402,10 @@
       </section>
 
       <div id="download-error" class="download-error-notification" role="alert" aria-live="polite" style="display: none;"></div>
-      <div id="audiobook-results" aria-live="polite" hidden></div>
-      <div id="search-results" class="search-results"></div>
+      <div id="search-matches" role="region" aria-label="Search results" tabindex="-1" data-programmatic-focus>
+        <div id="audiobook-results" aria-live="polite" hidden></div>
+        <div id="search-results" class="search-results"></div>
+      </div>
       </div>
     </div>
 
@@ -1868,6 +1870,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=50"></script>
-  <script type="module" src="app.js?v=255"></script>
+  <script type="module" src="app.js?v=256"></script>
 </body>
 </html>

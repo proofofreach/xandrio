@@ -48,7 +48,7 @@ async function check(name, run) {
   console.log(`  ✓ ${name}`);
 }
 
-async function openPage(browser, origin, viewport, { dataset = 'full', locale = 'en-US' } = {}) {
+async function openPage(browser, origin, viewport, { dataset = 'full', locale = 'en-US', recordings } = {}) {
   const context = await browser.newContext({
     locale,
     viewport: { width: viewport.width, height: viewport.height },
@@ -83,6 +83,10 @@ async function openPage(browser, origin, viewport, { dataset = 'full', locale = 
     state.downloads.push(route.request().postDataJSON().hash);
     return route.fulfill({ status: 502, json: { error: 'Fixture stops here' } });
   });
+  if (recordings) {
+    await page.route('**/api/audiobooks/config', route => route.fulfill({ json: { enabled: true, catalog: 'all' } }));
+    await page.route('**/api/audiobooks/search', route => route.fulfill({ json: { results: recordings } }));
+  }
   await page.goto(`${origin}/#/library`);
   if (dataset === 'full') await page.locator('#library-list .book-item:not(.skeleton):not(.hidden)').first().waitFor();
   else await page.locator('.library-first-run').waitFor();
@@ -254,6 +258,48 @@ async function verifyOffline(browser, origin, viewport) {
     await page.waitForFunction(() => document.getElementById('library-search').placeholder === 'Search your library');
     assert.deepEqual(await listed(page), ['# In Shared Library', 'scn-fieldnotes']);
     assert.equal(await online(page).isVisible(), true);
+  });
+  await context.close();
+}
+
+async function verifyLongResults(browser, origin, viewport) {
+  const recordings = Array.from({ length: 8 }, (_, i) => ({
+    title: 'Quiet City ' + (i + 1), volume: i + 1, selection: 'recording-' + i,
+    author: 'Mira Reed', format: 'M4B', source: 'torbox', bytes: 500000000
+  }));
+  const { page, context, state } = await openPage(browser, origin, viewport, { recordings });
+  await check(viewport.name + ': scroll past book four to the last audiobook and ebook', async () => {
+    const works = Array.from({ length: 29 }, (_, i) => work('w' + i, edition('e' + i, 'Novel ' + i, 'Mira Reed')));
+    state.answer = answerWith(works, { gutenberg: ok });
+    await openSearchTab(page);
+    await page.locator('#search-input').fill('Quiet City');
+    await page.locator('#search-input').press('Enter');
+    await page.getByText('8 audiobooks · 29 ebooks', { exact: true }).waitFor({ timeout: 5000 });
+    const rows = page.locator('#audiobook-results .recording-result');
+    assert.equal(await rows.count(), 8);
+    if (!viewport.mobile) {
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(() => scrollY > 0, null, { timeout: 1500 });
+      await page.keyboard.press('PageDown');
+      await page.waitForFunction(() => document.querySelectorAll('.recording-result')[4].getBoundingClientRect().bottom < innerHeight,
+        null, { timeout: 2000 });
+    }
+    await page.mouse.move(viewport.width / 2, viewport.height / 2);
+    const targets = [rows.last(), page.locator('.result-card[data-work-id="w28"]')];
+    if (viewport.mobile) targets.unshift(rows.nth(4));
+    for (const row of targets) {
+      for (let i = 0; i < 24; i++) {
+        const box = await row.count() && await row.boundingBox();
+        if (box && box.y >= 0 && box.y + box.height < viewport.height - 60) break;
+        if (!viewport.mobile) await page.keyboard.press('PageDown');
+        else if (browserType === playwright.webkit) await page.evaluate(() => scrollBy(0, 300));
+        else await page.mouse.wheel(0, 300);
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
+      const box = await row.boundingBox({ timeout: 1000 });
+      assert(box && box.y >= 0 && box.y < viewport.height, JSON.stringify(box));
+    }
+    assert.deepEqual(state.errors, []);
   });
   await context.close();
 }
@@ -432,7 +478,7 @@ async function verifyChinese(browser, origin, viewport) {
     browser = await browserType.launch();
     // The viewports share nothing, so they run side by side.
     await Promise.all(VIEWPORTS.map(async viewport => {
-      for (const verify of [verifyLibrarySearch, verifyOffline, verifyAddBooks, verifyUnknownLibrary, verifyEmptyLibrary, verifyChinese]) {
+      for (const verify of [verifyLongResults, verifyLibrarySearch, verifyOffline, verifyAddBooks, verifyUnknownLibrary, verifyEmptyLibrary, verifyChinese]) {
         await verify(browser, environment.origin, viewport);
       }
     }));

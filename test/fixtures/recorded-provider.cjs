@@ -291,6 +291,18 @@ async function reply(url, { headers, method, body, signal }) {
       }
       if (mode === 'account-down') return new Response(key, { status: 503 });
       if (mode.startsWith('series')) {
+        if (mode === 'series-standalone' && query.toLowerCase() === 'order of phoenix') {
+          const name = 'Harry Potter and the Order of the Phoenix';
+          return json([{ ...download(42, name + ' - J. K. Rowling', [{ id: 1, name: name + '.m4b', size: 100000 }]),
+            download_type: 'torrent' }, { ...single(), download_type: 'torrent' }]);
+        }
+        if (mode === 'series-long' && query.toLowerCase() === 'harry potter') {
+          const files = Array.from({ length: 14 }, (_, i) => {
+            const title = i === 4 ? 'Order of the Phoenix' : 'Story ' + (i + 1);
+            return { id: i, name: 'Set/' + (i + 1) + '. Harry Potter and the ' + title + '.m4b', size: 100000 };
+          });
+          return json([{ ...download(42, 'The Complete Harry Potter - J. K. Rowling', files), download_type: 'torrent' }]);
+        }
         return json(mode === 'series-account' && query === 'Quiet City' ? [{ ...series(), download_type: 'torrent' }] : []);
       }
       if (query === 'Ayn Rand' || query === 'Jack Kerouac') return json([]);

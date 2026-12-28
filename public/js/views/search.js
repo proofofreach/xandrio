@@ -1369,9 +1369,7 @@ function takeHandedOverQuery() {
   invalidateSubmittedSearch();
   updateSearchUrl();
   // The results are the point now: keep the phone keyboard down.
-  searchResults.tabIndex = -1;
-  searchResults.setAttribute('data-programmatic-focus', '');
-  searchResults.focus({ preventScroll: true });
+  document.getElementById('search-matches').focus({ preventScroll: true });
   if (searchSourcesReady) searchBooks();
   else {
     queryAwaitingSources = searchInput.value;
@@ -1784,7 +1782,11 @@ export function initSearch(options = {}) {
   });
   searchBtn?.addEventListener('click', searchBooks);
   searchInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing) searchBooks();
+    if (e.key !== 'Enter' || e.isComposing || !searchInput.value.trim()) return;
+    e.preventDefault();
+    searchBooks();
+    // Leave the text field so arrows scroll and Tab starts at the first result.
+    document.getElementById('search-matches').focus({ preventScroll: true });
   });
   searchInput?.addEventListener('input', () => {
     syncSearchClearButton();
