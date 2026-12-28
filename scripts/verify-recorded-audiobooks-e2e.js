@@ -42,7 +42,7 @@ async function checkSeries({ mode, trace, look, finish, json, request, headers, 
   assert.doesNotMatch(JSON.stringify(results), /Set\/|Pt\.? [12]\.m4b/);
   await mode('series-prefix');
   const shortened = await look({ query: 'Quiet City Mystery of Silver Moon' }, true);
-  assert.deepEqual(shortened.results.map(item => item.volume), [3]);
+  assert.deepEqual(shortened.results.map(item => item.volume), [3, 1, 2]);
   await mode('series');
   const choice = results[1];
   const addVolume = () => json(add, 'POST', { selection: choice.selection, confirmSet: true }, 202);
@@ -116,13 +116,19 @@ async function checkSeries({ mode, trace, look, finish, json, request, headers, 
   await mode('series-standalone');
   const standalone = await look({ query: 'Harry Potter Order of Phoenix' }, true);
   assert.deepEqual(standalone.results.map(item => item.title), ['Harry Potter and the Order of the Phoenix']);
+  await mode('series-eight');
+  const directSet = await look({ query: 'Harry Potter Order of Phoenix' }, true);
+  assert.deepEqual(directSet.results.map(item => item.volume), [5, 1, 2, 3, 4, 6, 7, 8]);
+  assert.equal(new Set(directSet.results.map(item => item.selection)).size, 8);
   await mode('series-long');
   const broad = await look({ query: 'Harry Potter' }, true);
   assert.deepEqual(broad.results.map(item => item.volume), Array.from({ length: 14 }, (_, i) => i + 1));
   for (const query of ['Harry Potter and the Order of the Phoenix', 'Harry Potter Order of Phoenix',
     'Harry Potter and the Order of Phoenix', 'Harry Potter order opf phoenix']) {
     const response = await look({ query }, true);
-    assert.deepEqual(response.results.map(item => item.volume), [5], query);
+    const expected = query === 'Harry Potter and the Order of the Phoenix' ? [5]
+      : [5, ...broad.results.map(item => item.volume).filter(volume => volume !== 5)];
+    assert.deepEqual(response.results.map(item => item.volume), expected, query);
     assert.equal(response.results[0].recommended, false);
   }
   assert.deepEqual((await look({ query: 'Harry Potter and the Order of the Moon' }, true)).results, []);

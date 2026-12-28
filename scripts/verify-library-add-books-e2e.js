@@ -263,21 +263,30 @@ async function verifyOffline(browser, origin, viewport) {
 }
 
 async function verifyLongResults(browser, origin, viewport) {
-  const recordings = Array.from({ length: 8 }, (_, i) => ({
-    title: 'Quiet City ' + (i + 1), volume: i + 1, selection: 'recording-' + i,
-    author: 'Mira Reed', format: 'M4B', source: 'torbox', bytes: 500000000
+  const recordings = [5, 1, 2, 3, 4, 6, 7, 8].map(volume => ({
+    title: volume === 5 ? 'Harry Potter and the Order of the Phoenix' : 'Harry Potter ' + volume,
+    volume, selection: 'recording-' + volume, author: 'J. K. Rowling', format: 'M4B', source: 'torbox', bytes: 500000000
   }));
   const { page, context, state } = await openPage(browser, origin, viewport, { recordings });
   await check(viewport.name + ': scroll past book four to the last audiobook and ebook', async () => {
     const works = Array.from({ length: 29 }, (_, i) => work('w' + i, edition('e' + i, 'Novel ' + i, 'Mira Reed')));
+    works.splice(0, 3, work('four', ...[1, 2, 3].map(n => edition('four-' + n, 'Harry Potter 4', 'J. K. Rowling'))));
     state.answer = answerWith(works, { gutenberg: ok });
     await openSearchTab(page);
-    await page.locator('#search-input').fill('Quiet City');
+    await page.locator('#search-input').fill('Harry Potter Order of Phoenix');
     await page.locator('#search-input').press('Enter');
     await page.getByText('8 audiobooks · 29 ebooks', { exact: true }).waitFor({ timeout: 5000 });
     const rows = page.locator('#audiobook-results .recording-result');
-    assert.equal(await rows.count(), 8);
+    assert.deepEqual(await rows.locator('.result-card-title').allTextContents(), recordings.map(item => item.title));
+    assert.equal(await rows.locator('.result-card-action:enabled').count(), 8);
+    assert.equal(await rows.locator('.edition-disclosure').count(), 0);
+    const heading = page.locator('#search-results').getByRole('heading', { name: 'Ebooks', exact: true });
+    assert((await rows.last().boundingBox()).y < (await heading.boundingBox()).y);
+    await page.locator('#search-results .result-card[data-work-id="four"] .edition-disclosure').waitFor();
     if (!viewport.mobile) {
+      await page.bringToFront();
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'search-matches');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await page.keyboard.press('ArrowDown');
       await page.waitForFunction(() => scrollY > 0, null, { timeout: 1500 });
       await page.keyboard.press('PageDown');
@@ -291,10 +300,17 @@ async function verifyLongResults(browser, origin, viewport) {
       for (let i = 0; i < 24; i++) {
         const box = await row.count() && await row.boundingBox();
         if (box && box.y >= 0 && box.y + box.height < viewport.height - 60) break;
-        if (!viewport.mobile) await page.keyboard.press('PageDown');
-        else if (browserType === playwright.webkit) await page.evaluate(() => scrollBy(0, 300));
-        else await page.mouse.wheel(0, 300);
-        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (!viewport.mobile) {
+          const before = await page.evaluate(() => scrollY);
+          await page.keyboard.press('PageDown');
+          // WebKit animates page jumps. Wait for progress before the next key.
+          await page.waitForFunction(y => scrollY > y ||
+            scrollY + innerHeight >= document.documentElement.scrollHeight - 1, before, { timeout: 2500 });
+        } else {
+          if (browserType === playwright.webkit) await page.evaluate(() => scrollBy(0, 300));
+          else await page.mouse.wheel(0, 300);
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        }
       }
       const box = await row.boundingBox({ timeout: 1000 });
       assert(box && box.y >= 0 && box.y < viewport.height, JSON.stringify(box));

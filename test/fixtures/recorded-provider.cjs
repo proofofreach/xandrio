@@ -296,8 +296,9 @@ async function reply(url, { headers, method, body, signal }) {
           return json([{ ...download(42, name + ' - J. K. Rowling', [{ id: 1, name: name + '.m4b', size: 100000 }]),
             download_type: 'torrent' }, { ...single(), download_type: 'torrent' }]);
         }
-        if (mode === 'series-long' && query.toLowerCase() === 'harry potter') {
-          const files = Array.from({ length: 14 }, (_, i) => {
+        if ((mode === 'series-long' && query.toLowerCase() === 'harry potter') ||
+            (mode === 'series-eight' && query === 'Harry Potter Order of Phoenix')) {
+          const files = Array.from({ length: mode === 'series-eight' ? 8 : 14 }, (_, i) => {
             const title = i === 4 ? 'Order of the Phoenix' : 'Story ' + (i + 1);
             return { id: i, name: 'Set/' + (i + 1) + '. Harry Potter and the ' + title + '.m4b', size: 100000 };
           });

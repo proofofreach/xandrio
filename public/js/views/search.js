@@ -467,12 +467,18 @@ function editionChoices(work, alternative = false) {
 
 // Group only one unambiguous, full-title and author match. The action for
 // each ebook keeps its provider and edition, including shelf and retry state.
+function showingSeries() {
+  return recordingItems.filter(item => item.volume).length > 1;
+}
+
 function groupRecordingEditions() {
   pairedWorks.clear();
   if (!recordingResults) return;
+  const separateEbooks = showingSeries();
   const rows = recordingResults.querySelectorAll('.recording-result');
   for (const row of rows) {
     delete row.dataset.workId;
+    delete row.dataset.coverWorkId;
     row.querySelector('.edition-disclosure')?.remove();
   }
   recordingItems.forEach((item, index) => {
@@ -482,6 +488,10 @@ function groupRecordingEditions() {
       findOtherEdition([item], work));
     if (matches.length !== 1 || pairedWorks.has(matches[0].id) || !rows[index]) return;
     const [work] = matches;
+    // Keep every audiobook in one uninterrupted list. A matching ebook
+    // can still supply artwork without moving its actions into the series.
+    rows[index].dataset.coverWorkId = work.id;
+    if (separateEbooks) return;
     pairedWorks.add(work.id);
     rows[index].dataset.workId = work.id;
     rows[index].insertAdjacentHTML('beforeend', editionChoices(work, true));
@@ -494,7 +504,7 @@ function groupRecordingEditions() {
 function syncRecordingCovers() {
   recordingResults?.querySelectorAll('.recording-result').forEach((row, index) => {
     const shell = row.querySelector('.result-cover-shell');
-    const edition = workById.get(row.dataset.workId)?.bestEdition;
+    const edition = workById.get(row.dataset.coverWorkId)?.bestEdition;
     const item = recordingItems[index];
     const image = shell.querySelector('img');
     if (!image) {
@@ -508,8 +518,8 @@ function syncRecordingCovers() {
 
 function tryEbookCover(image) {
   const row = image.closest('.recording-result');
-  if (!row?.dataset.workId || image.dataset.alternate) return false;
-  const url = safeResultCoverUrl(workById.get(row.dataset.workId)?.bestEdition);
+  if (!row?.dataset.coverWorkId || image.dataset.alternate) return false;
+  const url = safeResultCoverUrl(workById.get(row.dataset.coverWorkId)?.bestEdition);
   if (!url || url === image.src) return false;
   image.dataset.alternate = 'true';
   image.src = url;
@@ -654,7 +664,7 @@ function applySearchMetadata(updates) {
     card.querySelector('.result-cover-shell')?.insertAdjacentHTML('beforeend', coverImage(work.bestEdition, index === 0));
   });
   bindSearchCovers();
-  if (pairedWorks.size) syncRecordingCovers();
+  if (recordingItems.length) syncRecordingCovers();
 }
 
 function observeSearchLoadMore() {
@@ -797,6 +807,9 @@ function renderSearchResults() {
     <span data-search-load-status aria-live="polite"></span>
   </div>`;
   searchLoadMore = searchResults.querySelector('[data-search-load-more-wrap]');
+  if (showingSeries()) {
+    searchLoadMore.insertAdjacentHTML('beforebegin', '<h3 class="search-work-group-title">Ebooks</h3>');
+  }
   if (lastSearchWorks.length > pairedWorks.size) {
     appendSearchResultBatch();
     observeSearchLoadMore();
@@ -1753,7 +1766,7 @@ export function initSearch(options = {}) {
       renderFormat();
     },
     onResults(items, draw) {
-      const regroup = pairedWorks.size || items.length;
+      const regroup = recordingItems.length || items.length;
       recordingItems = items;
       if (regroup && lastSearchWorks.length) {
         reconcileResults(() => { draw?.(); renderSearchResults(); });
@@ -1779,6 +1792,16 @@ export function initSearch(options = {}) {
   document.getElementById('search-format')?.addEventListener('click', event => {
     const button = event.target.closest('[data-format]');
     if (button) setSearchFormat(button.dataset.format);
+  });
+  // WebKit can keep consuming navigation keys after a search field hands
+  // off focus. Only handle the region itself, never its interactive controls.
+  document.getElementById('search-matches').addEventListener('keydown', event => {
+    if (event.target !== event.currentTarget || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const page = Math.max(1, window.innerHeight - 140);
+    const step = { ArrowDown: 48, ArrowUp: -48, PageDown: page, PageUp: -page }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    window.scrollBy(0, step);
   });
   searchBtn?.addEventListener('click', searchBooks);
   searchInput?.addEventListener('keydown', (e) => {
