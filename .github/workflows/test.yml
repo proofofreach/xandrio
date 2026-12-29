@@ -26,7 +26,7 @@ jobs:
       # Let every shard finish, so one run shows every failing suite.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +49,7 @@ jobs:
           wait "$npm_pid"
       - name: Install headless browsers
         run: npx playwright install --with-deps chromium webkit --only-shell
-      - run: npm test -- --shard ${{ matrix.shard }}/3
+      - run: npm test -- --shard ${{ matrix.shard }}/8
 
   media:
     if: github.event.repository.private == false
