@@ -240,15 +240,17 @@ module.exports = async function checkCatalogs({ dir, mode, trace, look, json, fi
   const creditsOffset = (await trace()).length;
   const credits = await look({ query: 'Project Hail Mary' }, true);
   const recordings = [...credits.results, ...credits.requests];
-  assert.equal(recordings.length, 15);
+  assert.equal(recordings.length, 19);
   const typo = recordings.find(r => r.title === 'Frankenstain');
   const original = recordings.find(r => r.title === 'Frankenstein');
   assert(typo?.selection && original?.selection && typo.selection !== original.selection);
   assert.equal(typo.author, 'Mary Shelley');
   const artwork = await Promise.all(recordings.map(r => request(r.coverUrl, 'GET')));
   assert.deepEqual(recordings.filter((_, i) => artwork[i].status !== 200).map(r => r.name).sort(),
-    ['Silent Lake - Winter Rain', 'The Other Book']);
+    ['Legends of Dune Book 2 The Battle of Corrin - Brian Herbert, Kevin J. Anderson', 'Silent Lake - Winter Rain', 'The Other Book']);
+  assert.equal(recordings.find(r => r.title === 'Dawn of the Dreadfuls').author, 'Jane Austen and Steve Hockensmith');
   const creditsLog = (await trace()).slice(creditsOffset);
+  assert.deepEqual(creditsLog.match(/85\d-M\.jpg/g)?.sort(), ['851-M.jpg', '851-M.jpg', '853-M.jpg']);
   assert.deepEqual(creditsLog.match(/84\d-M\.jpg/g)?.sort(), [840, 841, 842, 843, 844, 847, 847].map(n => n + '-M.jpg'));
   assert.doesNotMatch(creditsLog, /createtorrent|requestdl|LEAK/);
   console.log('PASS reversed titles, reader credits and repeated jackets without guessing ambiguous books');
