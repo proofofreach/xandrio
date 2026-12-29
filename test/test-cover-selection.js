@@ -39,12 +39,21 @@ async function main() {
     // A sparse title page or a binding can still be the only usable image.
     const scan = Buffer.alloc(SAMPLE_WIDTH * SAMPLE_HEIGHT, 255);
     const binding = Buffer.alloc(scan.length, 35);
+    const boldTitle = Buffer.alloc(scan.length, 255);
+    const distributed = Buffer.alloc(scan.length, 255);
     for (let y = 0; y < SAMPLE_HEIGHT; y++) {
       const start = y * SAMPLE_WIDTH;
       if ([15, 18, 34, 54].includes(y)) scan.fill(60, start + 4, start + SAMPLE_WIDTH - 4);
       binding.fill(79, start, start + 4);
+      // The same ink can be concentrated on an interior title page or
+      // distributed across a deliberately light cover.
+      if (y >= 6 && y < 30) {
+        for (let x = 4; x < SAMPLE_WIDTH - 4; x += 3) boldTitle[start + x] = 25;
+      }
+      for (let x = 4; x < SAMPLE_WIDTH - 4; x += 8) distributed[start + x] = 25;
     }
-    for (const frame of [scan, binding]) {
+    assert.equal(measureGrayscaleFrame(distributed).preferAlternative, false);
+    for (const frame of [scan, binding, boldTitle]) {
       const quality = measureGrayscaleFrame(frame);
       assert.equal(quality.lowInformation, false);
       assert.equal(quality.preferAlternative, true, 'try a better matched edition without rejecting this scan');

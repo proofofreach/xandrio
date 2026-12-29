@@ -72,6 +72,104 @@ async function withService(overrides, fn) {
 }
 
 (async () => {
+  await test('only a unique uncredited built-in listing can back a matching byline in this search', async () => {
+    const { listingJacket } = require('../lib/audiobook-listing-jackets');
+    const { describeRelease, recordingPeers } = require('../lib/audiobook-selection');
+    const indexed = { ...describeRelease({ name: 'Readings by Jack Kerouac on the Beat Generation' }), source: 'catalog' };
+    const byline = { ...describeRelease({ name: 'On the Road - Jack Kerouac' }), source: 'stremio' };
+    const duplicate = { ...describeRelease({ name: 'Readings on the Beat Generation' }),
+      source: 'stremio', catalog: 'audiobookbay', listing: '/abss/older-listing/',
+      poster: 'https://ecx.images-amazon.com/images/I/51STORY123X._AA200_.jpg' };
+    const find = (a, b, others = [byline]) => {
+      const items = [a, b, ...others];
+      return listingJacket(a, items, recordingPeers(items), 'private-test-key');
+    };
+    const candidate = find(indexed, duplicate);
+    const coauthor = { ...describeRelease({ name: 'Another Work - Jack Kerouac & William S. Burroughs' }), source: 'stremio' };
+    assert.deepEqual(find(indexed, duplicate, [coauthor]), candidate);
+    assert.equal(candidate.listing, duplicate.listing);
+    assert.equal(candidate.author, byline.author);
+    assert.equal(candidate.title, duplicate.title);
+    assert.equal(candidate.image, 'https://m.media-amazon.com/images/I/51STORY123X._SL500_.jpg');
+    assert(!find(indexed, duplicate, []), 'no independent writer credit');
+    assert(!find(indexed, duplicate, [byline, { ...duplicate, listing: '/abss/second/' }]));
+    assert(!find(indexed, duplicate, [byline, { ...duplicate, author: 'Different Person' }]));
+    for (const changes of [
+      { catalog: 'custom' }, { source: 'catalog' }, { volume: 3 }, { author: 'John Reed' },
+      { title: duplicate.title + ' II' }, { name: duplicate.title + ' (abridged)' },
+      { listing: '//example.org/abss/unsafe' }, { listing: '/abss/PRIVATE-test-key/' },
+      { listing: '/abss/other/?token=private' }, { listing: '/abss/../books/' },
+      { poster: 'https://example.org/files/1.jpg' }, { poster: duplicate.poster + '?signature=private' }
+    ]) assert(!find(indexed, { ...duplicate, ...changes }), JSON.stringify(changes));
+    for (const changes of [{ name: 'Readings - Jack Kerouac on the Beat Generation' }, { volume: 2 },
+      { source: 'stremio' }, { poster: 'https://example.org/poster.jpg' }, { author: 'Jack Kerouac on the Lost Generation' }
+    ]) assert(!find({ ...indexed, ...changes }, duplicate));
+    assert(!find({ ...indexed, language: 'it' }, { ...duplicate, language: 'en' }));
+  });
+
+  await test('a listing must confirm its own heading, cover ID and explicit writer line without redirects', async () => {
+    const { verifiedListingPoster } = require('../lib/audiobook-listing-jackets');
+    const hint = { listing: '/abss/a-single-release/', title: 'Letters on the River', author: 'Mary West',
+      image: 'https://m.media-amazon.com/images/I/51STORY123X._SL500_.jpg' };
+    const page = '<div class="post"><div class="postTitle"><h1>Letters on the River</h1></div>' +
+      '<div class="postContent"><div class="center"><p><a><img alt="Letters on the River " ' +
+      'src="http://ecx.images-amazon.com/images/I/51STORY123X._AA200_.jpg"></a></p></div>' +
+      '<p><span></span></p><p>Mary West(Author)<br>Read by Joe Doe</p><div class="des">Description</div></div></div>';
+    const calls = [];
+    const read = (body, input = hint, opts = {}) => verifiedListingPoster(input, {
+      signal: new AbortController().signal,
+      lookupImpl: async () => [{ address: '8.8.8.8', family: 4 }],
+      fetchImpl: async (url, init) => {
+        calls.push([url.href, init.method, init.redirect, Object.keys(init.headers).sort()]);
+        return typeof body === 'string' ? new Response(body, { headers: { 'Content-Type': 'text/html; charset=UTF-8' } }) : body;
+      }, ...opts
+    });
+    assert.equal(await read(page), hint.image);
+    assert.deepEqual(calls, [['https://audiobookbay.lu/abss/a-single-release/', 'GET', 'manual', ['Accept', 'User-Agent']]]);
+    for (const other of [
+      page.replace('Mary West', 'Mary East'), page.replace('(Author)', '(Narrator)'),
+      page.replace('Mary West(Author)', 'Other Writer(Author)<br>Mary West(Author)'),
+      page.replace('<p>Mary West', '<p>Notes<br>Mary West'),
+      page.replace('Letters on the River</h1>', 'Letters on the River II</h1>'),
+      page.replace('51STORY123X', '51STORY124X'), page.replace('alt="Letters', 'alt="Songs'),
+      page.replace('postContent', 'comments'), page + page,
+      new Response(page, { headers: { 'Content-Type': 'text/plain' } }),
+      new Response(page + ' '.repeat(524288), { headers: { 'Content-Type': 'text/html' } })
+    ]) assert(!await read(other));
+    calls.length = 0;
+    assert(!await read(Response.redirect('https://example.org/abss/another/')));
+    assert.equal(calls.length, 1);
+    assert(!await read(page, hint, { signal: AbortSignal.abort() }));
+    assert(!await read(page, hint, { lookupImpl: async () => [{ address: '127.0.0.1', family: 4 }] }));
+    assert(!await read(page, { ...hint, listing: '//example.org/abss/another/' }));
+    assert.equal(calls.length, 1);
+  });
+
+  await test('duplicate proof is scoped to a manual thumbnail and never persists the listing', async () => {
+    const listingJacket = { listing: '/abss/one-release/', author: 'Mary West', title: 'Letters on the River',
+      image: 'https://m.media-amazon.com/images/I/51STORY123X._SL500_.jpg' };
+    const row = { source: 'audiobook', title: 'Letters', author: 'Mary West on the River' };
+    const signal = new AbortController().signal;
+    for (const audibleCoverProxy of [undefined, 'http://proxy.example:8888']) {
+      const visits = [];
+      await withService({ audibleCoverProxy, lookupImpl: async host => { visits.push(host); throw new Error('offline'); } },
+        async (service, dir) => {
+          const linked = service.register(row, { signal, listingJacket });
+          const manual = service.register(row, { signal, manual: true, listingJacket });
+          const ordinary = service.register(row, { signal, manual: true });
+          if (audibleCoverProxy) assert.notEqual(manual.key, ordinary.key, 'a later matching result must bypass an earlier miss');
+          await service.resolve(linked.key, { thumbnail: true });
+          await service.resolve(manual.key, { retry: true });
+          assert.deepEqual(visits, []);
+          await service.resolve(manual.key, { retry: true, thumbnail: true });
+          assert.equal(visits.filter(host => host === 'audiobookbay.lu').length, audibleCoverProxy ? 1 : 0);
+          service.register({ title: 'Other book' });
+          await service.flush();
+          assert.doesNotMatch(await fs.readFile(path.join(dir, 'descriptors.json'), 'utf8'), /one-release|51STORY123X|Letters/);
+        });
+    }
+  });
+
   await test('only canonical public book images can cross the manual artwork proxy', async () => {
     const { amazonPosterImage, requiresCoverProxy } = require('../lib/audible-jackets');
     const cdn = 'https://m.media-amazon.com';
@@ -869,7 +967,8 @@ async function withService(overrides, fn) {
   });
 
   await test('existing audiobook previews keep good jackets and repair old scans without discarding the only copy', async () => {
-    for (const mode of ['keep', 'repair', 'offline']) {
+    for (const [prefix, mode] of [['thumbnail|', 'keep'], ['thumbnail|', 'repair'], ['thumbnail|', 'offline'],
+      ['thumbnail:v2|', 'keep'], ['thumbnail:v2|', 'repair'], ['thumbnail:v2|', 'offline']]) {
       let calls = 0;
       await withService({
         inspectVisualQuality: async file => ({ status: 'measured', preferAlternative: (await fs.readFile(file))[2] === 1 }),
@@ -881,7 +980,7 @@ async function withService(overrides, fn) {
       }, async (service, dir) => {
         const { key } = service.register({ source: 'audiobook', title: 'An Old Book', author: 'S. Hunt' },
           { manual: true, signal: new AbortController().signal });
-        const legacy = require('crypto').createHash('sha256').update('thumbnail|' + key).digest('hex').slice(0, 32);
+        const legacy = require('crypto').createHash('sha256').update(prefix + key).digest('hex').slice(0, 32);
         const bytes = jpegFixture();
         bytes[2] = mode === 'keep' ? 3 : 1;
         await fs.writeFile(path.join(dir, legacy + '.img'), bytes);
