@@ -106,8 +106,10 @@ The optional Audible fallback for manual searches requires a separate,
 operator-supplied `AUDIBLE_COVER_PROXY_URL`. It accepts an HTTP or HTTPS
 proxy origin without credentials. Catalog and image requests use the same
 CONNECT proxy, with no redirects or direct retries. Xandrio accepts only
-catalog metadata and a JPEG URL on the fixed image host. A provider poster
-or redirect cannot contact these hosts directly through search covers.
+catalog metadata and a JPEG URL on the fixed image host. For an existing
+Amazon poster, it reconstructs the URL from an allowlisted image ID or
+numeric Goodreads photo path on that same host. It rejects links containing
+query strings. A poster or redirect cannot contact these hosts directly.
 The DNS and network isolation requirements below also apply to this proxy.
 The other search-cover sources keep their existing transport.
 

@@ -249,6 +249,23 @@ module.exports = async function checkCatalogs({ dir, mode, trace, look, json, fi
   assert.doesNotMatch(creditsLog, /createtorrent|requestdl|LEAK/);
   console.log('PASS reversed titles, reader credits and repeated jackets without guessing ambiguous books');
 
+  await mode('reader-jackets-posters');
+  const posterStart = (await trace()).length;
+  const posters = await look({ query: 'First Thought' }, true);
+  const posterRows = [...posters.results, ...posters.requests];
+  assert.equal(posterRows.length, 5);
+  assert.doesNotMatch(JSON.stringify(posterRows), /images-amazon|media-amazon|default_cover|topsecret/);
+  assert.doesNotMatch((await trace()).slice(posterStart), /images-amazon|media-amazon|default_cover/);
+  const loaded = [];
+  for (const r of posterRows) {
+    if ((await request(r.coverUrl, 'GET')).status === 200) loaded.push(r.title);
+  }
+  assert.deepEqual(loaded.sort(), ['An Older Book', 'First Thought Best Thought', 'The Blue Book']);
+  const posterLog = (await trace()).slice(posterStart);
+  assert.equal(posterLog.match(/GET m\.media-amazon\.com /g)?.length, 2);
+  assert.doesNotMatch(posterLog, /api\.audible|images-amazon|createtorrent|requestdl|LEAK|UNEXPECTED/);
+  console.log('PASS proxied catalog posters skip tracking links and fall back from generic images');
+
   await mode('reader-jackets-audible');
   const proxyStart = (await trace()).length;
   const manual = await look({ query: 'George Orwell' }, true);

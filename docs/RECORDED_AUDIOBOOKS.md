@@ -14,7 +14,9 @@ Recordings by the same author can share one Open Library lookup for up to 90 sec
 
 For a translation without local artwork, Xandrio can follow an edition’s original title or ask Wikidata for translations and series order using a public Open Library author ID. It compares titles on the server. A confirmed match can use the original book’s jacket. These checks never select audio files, start transfers or add a recording to the library.
 
-An operator can set `AUDIBLE_COVER_PROXY_URL` to a trusted HTTP or HTTPS CONNECT proxy. Only a manual **Add books** search can use this fallback. When other sources miss, Xandrio checks the listing’s title and credited author against Audible. It requests the catalog entry and cover image through the proxy. It skips Audible when the proxy is missing or unavailable. Opening an ebook and importing a recording never start an Audible lookup.
+An operator can set `AUDIBLE_COVER_PROXY_URL` to a trusted HTTP or HTTPS CONNECT proxy for manual **Add books** searches. If a listing supplies an Amazon jacket, Xandrio requests a search-sized copy through the proxy using only a recognized public image ID. It ignores generic provider icons.
+
+When the other sources miss, Xandrio checks the listing’s title and credited author against Audible. Both the catalog request and the image use the proxy. If the proxy is missing or unavailable, Xandrio skips those requests. Opening an ebook and importing a recording never start an Audible lookup.
 
 Selecting a recording requests the larger artwork for the library and offline player. If it takes too long, Xandrio can save the thumbnail instead.
 
