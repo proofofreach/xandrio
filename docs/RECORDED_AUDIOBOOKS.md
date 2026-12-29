@@ -8,9 +8,15 @@ To find a particular reading, type the title or series and the narrator’s full
 
 For wider coverage, **Include The Pirate Bay** and **Include Knaben** are separate options under **All sources**. They start off. Each enabled index receives manual searches, including **Find a recorded audiobook**. Automatic checks when you open a book skip both. API Bay searches The Pirate Bay’s audiobook category. [Knaben](https://knaben.org/api/v1/) indexes several sources, including The Pirate Bay. When both find the same release, Xandrio checks its files once through TorBox. Seed counts supplied by an index need no extra tracker lookup.
 
-Search shows the recording’s jacket when available. Xandrio loads the first four covers right away and fetches the rest as you scroll. If a catalog has no usable artwork, Xandrio looks for the same title and author or uses the paired ebook’s cover. The headphones icon stays visible when no cover loads.
+Search shows the recording’s own jacket first. Xandrio requests the first four covers right away and fetches the rest as you scroll. If the catalog has no usable artwork, Xandrio looks for a matching book jacket or uses the paired ebook’s cover. The headphones stay visible while the image loads and whenever a match is missing or ambiguous.
 
-In an author search, multiple titles can share one Open Library lookup for up to 90 seconds. Xandrio checks each title and author before showing a thumbnail. It can recognize an author’s initials at the start of a release name and remove a trailing iTunes label without changing the release used for verification. Selecting a recording requests the larger artwork for the library and offline player. If it takes too long, Xandrio can save the thumbnail instead. Searching alone never imports a recording.
+Recordings by the same author can share one Open Library lookup for up to 90 seconds. Xandrio checks titles, credits, edition details and volume numbers. It can recognize initials, reader credits and titles written in either order in an unlabeled filename. Separate releases can share a jacket. Each keeps its own **Add** or **Request** action.
+
+For a translation without local artwork, Xandrio can follow an edition’s original title or ask Wikidata for translations and series order using a public Open Library author ID. It compares titles on the server. A confirmed match can use the original book’s jacket. These checks never select audio files, start transfers or add a recording to the library.
+
+An operator can set `AUDIBLE_COVER_PROXY_URL` to a trusted HTTP or HTTPS CONNECT proxy. Only a manual **Add books** search can use this fallback. When other sources miss, Xandrio checks the listing’s title and credited author against Audible. It requests the catalog entry and cover image through the proxy. It skips Audible when the proxy is missing or unavailable. Opening an ebook and importing a recording never start an Audible lookup.
+
+Selecting a recording requests the larger artwork for the library and offline player. If it takes too long, Xandrio can save the thumbnail instead.
 
 ## Connect as an admin
 

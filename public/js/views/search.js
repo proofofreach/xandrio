@@ -651,11 +651,13 @@ function bindSearchCovers(container = searchResults) {
     image.addEventListener('load', () => {
       image.hidden = false;
       if (container === recordingResults) {
+        image.parentElement.classList.add('has-jacket');
         image.parentElement.classList.toggle('square-jacket', image.naturalWidth >= image.naturalHeight * 0.92);
       }
     });
     image.addEventListener('error', () => {
       image.hidden = true;
+      if (container === recordingResults) image.parentElement.classList.remove('has-jacket', 'square-jacket');
       if (tryEbookCover(image)) return;
       if (image.dataset.coverRetryAttempted) return;
       image.dataset.coverRetryAttempted = 'true';

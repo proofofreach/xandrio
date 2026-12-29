@@ -419,6 +419,34 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await page.setViewportSize({ width: 1190, height: 850 });
     await rows.first().scrollIntoViewIfNeeded();
     await shot('author-jackets-desktop');
+    // WebKit's service worker can fulfill an image outside page.route.
+    // Hold the upstream image response so both engines see a cold lookup.
+    await mode('reader-jackets-pending');
+    await page.setViewportSize({ width: 320, height: 640 });
+    await submit('CS Lewis');
+    const interview = rows.filter({ hasText: 'A Lost Radio Interview' });
+    const headphones = rows.locator('.result-cover-fallback:visible svg');
+    try {
+      await interview.waitFor();
+      await loading.waitFor({ state: 'hidden' });
+      await rows.first().scrollIntoViewIfNeeded();
+      assert.equal(await headphones.count(), 8);
+      assert.equal(await rows.locator('.result-cover:visible').count(), 0);
+      assert.equal(await rows.locator('.result-card-action:enabled').count(), 8);
+      await shot('pending-jackets-small');
+    } finally {
+      await releaseDetail('jackets');
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await rows.last().scrollIntoViewIfNeeded();
+    await until(async () => await headphones.count() === 1 && await interview.locator('.result-cover-fallback svg').isVisible() &&
+      await interview.locator('.result-cover').evaluate(img => img.hidden && !img.naturalWidth),
+      'only the missing interview retains its headphones');
+    assert.equal(await rows.locator('.result-cover:visible').count(), 7);
+    await interview.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await shot('mixed-jackets-iphone');
+    assert.equal(imports.length, 0);
+    console.log('PASS headphones while loading and after a miss, published artwork on scroll');
     await json('/api/audiobooks/config', 'PUT', { pirateBay: false, knaben: false });
     console.log('PASS narrator results, ZIP limitation, single retry and wider manual catalogs on phone and desktop');
     await mode('');

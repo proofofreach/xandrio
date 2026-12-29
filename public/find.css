@@ -317,6 +317,9 @@
   object-fit: contain;
   background: var(--surface-2);
 }
+/* Keep the headphones visible until the browser has decoded the jacket. */
+#search-view .recording-result .result-cover-shell:not(.has-jacket) .result-cover { visibility: hidden; }
+#search-view .recording-result .has-jacket .result-cover-fallback { display: none; }
 
 #search-view .result-card-copy {
   grid-area: copy;

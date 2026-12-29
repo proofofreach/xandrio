@@ -255,6 +255,29 @@ function jsonResponse(value) {
       }
     });
 
+    await test('the audiobook fallback checks subtitle, volume and writer before requesting an image', async () => {
+      const posters = [];
+      const image = (title, author, id, subtitle) => ({ volumeInfo: {
+        title, subtitle, authors: [author], imageLinks: { thumbnail: 'https://images.example/' + id }
+      } });
+      const results = [
+        image('The Lost Planet', 'C. S. Lewis', 'wrong-volume', 'Book 2'),
+        image('The Lost Planet', 'G. S. Lewis', 'wrong-writer', 'Book 1'),
+        image('The Lost Planet', 'C. S. Lewis', 'right', 'Book 1')
+      ];
+      const found = await fetchCoverFromGoogleBooks('The Lost Planet: Book 1', 'C.S. Lewis',
+        path.join(tempDir, 'edition.jpg'), {
+          audiobook: true, lookupImpl: async () => [{ address: '8.8.8.8', family: 4 }],
+          fetchImpl: async url => {
+            if (new URL(url).hostname === 'www.googleapis.com') return jsonResponse({ items: results });
+            posters.push(new URL(url).pathname);
+            return new Response(coverFixture());
+          }
+        });
+      assert(found);
+      assert.deepEqual(posters, ['/right']);
+    });
+
     await test('a rate-limited provider is asked once, not once per search result', async () => {
       resetRemoteRateLimits();
       try {

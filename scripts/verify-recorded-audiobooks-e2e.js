@@ -249,6 +249,7 @@ async function main(group) {
       cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: {
         ...process.env, PORT: port, HOST: '127.0.0.1', DATA_DIR: dir, CACHE_DIR: path.join(dir, 'cache'),
         XANDRIO_TOKEN: token, XANDRIO_VOICE_PROVIDERS: 'kokoro', RATE_LIMIT_WINDOW: '100',
+        AUDIBLE_COVER_PROXY_URL: 'http://cover-proxy.example:8888',
         KOKORO_AUTO_START: 'false', CHATTERBOX_AUTO_START: 'false', MOSS_NANO_AUTO_START: 'false',
         KOKORO_TTS_URL: `http://127.0.0.1:${speech.address().port}`
       }
@@ -662,7 +663,7 @@ async function main(group) {
     assert(!(await fs.readdir(path.join(dir, 'cache'))).some(name => name.startsWith(recording + '.recording')));
     if (process.argv.includes('--browser')) {
       await require('./lib/check-recorded-audiobooks-browser')({ origin, headers, credentials, json, until, mode, spoken, stop,
-        releaseDetail: () => fs.writeFile(path.join(dir, 'release-browser'), '') });
+        releaseDetail: (name = 'browser') => fs.writeFile(path.join(dir, 'release-' + name), '') });
       await start();
       const added = (await json('/api/book/quiet')).book.recordingId;
       await json('/api/book/' + added, 'DELETE');

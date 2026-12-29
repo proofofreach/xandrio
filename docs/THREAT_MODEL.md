@@ -102,7 +102,14 @@ deduplication. Existing owner synchronization and new imports remain supported.
 Search-cover URL downloads use the shared remote-fetch transport. It validates
 all DNS answers and every redirect, pins the selected address in the connector,
 preserves the URL authority for TLS/Host, and bounds response bytes and duration.
-No proxy is introduced for this path.
+The optional Audible fallback for manual searches requires a separate,
+operator-supplied `AUDIBLE_COVER_PROXY_URL`. It accepts an HTTP or HTTPS
+proxy origin without credentials. Catalog and image requests use the same
+CONNECT proxy, with no redirects or direct retries. Xandrio accepts only
+catalog metadata and a JPEG URL on the fixed image host. A provider poster
+or redirect cannot contact these hosts directly through search covers.
+The DNS and network isolation requirements below also apply to this proxy.
+The other search-cover sources keep their existing transport.
 
 When `BOOK_PROXY_URL` is set, book-acquisition requests tunnel through that
 egress proxy instead. Xandrio still checks that every DNS answer for the host

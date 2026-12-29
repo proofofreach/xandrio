@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { describeRelease, recordingCredit, matchBook, audioFiles, seriesVolumes, searchRelevance } = require('../lib/audiobook-selection');
+const { describeRelease, recordingCredit, jacketCredit, matchBook, audioFiles, seriesVolumes, searchRelevance } = require('../lib/audiobook-selection');
 const fifth = { title: 'Harry Potter and the Order of the Phoenix', author: 'J.K. Rowling' };
 for (const title of ['harry potter order of phoenix', 'Harry Potter & the Order of Phoenix',
   'Order of the Phoenix', 'Order of Phoenix', 'Harry Potter', 'J.K. Rowling', 'Harry Potter order opf phoenix']) {
@@ -54,6 +54,54 @@ assert.equal(recordingCredit(explicit).author, 'Mira Reed');
 const catalogCredit = { title: 'C.S. Lewis', author: 'Mira Reed', name: 'C.S. Lewis - Mira Reed', source: 'stremio' };
 assert.deepEqual(recordingCredit(catalogCredit), { title: catalogCredit.title, author: catalogCredit.author });
 assert.equal(describeRelease({ name: 'C.S. Lewis - Space Trilogy', author: 'Space Trilogy' }).title, 'C.S. Lewis');
+// Cover credits can recover a filename's field boundaries. They cannot
+// change the title, author, files or volume used by the import verifier.
+for (const [name, title, author, coverTitle = title] of [
+  ['CS Lewis Out of the Silent Planet - The Space Trilogy - book 1',
+    'Out of the Silent Planet - The Space Trilogy - book 1', 'C.S. Lewis', 'Out of the Silent Planet'],
+  ['Perelandra CS Lewis', 'Perelandra', 'C.S. Lewis'],
+  ['CS Lewis - El le&oacute;n, la bruja y el ropero [audible]', 'El león, la bruja y el ropero', 'C.S. Lewis'],
+  ['CS Lewis - The tales of Narnia', 'The tales of Narnia', 'C.S. Lewis'],
+  ['CS Lewis That Hideous Strength - The Space Trilogy - book 3',
+    'That Hideous Strength - The Space Trilogy - book 3', 'C.S. Lewis', 'That Hideous Strength'],
+  ['CS Lewis Perelandra - The Space Trilogy - book 2',
+    'Perelandra - The Space Trilogy - book 2', 'C.S. Lewis', 'Perelandra'],
+  ['Hästen och hans pojke, C.S Lewis (Narnia)', 'Hästen och hans pojke', 'C.S. Lewis'],
+  ['Silvertronen, CS Lewis (Narnia)', 'Silvertronen', 'C.S. Lewis'],
+  ['JRR Tolkien - The Hobbit [MP3]', 'The Hobbit', 'J.R.R. Tolkien'],
+  ['C.S. Lewis - Velho ja leijona - Äänikirja (Finnish)', 'Velho ja leijona', 'C.S. Lewis'],
+  ['C.S. Lewis - Kaspianin matka maailman aariin (Finnish)', 'Kaspianin matka maailman aariin', 'C.S. Lewis'],
+  ['The Lost City - Mira Reed - Audible', 'The Lost City', 'Mira Reed'],
+  ['Fields-of-Glass-by-Mira-Reed-audio-book', 'Fields of Glass', 'Mira Reed'],
+  ['The Fountainhead - Ayn Rand - 2007 (miok) [Audiobook] (Classic)', 'The Fountainhead', 'Ayn Rand'],
+  ['Mira Reed - The Quiet City - A Sequel', 'Mira Reed - The Quiet City - A Sequel', ''],
+  ['The Quiet City - Book 3', 'The Quiet City', 'Book 3', 'The Quiet City - Book 3'],
+  ['A Life of C.S. Lewis', 'A Life of C.S. Lewis', ''],
+  ['An Evening with CS Lewis', 'An Evening with CS Lewis', ''],
+  ['The Biography of JRR Tolkien', 'The Biography of JRR Tolkien', ''],
+  ['CS Lewis by Mira Reed', 'CS Lewis', 'Mira Reed'],
+  ['US History in Ten Minutes', 'US History in Ten Minutes', '']
+]) {
+  const raw = describeRelease({ name });
+  const release = Object.freeze({ ...raw, catalog: 'knaben', source: 'catalog' });
+  const credit = recordingCredit(release);
+  assert.deepEqual(credit, { title, author }, name);
+  assert.equal(jacketCredit(credit).title, coverTitle, name);
+  assert.deepEqual(release, { ...raw, catalog: 'knaben', source: 'catalog' });
+}
+const authority = Object.freeze({ title: 'Harry Potter and the Order of the Phoenix', author: 'J. K. Rowling' });
+const missing = { title: 'Harry Potter Order of the Phoenix', author: '' };
+assert.deepEqual(jacketCredit(missing, [authority]), authority);
+assert.deepEqual(jacketCredit(missing, [authority, { ...authority, author: 'Other Writer' }]), missing);
+assert.deepEqual(jacketCredit({ ...missing, author: 'Other Writer' }, [authority]), { ...missing, author: 'Other Writer' });
+assert.equal(jacketCredit({title: 'The City', author: ''}, [{title: 'The City', author: 'Mira Reed'}]).author, '');
+assert.equal(jacketCredit({title: 'The Lost Book Vol 2', author: ''}, [{title: 'The Lost Book Vol 3', author: 'Mira Reed'}]).author, '');
+assert.equal(jacketCredit({ ...missing, language: 'el' }, [{ ...authority, language: 'en' }]).author, '');
+assert.deepEqual(jacketCredit({ title: 'Ayn Rand', author: 'Atlas Shrugged' },
+  [{ title: 'Anthem', author: 'Ayn Rand' }]), { title: 'Atlas Shrugged', author: 'Ayn Rand' });
+assert.equal(recordingCredit({ title: 'CS Lewis', author: 'Tales', name: 'CS Lewis - Tales', source: 'stremio' }).title, 'CS Lewis');
+const unsafeName = 'CS Lewis - &#104;ttps:&#47;&#47;private.example&#47;token';
+assert(!recordingCredit({ ...describeRelease({name:unsafeName}), source:'catalog' }).title.includes('https://'));
 const book = { title: 'The Quiet City', author: 'Mira Reed', language: 'en' };
 const match = (name, metadata = {}) => matchBook(book, describeRelease({ name, ...metadata }));
 for (const name of ['The Quiet City - Mira Reed', 'Mira Reed - The Quiet City [MP3]', 'The_Quiet_City by Mira Reed (Unabridged).m4b',
