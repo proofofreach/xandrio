@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { describeRelease, recordingCredit, jacketCredit, matchBook, audioFiles, seriesVolumes, searchRelevance } = require('../lib/audiobook-selection');
+const { describeRelease, recordingCredit, recordingPeers, recordingJacket, jacketCredit, matchBook, audioFiles, seriesVolumes, searchRelevance } = require('../lib/audiobook-selection');
 const fifth = { title: 'Harry Potter and the Order of the Phoenix', author: 'J.K. Rowling' };
 for (const title of ['harry potter order of phoenix', 'Harry Potter & the Order of Phoenix',
   'Order of the Phoenix', 'Order of Phoenix', 'Harry Potter', 'J.K. Rowling', 'Harry Potter order opf phoenix']) {
@@ -100,6 +100,43 @@ assert.equal(jacketCredit({ ...missing, language: 'el' }, [{ ...authority, langu
 assert.deepEqual(jacketCredit({ title: 'Ayn Rand', author: 'Atlas Shrugged' },
   [{ title: 'Anthem', author: 'Ayn Rand' }]), { title: 'Atlas Shrugged', author: 'Ayn Rand' });
 assert.equal(recordingCredit({ title: 'CS Lewis', author: 'Tales', name: 'CS Lewis - Tales', source: 'stremio' }).title, 'CS Lewis');
+// A title repeated on the wrong side of an index separator is not an
+// independent author credit when the add-on identifies that same work.
+const twin = { name: 'Homage to Catalonia -- George Orwell (Audiobook, Mp3)', source: 'catalog' };
+Object.assign(twin, describeRelease(twin));
+const bothWays = { title: 'George Orwell', author: 'Homage to Catalonia', source: 'catalog' };
+const trusted = { title: 'Homage to Catalonia', author: 'George Orwell', source: 'stremio' };
+const jacketWith = (...others) => recordingJacket(twin, recordingCredit(twin), recordingPeers([twin, ...others]));
+assert.deepEqual(jacketWith(bothWays, trusted), { title: trusted.title, author: trusted.author });
+assert.equal(jacketWith(bothWays, trusted, { ...bothWays, source: 'stremio' }).author, '');
+assert.equal(jacketWith(bothWays, { ...trusted, source: 'catalog' }).author, '');
+assert.equal(twin.author, '');
+function groupedCredits(names) {
+  const listings = names.map(name => typeof name === 'string'
+    ? { ...describeRelease({ name }), source: 'catalog' } : name);
+  const peers = recordingPeers(listings);
+  return listings.map(item => recordingJacket(item, recordingCredit(item), peers));
+}
+const gatsby = groupedCredits(['The Great Gatsby - F. Scott Fitzgerald (Unabridged)',
+  'F. Scott Fitzgerald - The Great Gatsby', 'The Great Gatsby - F. Scott Fitzgerald (BBC 1998)']);
+assert(gatsby.every(row => row.unordered), 'two mirrored filename credits cannot resolve their own order');
+assert.equal(gatsby[2].author, 'F. Scott Fitzgerald');
+for (const [title, author, names] of [
+  ['The Martian', 'Andy Weir', ['The Martian - Andy Weir - Chapterized',
+    'The Martian - Andy Weir - Audible Audiobook MP3 CBR 64k', 'The Martian by Andy Weir 2013 [160kbps]']],
+  ['Frankenstein', 'Mary Shelley', ['Mary Shelley - Frankenstein - Äänikirja (Finnish)',
+    'Mary Shelley - 1818 - Frankenstein - Norsk Lydbok', 'Frankenstein by Mary Shelley - BBC Radio - SeymourDAC']],
+  ['Jane Eyre', 'Charlotte Bronte', ['Jane Eyre - Charlotte Bronte (Unabridged - Naxos)', 'Jane Eyre by Charlotte Bronte']],
+  ['Brave New World', 'Aldous Huxley', ['Aldous Huxley - Brave New World - AudioBook - MP3 - Slimoo',
+    'Brave New World [BBC] By Aldous Huxley ABEE', { source: 'catalog', title: 'Brave New World',
+      author: 'Aldous Huxley', name: 'Brave New World Aldous Huxley 2008 miok Audiobook Classics' }]]
+]) {
+  for (const row of groupedCredits(names)) assert.deepEqual([row.title, row.author], [title, author]);
+}
+assert.notEqual(groupedCredits(['Other - 1984 - A Story', 'A Tale by Other'])[0].title, 'A Story');
+assert.notEqual(groupedCredits(['Old Town - Mira Reed - Part 2', 'Old Town by Mira Reed'])[0].title, 'Old Town');
+assert.notEqual(groupedCredits(['Old Town - Mira Reed (Unabridged - Book 3)', 'Old Town by Mira Reed'])[0].title, 'Old Town');
+assert.equal(groupedCredits(['Under the Sky by Maria DE SOUZA'])[0].author, 'Maria DE SOUZA');
 const unsafeName = 'CS Lewis - &#104;ttps:&#47;&#47;private.example&#47;token';
 assert(!recordingCredit({ ...describeRelease({name:unsafeName}), source:'catalog' }).title.includes('https://'));
 const book = { title: 'The Quiet City', author: 'Mira Reed', language: 'en' };
