@@ -20,6 +20,9 @@ const requestTitles = ['Desolation Angels', 'Tristessa', 'The Subterraneans', 'B
 const requestHash = index => (index + 8).toString(16).padStart(40, '0');
 const listingId = page => 'abb:' + Buffer.from(page).toString('base64');
 const selectedPage = 'https://audiobookbay.lu/abss/kerouac-bigsur/';
+const creditPage = 'https://audiobookbay.lu/abss/album-credit/';
+const creditTitle = 'Readings on the Beat Generation';
+const creditPoster = 'http://ecx.images-amazon.com/images/I/51STORY123X._AA200_.jpg';
 const streamTracker = 'udp://first.example:6969/announce';
 const pageTracker = 'https://backup.example/announce';
 const authorTitles = ['The Fountainhead', 'Atlas Shrugged', 'Anthem', 'We the Living',
@@ -31,6 +34,9 @@ const readerBook = 'Harry Potter and the Order of the Phoenix';
 const lewis = ['The Great Divorce', 'Mere Christianity', 'Screwtape Letters', 'Space Trilogy',
   'The Abolition of Man', 'The Problem of Pain', 'Perelandra', 'The Four Loves', 'That Hideous Strength'];
 function indexedJackets(mode) {
+  if (mode === 'reader-jackets-duplicate') return [
+    'On the Road - Jack Kerouac', 'Visions of Gerard - Jack Kerouac', 'Readings by Jack Kerouac on the Beat Generation'
+  ];
   if (mode === 'reader-jackets-posters') return ['The Passion of Ayn Rand, by Barbara Branden'];
   if (mode === 'reader-jackets-audible') return [
     'A Hanging - George Orwell', 'TMS World of George Orwell', 'The Black River - John Mills',
@@ -204,11 +210,25 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
   if (url.hostname !== 'api.torbox.app' && (auth || (decodeURIComponent(url.href).includes(key) && url.href !== delivery))) {
     trace('LEAK'); throw new Error('TorBox credential forwarded');
   }
+  if (mode === 'reader-jackets-duplicate' && url.href === creditPage) {
+    if (method !== 'GET' || body || new Headers(headers).get('accept') !== 'text/html' ||
+        new Headers(headers).has('cookie') || new Headers(headers).has('referer')) {
+      trace('LEAK'); throw new Error('Unsafe listing lookup');
+    }
+    return new Response('<div class="post"><div class="postTitle"><h1>' + creditTitle + '</h1></div>' +
+      '<div class="postContent"><div class="center"><p class="center"><a><img src="' + creditPoster +
+      '" alt="' + creditTitle + ' "></a></p></div><p><span></span></p><p>Jack Kerouac(Author)<br>Readings</p>' +
+      '<div class="des"><a href="https://audio.example/never">Audio</a></div></div></div>',
+    { headers: { 'Content-Type': 'text/html' } });
+  }
   if (url.hostname === 'api.audible.com' || url.hostname === 'm.media-amazon.com') {
     const leak = () => { trace('LEAK'); throw new Error('Unapproved Audible request'); };
     if (dispatcher.proxy !== 'http://cover-proxy.example:8888' || method !== 'GET' ||
         url.protocol !== 'https:' || new Headers(headers).has('cookie')) leak();
     if (url.hostname === 'm.media-amazon.com') {
+      if (mode === 'reader-jackets-duplicate' && !url.search && route === '/images/I/51STORY123X._SL500_.jpg') {
+        return new Response(fs.readFileSync(path.resolve(__dirname, '../../public/icon-192.png')));
+      }
       if (mode === 'reader-jackets-posters' && !url.search && [
         '/images/I/51ABC1234XL._SL500_.jpg',
         '/images/S/compressed.photo.goodreads.com/books/1567890123i/123456789._SY500_.jpg'
@@ -452,6 +472,10 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
       catalogs: [{ id: 'latest', type: 'audiobook', extra: [{ name: 'search' }] }]
     });
     if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
+      if (mode === 'reader-jackets-duplicate') return Response.json({ metas: !preset ? [] : [
+        { id: 'road-75', name: 'Another Work - Jack Kerouac & William S. Burroughs' },
+        { id: listingId(creditPage), name: creditTitle, poster: creditPoster }
+      ] });
       if (mode === 'reader-jackets-credits') return Response.json({ metas: !preset ? [] : [
         { id: 'road-66', name: 'Frankenstain - Mary Shelley', poster: 'https://audiobookbay.lu/images/default_cover.jpg' },
         { id: 'road-67', name: 'Pride and Prejudice and Zombies: Dawn of the Dreadfuls' },
