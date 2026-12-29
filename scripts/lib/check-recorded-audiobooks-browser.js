@@ -553,7 +553,7 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     // feed and poll schedule together. The normal API test ages a saved job.
     const longWait = process.env.RECORDINGS_WAIT_FOR_STALL === '1';
     if (longWait) {
-      await mode('request-incomplete-peer');
+      await mode('request-incomplete-idle');
       const activity = page.locator('.import-activity-card').filter({ hasText: 'Big Sur' });
       const waiting = page.locator('summary').filter({ hasText: 'Waiting for a source' });
       await waiting.waitFor({ timeout: 355000 });
