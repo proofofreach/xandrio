@@ -501,6 +501,7 @@ Promise.all(userDataStores.map(store => store.load().catch(error => {
 }))).catch(() => {});
 const searchCoverService = createSearchCoverService({
   cacheDir: path.join(CACHE_DIR, 'search-covers'),
+  audibleCoverProxy: process.env.AUDIBLE_COVER_PROXY_URL,
   getDimensions: getJpegDimensions,
   fetchCoverByISBN,
   fetchCoverByOpenLibraryWorkKey,
