@@ -31,7 +31,7 @@ const readerBook = 'Harry Potter and the Order of the Phoenix';
 const lewis = ['The Great Divorce', 'Mere Christianity', 'Screwtape Letters', 'Space Trilogy',
   'The Abolition of Man', 'The Problem of Pain', 'Perelandra', 'The Four Loves', 'That Hideous Strength'];
 function indexedJackets(mode) {
-  if (mode === 'reader-jackets-posters') return [];
+  if (mode === 'reader-jackets-posters') return ['The Passion of Ayn Rand, by Barbara Branden'];
   if (mode === 'reader-jackets-audible') return [
     'A Hanging - George Orwell', 'TMS World of George Orwell', 'The Black River - John Mills',
     'The Missing Edition - John Mills', 'Some Very Long Title', 'The Last Letter - John Mills',
@@ -248,6 +248,30 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
   const legacyImageHost = /(?:^|\.)(?:ssl-)?images-amazon\.com\.?$/.test(url.hostname);
   if (dispatcher.proxy || legacyImageHost || url.hostname === 'audio.example' ||
       route === '/leak.jpg' || route === '/images/default_cover.jpg') trace('LEAK');
+  if (mode === 'reader-jackets-posters') {
+    if (url.hostname === 'prodimage.images-bn.com') return new Response(null, { status: 404 });
+    if (url.hostname === 'openlibrary.org') {
+      const q = url.searchParams.get('q');
+      if (q === 'isbn:9780916366377') return Response.json({ docs: [{
+        author_name: ['Bill Henderson'], editions: { docs: [{ title: 'The Pushcart Prize X: Best of the Small Presses',
+          subtitle: '1985-86 (Pushcart Prize)', isbn: ['9780916366377'] }] }
+      }] });
+      if (q?.includes('The Passion of Ayn Rand')) return Response.json({ docs: [{
+        title: 'The Passion of Ayn Rand', author_name: ['Barbara Branden'], cover_i: 871,
+        editions: { docs: [{ title: 'The Passion of Ayn Rand', cover_i: 872 }] }
+      }] });
+    }
+    // A mostly white title page, then a visually distinct edition jacket.
+    const scan = url.hostname === 'covers.openlibrary.org' && route === '/b/id/871-M.jpg';
+    if (scan || (url.hostname === 'covers.openlibrary.org' && route === '/b/id/872-M.jpg') ||
+        url.href === 'https://books.google.com/books/content?vid=ISBN9780916366377&printsec=frontcover&img=1&zoom=1') {
+      const pattern = scan ? 'color=white:s=320x480,drawbox=x=30:y=100:w=260:h=14:c=black:t=fill,' +
+        'drawbox=x=60:y=370:w=200:h=12:c=black:t=fill' : 'testsrc2=s=320x480';
+      return new Response(require('node:child_process').execFileSync('ffmpeg', [
+        '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', pattern, '-frames:v', '1', '-f', 'mjpeg', 'pipe:1'
+      ]));
+    }
+  }
   if (mode.startsWith('reader-jackets') && url.hostname === 'query.wikidata.org') {
     const q = url.searchParams.get('query');
     if (!q.includes('"OL1234A"') || /lewis|livre|titre|token|topsecret|private|havet|stormen|island|desert/i.test(q)) {
@@ -444,7 +468,9 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
           poster: 'https://m.media-amazon.com/images/I/51ABC1234XL.jpg?signature=topsecret' },
         { id: 'road-64', name: 'The Blue Book - C. S. Lewis',
           poster: 'https://audiobookbay.lu/images/default_cover.jpg' },
-        { id: 'road-65', name: 'Unknown', poster: 'https://audiobookbay.lu/images/default_cover.jpg' }
+        { id: 'road-65', name: 'Unknown', poster: 'https://audiobookbay.lu/images/default_cover.jpg' },
+        { id: 'road-72', name: 'The Pushcart Prize X: Best of the Small Presses, 1985-1986 - ed. Bill Henderson',
+          poster: 'https://prodimage.images-bn.com/pimages/9780916366377_p0_v1_s1200x630.jpg' }
       ] });
       if (mode.startsWith('reader-')) {
         const metas = [{ id: 'reader-title', name: readerBook + ' - J.K. Rowling' },

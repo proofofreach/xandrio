@@ -259,15 +259,24 @@ module.exports = async function checkCatalogs({ dir, mode, trace, look, json, fi
   const posterStart = (await trace()).length;
   const posters = await look({ query: 'First Thought' }, true);
   const posterRows = [...posters.results, ...posters.requests];
-  assert.equal(posterRows.length, 5);
-  assert.doesNotMatch(JSON.stringify(posterRows), /images-amazon|media-amazon|default_cover|topsecret/);
-  assert.doesNotMatch((await trace()).slice(posterStart), /images-amazon|media-amazon|default_cover/);
+  assert.equal(posterRows.length, 7);
+  assert.doesNotMatch(JSON.stringify(posterRows), /images-amazon|media-amazon|default_cover|topsecret|9780916366377/);
+  assert.doesNotMatch((await trace()).slice(posterStart), /images-amazon|media-amazon|default_cover|images-bn|books\.google/);
   const loaded = [];
   for (const r of posterRows) {
-    if ((await request(r.coverUrl, 'GET')).status === 200) loaded.push(r.title);
+    const response = await request(r.coverUrl, 'GET');
+    if (response.status === 200) loaded.push(r.title);
+    if (/^The (Passion|Pushcart)/.test(r.title)) {
+      const image = Buffer.from(await response.arrayBuffer());
+      assert(image.length > 5000, 'the illustrated jacket replaces a sparse scan or a failed poster');
+      assert(image.equals(Buffer.from(await (await request(r.coverUrl, 'GET')).arrayBuffer())));
+    }
   }
-  assert.deepEqual(loaded.sort(), ['An Older Book', 'First Thought Best Thought', 'The Blue Book']);
+  assert.deepEqual(loaded.sort(), ['An Older Book', 'First Thought Best Thought', 'The Blue Book',
+    'The Passion of Ayn Rand', 'The Pushcart Prize X: Best of the Small Presses, 1985-1986']);
   const posterLog = (await trace()).slice(posterStart);
+  assert.deepEqual(posterLog.match(/87\d-M\.jpg/g), ['871-M.jpg', '872-M.jpg']);
+  assert.equal(posterLog.match(/GET books\.google\.com \/books\/content/g)?.length, 1);
   assert.equal(posterLog.match(/GET m\.media-amazon\.com /g)?.length, 2);
   assert.doesNotMatch(posterLog, /api\.audible|images-amazon|createtorrent|requestdl|LEAK|UNEXPECTED/);
   console.log('PASS proxied catalog posters skip tracking links and fall back from generic images');

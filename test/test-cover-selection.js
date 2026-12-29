@@ -5,7 +5,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const { ensureBookCover, validatedLibraryCoverInfo } = require('../server').__test;
-const { inspectCoverVisualQuality } = require('../lib/cover-visual-quality');
+const { inspectCoverVisualQuality, measureGrayscaleFrame, SAMPLE_WIDTH, SAMPLE_HEIGHT } = require('../lib/cover-visual-quality');
 
 async function main() {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'xandrio-cover-selection-'));
@@ -34,6 +34,21 @@ async function main() {
     assert.equal(meaningfulVisualQuality.status, 'measured');
     assert.equal(meaningfulVisualQuality.lowInformation, false,
       'a high-contrast designed cover fixture must remain eligible');
+    assert.equal(meaningfulVisualQuality.preferAlternative, false);
+
+    // A sparse title page or a binding can still be the only usable image.
+    const scan = Buffer.alloc(SAMPLE_WIDTH * SAMPLE_HEIGHT, 255);
+    const binding = Buffer.alloc(scan.length, 35);
+    for (let y = 0; y < SAMPLE_HEIGHT; y++) {
+      const start = y * SAMPLE_WIDTH;
+      if ([15, 18, 34, 54].includes(y)) scan.fill(60, start + 4, start + SAMPLE_WIDTH - 4);
+      binding.fill(79, start, start + 4);
+    }
+    for (const frame of [scan, binding]) {
+      const quality = measureGrayscaleFrame(frame);
+      assert.equal(quality.lowInformation, false);
+      assert.equal(quality.preferAlternative, true, 'try a better matched edition without rejecting this scan');
+    }
 
     const outputPath = path.join(tempRoot, 'selected-cover.jpg');
     const book = { id: 'semantic-cover', title: 'Semantic Cover', author: 'Author' };

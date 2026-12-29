@@ -784,6 +784,118 @@ async function withService(overrides, fn) {
     });
   });
 
+  await test('a scan can yield to one stronger jacket and the selected image survives cache hits and import', async () => {
+    for (const outcome of ['strong', 'weak', 'failed', 'unknown', 'original']) {
+      const paths = [];
+      await withService({
+        resolveOpenLibraryIdentity: async () => ({ confidence: { level: 'high' }, coverId: 201, alternateCoverId: 202 }),
+        inspectVisualQuality: async file => {
+          const first = (await fs.readFile(file))[2] === 1;
+          if (!first && outcome === 'unknown') return { status: 'unknown' };
+          return { status: 'measured', lowInformation: false, preferAlternative: first ? outcome !== 'original' : outcome === 'weak' };
+        },
+        fetchImpl: async url => {
+          const path = new URL(url).pathname;
+          paths.push(path);
+          const bytes = jpegFixture();
+          bytes[2] = path.includes('201-') ? 1 : 2;
+          if (bytes[2] === 2 && outcome === 'failed') return new Response(null, { status: 503 });
+          return responseFor(bytes, String(url));
+        }
+      }, async (service, dir) => {
+        const { key } = service.register({ source: 'audiobook', title: 'The Long Road', author: 'Ed Stone' },
+          { signal: new AbortController().signal, manual: true });
+        const expected = outcome === 'strong' ? 2 : 1;
+        const preview = () => service.resolve(key, { thumbnail: true });
+        const pair = await Promise.all([preview(), preview()]);
+        assert.deepEqual(pair.map(p => p.buffer[2]), [expected, expected], outcome);
+        assert.equal((await preview()).buffer[2], expected);
+        assert.equal((await service.cachedThumbnail(key)).buffer[2], expected);
+        assert.equal((await fs.readdir(dir)).length, 1, 'no rejected candidate or partial file remains');
+        assert.equal((await service.resolve(key)).buffer[2], expected);
+        assert.deepEqual(paths, ['/b/id/201-M.jpg', ...(outcome === 'original' ? [] : ['/b/id/202-M.jpg']),
+          '/b/id/20' + expected + '-L.jpg']);
+      });
+    }
+  });
+
+  await test('a valid local edition keeps its jacket when the parent title differs', async () => {
+    const images = [];
+    await withService({
+      resolveOpenLibraryIdentity: (input, options) => resolveOpenLibraryIdentity(input, {
+        ...options, lookupImpl: async () => [{ address: '8.8.8.8', family: 4 }],
+        fetchImpl: async () => Response.json({ docs: [{ title: 'The Blue Cycle', author_name: ['Ada Hunt'], cover_i: 400,
+          editions: { docs: [{ title: 'Blue Cycle Book 2', cover_i: 401 }] } }] })
+      }),
+      inspectVisualQuality: async () => ({ status: 'measured', preferAlternative: images.length === 1 }),
+      fetchImpl: async url => { images.push(new URL(url).pathname); return responseFor(jpegFixture(), String(url)); }
+    }, async service => {
+      const { key } = service.register({ source: 'audiobook', title: 'Blue Cycle Book 2', author: 'Ada Hunt' },
+        { manual: true, signal: new AbortController().signal });
+      assert(await service.resolve(key, { thumbnail: true }));
+      assert.deepEqual(images, ['/b/id/401-M.jpg']);
+    });
+  });
+
+  await test('a weak shared author image needs an edition of the same verified work', async () => {
+    for (const change of [{}, { key: '/works/OL2W' }, { subtitle: 'Book 3' }, { author_name: ['Other Writer'] }]) {
+      const calls = [], images = [];
+      const work = { title: 'An Island in the Wind', author_name: ['Ada Hunt'], key: '/works/OL1W', cover_i: 203 };
+      await withService({
+        resolveOpenLibraryIdentity: (input, options) => resolveOpenLibraryIdentity(input, {
+          ...options, lookupImpl: async () => [{ address: '8.8.8.8', family: 4 }],
+          fetchImpl: async url => {
+            const query = new URL(url).searchParams.get('q');
+            calls.push(query);
+            const edition = { title: work.title, cover_i: 204, subtitle: change.subtitle };
+            return Response.json({ docs: query.startsWith('author:') ? [work] : [{
+              ...work, key: change.key || work.key, author_name: change.author_name || work.author_name, editions: { docs: [edition] }
+            }] });
+          }
+        }),
+        inspectVisualQuality: async () => ({ status: 'measured', preferAlternative: images.length === 1 }),
+        fetchImpl: async url => {
+          images.push(new URL(url).pathname);
+          return responseFor(jpegFixture(), String(url));
+        }
+      }, async service => {
+        const { key } = service.register({ source: 'audiobook', title: work.title, author: 'Ada Hunt' },
+          { byAuthor: true, signal: new AbortController().signal, manual: true });
+        assert(await service.resolve(key, { thumbnail: true }));
+        assert.equal(calls.length, 2);
+        assert.deepEqual(images, Object.keys(change).length ? ['/b/id/203-M.jpg'] : ['/b/id/203-M.jpg', '/b/id/204-M.jpg']);
+      });
+    }
+  });
+
+  await test('existing audiobook previews keep good jackets and repair old scans without discarding the only copy', async () => {
+    for (const mode of ['keep', 'repair', 'offline']) {
+      let calls = 0;
+      await withService({
+        inspectVisualQuality: async file => ({ status: 'measured', preferAlternative: (await fs.readFile(file))[2] === 1 }),
+        resolveOpenLibraryIdentity: async () => {
+          calls++;
+          return mode === 'offline' ? null : { confidence: { level: 'high' }, coverId: 302 };
+        },
+        fetchImpl: async url => responseFor(jpegFixture(), String(url))
+      }, async (service, dir) => {
+        const { key } = service.register({ source: 'audiobook', title: 'An Old Book', author: 'S. Hunt' },
+          { manual: true, signal: new AbortController().signal });
+        const legacy = require('crypto').createHash('sha256').update('thumbnail|' + key).digest('hex').slice(0, 32);
+        const bytes = jpegFixture();
+        bytes[2] = mode === 'keep' ? 3 : 1;
+        await fs.writeFile(path.join(dir, legacy + '.img'), bytes);
+        for (let i = 0; i < 2; i++) {
+          const preview = await service.resolve(key, { thumbnail: true });
+          assert.equal(preview.buffer[2], mode === 'repair' ? 7 : bytes[2]);
+          assert.deepEqual(await fs.readFile(preview.filePath), preview.buffer);
+        }
+        assert.equal(calls, mode === 'keep' ? 0 : 1);
+        assert.equal((await fs.readdir(dir)).length, 1);
+      });
+    }
+  });
+
   await test('pending jacket batches stop on disconnect and disclose no posters or download credentials', async () => {
     const queries = [], controller = new AbortController();
     await withService({
@@ -811,6 +923,56 @@ async function withService(overrides, fn) {
       assert.equal(await pending, null);
       assert.equal(queries.length, count);
     });
+  });
+
+  await test('a broken bookstore poster can recover by exact ISBN, editor and edition with no private fields', async () => {
+    const isbn = '9780916366377';
+    const coverUrl = 'https://prodimage.images-bn.com/pimages/' + isbn + '_p0_v1_s1200x630.jpg';
+    const title = 'The Prize X: Best of the Presses';
+    const edition = { title, subtitle: '1985-86 (The Prize)', isbn: [isbn], language: ['eng'] };
+    const record = { title: title + ', 1985-1986', author: 'ed. Bill Henderson', language: 'en', coverUrl };
+    for (const [name, item, changes, expected] of [
+      ['exact published edition', {}, {}, true],
+      ['other year', {}, { subtitle: '1985-87 (The Prize)' }, false],
+      ['different volume', {}, { title: title.replace(' X', ' IX') }, false],
+      ['different ISBN', {}, { isbn: ['9780141439518'] }, false],
+      ['different credit', { author: 'Other Writer' }, {}, false],
+      ['unknown writer', { author: '' }, {}, false],
+      ['different language', { language: 'fr' }, {}, false],
+      ['invalid checksum', { coverUrl: coverUrl.replace(isbn, '9780916366378') }, {}, false],
+      ['unrelated host', { coverUrl: coverUrl.replace('images-bn.com', 'images-bn.com.example') }, {}, false],
+      ['tracking parameter', { coverUrl: coverUrl + '?token=private' }, {}, false],
+      ['image placeholder', {}, {}, false],
+      ['redirected thumbnail', {}, {}, false],
+      ['automatic lookup', {}, {}, false]
+    ]) {
+      const requests = [];
+      await withService({
+        fetchImpl: async url => {
+          const u = new URL(url);
+          requests.push(u);
+          if (u.hostname === 'openlibrary.org') return Response.json({ docs: [{
+            title, author_name: ['Bill Henderson'], editions: { docs: [{ ...edition, ...changes }] }
+          }] });
+          if (u.hostname !== 'books.google.com') return new Response(null, { status: 404 });
+          if (name === 'redirected thumbnail') return redirectResponse('https://covers.example/fake.jpg');
+          const image = jpegFixture();
+          if (name === 'image placeholder') Buffer.from('89504e470d0a1a0a', 'hex').copy(image);
+          return responseFor(image, u.href);
+        }
+      }, async service => {
+        const { key } = service.register({ source: 'audiobook', ...record, ...item },
+          { signal: new AbortController().signal, manual: name !== 'automatic lookup' });
+        assert.equal(!!(await service.resolve(key, { thumbnail: true })), expected, name);
+        const [poster, lookup, image] = requests;
+        assert.equal(poster.href, item.coverUrl || coverUrl);
+        if (lookup) assert.equal(lookup.searchParams.get('q'), 'isbn:' + isbn);
+        if (expected) assert.equal(image?.href, 'https://books.google.com/books/content?vid=ISBN' + isbn + '&printsec=frontcover&img=1&zoom=1');
+        if (!expected && !['redirected thumbnail', 'image placeholder'].includes(name)) assert(!image, name);
+        if (['automatic lookup', 'invalid checksum', 'unrelated host', 'tracking parameter'].includes(name)) assert(!lookup, name);
+        assert(requests.length <= 3, name);
+      });
+    }
   });
 
   await test('a failed medium image can fall back to the large image without a new search', async () => {

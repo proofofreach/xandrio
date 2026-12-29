@@ -12,6 +12,8 @@ Search shows the recording’s own jacket first. Xandrio requests the first four
 
 Recordings by the same author can share one Open Library lookup for up to 90 seconds. Xandrio checks titles, credits, edition details and volume numbers. It can recognize initials, reader credits and titles written in either order in an unlabeled filename. Separate releases can share a jacket. Each keeps its own **Add** or **Request** action.
 
+If an Open Library preview looks like a plain binding or a title page, Xandrio can try one other jacket for the same work. It keeps the first image if the second one fails or looks equally sparse. During a manual search, a broken Barnes & Noble image link can also provide an ISBN. Xandrio checks the edition title and the author or editor in Open Library before asking Google Books for that ISBN’s jacket.
+
 When a listing puts the series first, Xandrio checks the book title, series and number against the same edition. If a listing credits two writers and uses only a subtitle, another recording in the search must confirm the full title and Open Library must credit one of those writers.
 
 If a long, single-word title differs by one vowel, Xandrio can use the spelling from another recording credited to the same author. Open Library must confirm that spelling, and an exact edition takes priority. This affects only the cover. The catalog title and the recording you choose stay the same.
