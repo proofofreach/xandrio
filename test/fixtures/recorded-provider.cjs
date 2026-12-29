@@ -31,6 +31,7 @@ const readerBook = 'Harry Potter and the Order of the Phoenix';
 const lewis = ['The Great Divorce', 'Mere Christianity', 'Screwtape Letters', 'Space Trilogy',
   'The Abolition of Man', 'The Problem of Pain', 'Perelandra', 'The Four Loves', 'That Hideous Strength'];
 function indexedJackets(mode) {
+  if (mode === 'reader-jackets-posters') return [];
   if (mode === 'reader-jackets-audible') return [
     'A Hanging - George Orwell', 'TMS World of George Orwell', 'The Black River - John Mills',
     'The Missing Edition - John Mills', 'Some Very Long Title', 'The Last Letter - John Mills',
@@ -207,6 +208,10 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
     if (dispatcher.proxy !== 'http://cover-proxy.example:8888' || method !== 'GET' ||
         url.protocol !== 'https:' || new Headers(headers).has('cookie')) leak();
     if (url.hostname === 'm.media-amazon.com') {
+      if (mode === 'reader-jackets-posters' && !url.search && [
+        '/images/I/51ABC1234XL._SL500_.jpg',
+        '/images/S/compressed.photo.goodreads.com/books/1567890123i/123456789._SY500_.jpg'
+      ].includes(route)) return new Response(fs.readFileSync(path.resolve(__dirname, '../../public/icon-192.png')));
       if (url.search || !/^\/images\/I\/(?:essay|lecture|bad)\._SL500_\.jpg$/.test(route)) leak();
       if (route.includes('/bad.')) return Response.redirect('https://jackets.example/leak.jpg');
       return new Response(fs.readFileSync(path.resolve(__dirname, '../../public/icon-192.png')));
@@ -239,7 +244,9 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
     if (title === 'Proxy Failure') throw new Error('Proxy down');
     leak();
   }
-  if (dispatcher.proxy || url.hostname === 'audio.example' || route === '/leak.jpg') trace('LEAK');
+  const legacyImageHost = /(?:^|\.)(?:ssl-)?images-amazon\.com\.?$/.test(url.hostname);
+  if (dispatcher.proxy || legacyImageHost || url.hostname === 'audio.example' ||
+      route === '/leak.jpg' || route === '/images/default_cover.jpg') trace('LEAK');
   if (mode.startsWith('reader-jackets') && url.hostname === 'query.wikidata.org') {
     const q = url.searchParams.get('query');
     if (!q.includes('"OL1234A"') || /lewis|livre|titre|token|topsecret|private|havet|stormen|island|desert/i.test(q)) {
@@ -411,6 +418,17 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
       catalogs: [{ id: 'latest', type: 'audiobook', extra: [{ name: 'search' }] }]
     });
     if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
+      if (mode === 'reader-jackets-posters') return Response.json({ metas: !preset ? [] : [
+        { id: 'road-61', name: 'First Thought Best Thought',
+          poster: 'http://ecx.images-amazon.com/images/I/51ABC1234XL._BO2,204,203,200_AA300_.jpg' },
+        { id: 'road-62', name: 'An Older Book',
+          poster: 'https://images-na.ssl-images-amazon.com/images/S/compressed.photo.goodreads.com/books/1567890123i/123456789.jpg' },
+        { id: 'road-63', name: 'Untrusted',
+          poster: 'https://m.media-amazon.com/images/I/51ABC1234XL.jpg?signature=topsecret' },
+        { id: 'road-64', name: 'The Blue Book - C. S. Lewis',
+          poster: 'https://audiobookbay.lu/images/default_cover.jpg' },
+        { id: 'road-65', name: 'Unknown', poster: 'https://audiobookbay.lu/images/default_cover.jpg' }
+      ] });
       if (mode.startsWith('reader-')) {
         const metas = [{ id: 'reader-title', name: readerBook + ' - J.K. Rowling' },
           { id: mode === 'reader-limited' ? 'limited-reader-zip' : 'reader-zip', name: readerZip }];

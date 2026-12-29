@@ -72,6 +72,30 @@ async function withService(overrides, fn) {
 }
 
 (async () => {
+  await test('only canonical public book images can cross the manual artwork proxy', async () => {
+    const { amazonPosterImage, requiresCoverProxy } = require('../lib/audible-jackets');
+    const cdn = 'https://m.media-amazon.com';
+    const old = 'https://ecx.images-amazon.com';
+    const secure = 'https://images-na.ssl-images-amazon.com';
+    const path = '/images/I/51ABC1234XL';
+    const expected = cdn + path + '._SL500_.jpg';
+    const goodreads = '/images/S/compressed.photo.goodreads.com/books/1567890123i/123456789.jpg';
+    for (const host of [cdn, old, secure]) {
+      assert(requiresCoverProxy(new URL(host).hostname));
+      assert.equal(amazonPosterImage(host + path + '.jpg'), expected);
+      assert.equal(amazonPosterImage(host + path + '._BO2,204,203,200_PIsitb-sticker-arrow-click,TopRight,35,-76_AA300_.jpg'), expected);
+      assert.equal(amazonPosterImage(host + goodreads), cdn + goodreads.replace('.jpg', '._SY500_.jpg'));
+    }
+    assert.equal(amazonPosterImage(cdn + '/images/W/BW_AVIF_01-T4' + path + '._SL1500_.jpg'), expected);
+    for (const url of [
+      old + path + '.jpg?key=private', old + path + '.jpg#account', old + path + '.mp3', old + '/images/I/sample.jpg',
+      old + '/images/I/1234567890A%2Fsecret.jpg', old + '/private/..' + path + '.jpg',
+      old + '.other.example' + path + '.jpg', old + ':8443' + path + '.jpg', 'https://api.audible.com' + path + '.jpg',
+      cdn + goodreads.replace('goodreads.com', 'other.example'), cdn + goodreads + '?v=secret',
+      'https://someone@m.media-amazon.com' + path + '.jpg', old.replace('https:', 'http:') + path + '.jpg'
+    ]) assert.equal(amazonPosterImage(url), undefined, url);
+  });
+
   await test('Audible is opt-in, needs an operator proxy and never follows a poster there directly', async () => {
     const signal = new AbortController().signal;
     const listing = { source: 'audiobook', title: 'A Hanging', author: 'George Orwell', manual: true };
@@ -104,6 +128,8 @@ async function withService(overrides, fn) {
       }
     }, async service => {
       for (const coverUrl of ['https://m.media-amazon.com/images/I/a.jpg', 'https://api.audible.com/image',
+        'https://images-na.ssl-images-amazon.com/images/I/51ABC1234XL.jpg',
+        'https://ecx.images-amazon.com/images/I/51ABC1234XL.jpg',
         'https://covers.example/redirect.jpg']) {
         const { key } = service.register({ ...listing, coverUrl }, { signal, manual: true });
         await service.resolve(key, { thumbnail: true });
