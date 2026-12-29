@@ -129,9 +129,14 @@ module.exports = async function checkRequests({ dir, mode, look, json, trace, st
   assert.equal(missing.label, 'No complete source found');
   assert.match(missing.detail, /0 bytes/);
   assert(missing.canCancel && missing.status === 'running');
+  await mode('request-incomplete-idle');
+  await until(async () => (await trace()).slice(stalledStart).includes('inactive transfer'), 'last peer left');
+  const inactive = await status(stalled);
+  assert(inactive.sourceUnavailable && inactive.canCancel, 'an inactive, empty request must stay hidden and cancellable');
+  assert.equal(inactive.label, missing.label);
   await json(config, 'PUT', { checkIndexSeeders: true, knaben: true });
   await start();
-  await until(async () => (await status(stalled)).sourceUnavailable, 'keep the request across index preferences');
+  await until(async () => (await status(stalled)).sourceUnavailable, 'keep the inactive request hidden across restart');
   await json(config, 'PUT', { knaben: false });
   for (const input of [query, { query: 'Big Sur' }]) {
     const results = await look(input);
