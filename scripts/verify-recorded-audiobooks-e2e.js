@@ -351,6 +351,14 @@ async function main(group) {
       await checkRequests();
       await checkCatalogs();
     }
+    async function checkFirstPlay() {
+      // First play replaces these files. The full CLI reuses them below.
+      const samples = ['voice.m4b', 'voice.mp3'].map(name => path.join(dir, name));
+      const originalSamples = await Promise.all(samples.map(file => fs.readFile(file)));
+      await require('./lib/benchmark-first-play')({ dir, origin, headers, json, request, mode, trace, credentials, until }, true);
+      await Promise.all(samples.map((file, i) => fs.writeFile(file, originalSamples[i])));
+      await json(config, 'DELETE');
+    }
     async function checkTrace() {
       assert.doesNotMatch(log, forbidden);
       assert.deepEqual((await trace()).split('\n').filter(line => /UNEXPECTED|LEAK/.test(line)), []);
@@ -358,7 +366,13 @@ async function main(group) {
     if (group === 'sources') {
       await checkSources();
       await checkTrace();
-      console.log('8 passed, 0 failed');
+      console.log('12 passed, 0 failed');
+      return;
+    }
+    if (group === 'first-play') {
+      await checkFirstPlay();
+      await checkTrace();
+      console.log('3 passed, 0 failed');
       return;
     }
     for (const manifestUrl of [
@@ -668,12 +682,10 @@ async function main(group) {
       const added = (await json('/api/book/quiet')).book.recordingId;
       await json('/api/book/' + added, 'DELETE');
     }
-    if (group === 'all') await checkSources();
-    const samples = ['voice.m4b', 'voice.mp3'].map(name => path.join(dir, name));
-    const originalSamples = await Promise.all(samples.map(file => fs.readFile(file)));
-    await require('./lib/benchmark-first-play')({ dir, origin, headers, json, request, mode, trace, credentials, until }, true);
-    await Promise.all(samples.map((file, i) => fs.writeFile(file, originalSamples[i])));
-    await json(config, 'DELETE');
+    if (group === 'all') {
+      await checkSources();
+      await checkFirstPlay();
+    }
     // Add the recording independently in the account-only mode. Check
     // automatic pairing, no duplicate fetch, then delete the ebook first.
     await mode('web');
@@ -709,7 +721,7 @@ async function main(group) {
     assert.equal((await memberAudio.arrayBuffer()).byteLength, 512);
     await checkTrace();
     console.log('PASS independent deletion, member access, no token or signed URL in logs');
-    const passed = group === 'library' ? 19 : process.argv.includes('--browser') ? 52 : 27;
+    const passed = group === 'library' ? 16 : process.argv.includes('--browser') ? 57 : 31;
     console.log(passed + ' passed, 0 failed');
   } catch (error) {
     if (!forbidden.test(log)) console.error(log.slice(-1600));
@@ -721,7 +733,7 @@ async function main(group) {
   }
 }
 function run(group) {
-  assert(['all', 'sources', 'library'].includes(group));
+  assert(['all', 'sources', 'library', 'first-play'].includes(group));
   return main(group).catch(error => { console.error(error); process.exitCode = 1; });
 }
 
