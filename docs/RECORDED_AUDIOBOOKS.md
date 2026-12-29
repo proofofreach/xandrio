@@ -12,6 +12,8 @@ Search shows the recording’s own jacket first. Xandrio requests the first four
 
 Recordings by the same author can share one Open Library lookup for up to 90 seconds. Xandrio checks titles, credits, edition details and volume numbers. It can recognize initials, reader credits and titles written in either order in an unlabeled filename. Separate releases can share a jacket. Each keeps its own **Add** or **Request** action.
 
+If a long, single-word title differs by one vowel, Xandrio can use the spelling from another recording credited to the same author. Open Library must confirm that spelling, and an exact edition takes priority. This affects only the cover. The catalog title and the recording you choose stay the same.
+
 For a translation without local artwork, Xandrio can follow an edition’s original title or ask Wikidata for translations and series order using a public Open Library author ID. It compares titles on the server. A confirmed match can use the original book’s jacket. These checks never select audio files, start transfers or add a recording to the library.
 
 An operator can set `AUDIBLE_COVER_PROXY_URL` to a trusted HTTP or HTTPS CONNECT proxy for manual **Add books** searches. If a listing supplies an Amazon jacket, Xandrio requests a search-sized copy through the proxy using only a recognized public image ID. It ignores generic provider icons.

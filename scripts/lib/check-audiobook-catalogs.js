@@ -240,12 +240,16 @@ module.exports = async function checkCatalogs({ dir, mode, trace, look, json, fi
   const creditsOffset = (await trace()).length;
   const credits = await look({ query: 'Project Hail Mary' }, true);
   const recordings = [...credits.results, ...credits.requests];
-  assert.equal(recordings.length, 13);
+  assert.equal(recordings.length, 15);
+  const typo = recordings.find(r => r.title === 'Frankenstain');
+  const original = recordings.find(r => r.title === 'Frankenstein');
+  assert(typo?.selection && original?.selection && typo.selection !== original.selection);
+  assert.equal(typo.author, 'Mary Shelley');
   const artwork = await Promise.all(recordings.map(r => request(r.coverUrl, 'GET')));
   assert.deepEqual(recordings.filter((_, i) => artwork[i].status !== 200).map(r => r.name).sort(),
     ['Silent Lake - Winter Rain', 'The Other Book']);
   const creditsLog = (await trace()).slice(creditsOffset);
-  assert.deepEqual(creditsLog.match(/84\d-M\.jpg/g)?.sort(), [840, 841, 842, 843, 844].map(n => n + '-M.jpg'));
+  assert.deepEqual(creditsLog.match(/84\d-M\.jpg/g)?.sort(), [840, 841, 842, 843, 844, 847, 847].map(n => n + '-M.jpg'));
   assert.doesNotMatch(creditsLog, /createtorrent|requestdl|LEAK/);
   console.log('PASS reversed titles, reader credits and repeated jackets without guessing ambiguous books');
 

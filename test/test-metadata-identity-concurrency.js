@@ -125,6 +125,38 @@ function searchService({ failing = new Set() } = {}) {
     fetchImpl: async () => Response.json({ docs: works.slice(1, 3) }) });
   test(wrong.confidence.level !== 'high', 'a matching surname or numbered sequel alone cannot supply artwork');
 
+  const shelley = { title: 'Frankenstein', author: 'Mary Shelley' };
+  const misspelling = { ...shelley, title: 'Frankenstain' };
+  const original = { title: shelley.title, author_name: [shelley.author], cover_i: 601 };
+  const spelling = (peers, docs = [original], item = misspelling, page = []) =>
+    resolveOpenLibraryIdentity(item, {
+      lookupImpl: publicLookup, preferExactCover: true, jacketBatch: { peers }, authorCovers: new Map(),
+      fetchImpl: async url => Response.json({ docs: new URL(url).searchParams.get('q').startsWith('author:') ? docs : page })
+    });
+  const corrected = await spelling([shelley]);
+  test(corrected.coverId === 601 && corrected.confidence.level === 'high',
+    'a long title with one vowel changed needs both the credited recording and the author catalog');
+  test((await spelling([shelley], [original], misspelling, [{ ...original, title: misspelling.title, cover_i: 602 }])).coverId === 602,
+    'an exact edition beats a similar work by the same writer');
+  const ambiguous = [
+    ['no other recording', spelling([])],
+    ['wrong peer author', spelling([{ ...shelley, author: 'Percy Shelley' }])],
+    ['different language', spelling([{ ...shelley, language: 'fi' }], [original], { ...misspelling, language: 'en' })],
+    ['numbered recording', spelling([{ ...shelley, volume: 1 }])],
+    ['changed title scope', spelling([shelley], [{ ...original, subtitle: 'Book 2' }])],
+    ['uncertain credit order', spelling([shelley], [original], { ...misspelling, unordered: true })],
+    ['competing title', spelling([shelley], [original, { ...original, title: 'Frankenstoin', cover_i: 603 }])],
+    ['known title without artwork', spelling([shelley], [original], misspelling, [{ title: misspelling.title, author_name: [shelley.author] }])],
+    ['another author', spelling([shelley], [{ ...original, author_name: ['Percy Shelley'] }])],
+    ['short name', spelling([{ ...shelley, title: 'Dracula' }], [{ ...original, title: 'Dracula' }], { ...shelley, title: 'Dracola' })],
+    ['changed consonant', spelling([shelley], [original], { ...shelley, title: 'Frankensteim' })],
+    ['second spelling error', spelling([shelley], [original], { ...shelley, title: 'Frenkenstain' })],
+    ['volume suffix', spelling([shelley], [original], { ...misspelling, title: 'Frankenstain 2' })]
+  ];
+  for (const [reason, result] of ambiguous) {
+    test(!(await result).coverId, 'no borrowed jacket for ' + reason);
+  }
+
   const slowService = searchService();
   const slowStarted = Date.now();
   await resolveOpenLibraryIdentity(input, { lookupImpl: publicLookup, fetchImpl: slowService.fetchImpl, searchConcurrency: 1 });
