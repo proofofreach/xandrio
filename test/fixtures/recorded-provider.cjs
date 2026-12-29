@@ -244,8 +244,9 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
     if (title === 'Proxy Failure') throw new Error('Proxy down');
     leak();
   }
-  if (dispatcher.proxy || url.hostname === 'audio.example' || route === '/leak.jpg' ||
-      url.hostname.endsWith('images-amazon.com') || route === '/images/default_cover.jpg') trace('LEAK');
+  const legacyImageHost = /(?:^|\.)(?:ssl-)?images-amazon\.com\.?$/.test(url.hostname);
+  if (dispatcher.proxy || legacyImageHost || url.hostname === 'audio.example' ||
+      route === '/leak.jpg' || route === '/images/default_cover.jpg') trace('LEAK');
   if (mode.startsWith('reader-jackets') && url.hostname === 'query.wikidata.org') {
     const q = url.searchParams.get('query');
     if (!q.includes('"OL1234A"') || /lewis|livre|titre|token|topsecret|private|havet|stormen|island|desert/i.test(q)) {
