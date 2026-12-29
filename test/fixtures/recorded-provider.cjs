@@ -50,7 +50,8 @@ function indexedJackets(mode) {
     'The Other Book by Jane Ward',
     'The Other Book by James Palmer',
     'The Other Book',
-    'Silent Lake - Winter Rain'
+    'Silent Lake - Winter Rain',
+    'Frankenstein by Mary Shelley - BBC Radio'
   ];
   if (mode === 'reader-jackets-originals') return [
     'C.S. Lewis - Prins Narnia', 'Caspian prins av Narnia, C.S Lewis',
@@ -286,9 +287,10 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
         ['Project Hail Mary', 'Andy Weir', 840], ['1984', 'George Orwell', 841],
         ['The Hobbit', 'J. R. R. Tolkien', 842], ['The Other Book', 'Jane Ward', 843],
         ['The Other Book', 'James Palmer', 844], ['Silent Lake', 'Winter Rain', 845],
-        ['Winter Rain', 'Silent Lake', 846]
+        ['Winter Rain', 'Silent Lake', 846], ['Frankenstein', 'Mary Shelley', 847, 'or, The Modern Prometheus'],
+        ['Frankenstein', 'Mary Shelley', 848]
       ].filter(([title, by]) => q.includes('title:"' + title + '"') || q.includes('author:"' + by + '"'));
-      return Response.json({ docs: docs.map(([title, by, cover_i]) => ({ title, author_name: [by], cover_i })) });
+      return Response.json({ docs: docs.map(([title, by, cover_i, subtitle]) => ({ title, subtitle, author_name: [by], cover_i })) });
     }
     const extra = q.startsWith('author:') ? [] : [
       ...['Velho ja leijona', 'Prinssi Kaspian', 'Väärä kirja'].map((title, i) => ({
@@ -329,7 +331,7 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
   }
   if (mode.startsWith('reader-jackets') && url.hostname === 'covers.openlibrary.org') {
     if (mode === 'reader-jackets-pending') await held('jackets', signal);
-    if (!/^\/b\/id\/8(?:0[1-9]|2[0-5]|3[0-9]|4[0-6])-M\.jpg$/.test(route)) return new Response(null, { status: 404 });
+    if (!/^\/b\/id\/8(?:0[1-9]|2[0-5]|3[0-9]|4[0-8])-M\.jpg$/.test(route)) return new Response(null, { status: 404 });
     return new Response(fs.readFileSync(path.resolve(__dirname, '../../public/icon-192.png')));
   }
   if (['api.knaben.org', 'apibay.org'].includes(url.hostname)) {
@@ -418,6 +420,9 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
       catalogs: [{ id: 'latest', type: 'audiobook', extra: [{ name: 'search' }] }]
     });
     if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
+      if (mode === 'reader-jackets-credits') return Response.json({ metas: !preset ? [] : [
+        { id: 'road-66', name: 'Frankenstain - Mary Shelley', poster: 'https://audiobookbay.lu/images/default_cover.jpg' }
+      ] });
       if (mode === 'reader-jackets-posters') return Response.json({ metas: !preset ? [] : [
         { id: 'road-61', name: 'First Thought Best Thought',
           poster: 'http://ecx.images-amazon.com/images/I/51ABC1234XL._BO2,204,203,200_AA300_.jpg' },
