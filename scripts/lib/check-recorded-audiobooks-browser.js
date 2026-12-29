@@ -396,8 +396,30 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     assert.equal(await recordings.getByText('24 seeders', { exact: true }).count(), 1);
     assert.equal(imports.length, 0);
     await shot('narrator-iphone');
-    await json('/api/audiobooks/config', 'PUT', { pirateBay: false, knaben: false });
+    await mode('reader-jackets-scroll');
+    await submit('C.S Lewis');
+    await rows.nth(8).waitFor();
+    await loading.waitFor({ state: 'hidden' });
+    assert.deepEqual((await rows.locator('.result-card-title').allTextContents()).slice(0, 4).sort(),
+      ['Mere Christianity', 'Screwtape Letters', 'Space Trilogy', 'The Great Divorce']);
+    assert.deepEqual(await rows.locator('.result-card-author').allTextContents(), Array(9).fill('C. S. Lewis'));
+    assert.equal(await rows.last().locator('.result-card-title').innerText(), 'That Hideous Strength');
+    const jackets = rows.locator('img[data-result-cover]');
+    await until(() => jackets.evaluateAll(images => images.length === 9 && images.slice(0, 4).every(img =>
+      img.loading === 'eager' && img.complete && img.naturalWidth === 192 && !img.hidden && img.getBoundingClientRect().width > 0)),
+      'four visible audiobook jackets for the author');
+    assert.equal(await jackets.last().getAttribute('src'), null, 'offscreen artwork waits for scrolling');
+    await shot('author-jackets-iphone');
+    await rows.last().scrollIntoViewIfNeeded();
+    await until(() => jackets.last().evaluate(img => img.complete && img.naturalWidth === 192 && !img.hidden),
+      'load deferred artwork on scroll');
+    assert.equal(new Set(await jackets.evaluateAll(images => images.map(img => img.src))).size, 9);
+    assert.equal(await rows.locator('.result-card-action:enabled').count(), 9);
+    assert.equal(imports.length, 0);
     await page.setViewportSize({ width: 1190, height: 850 });
+    await rows.first().scrollIntoViewIfNeeded();
+    await shot('author-jackets-desktop');
+    await json('/api/audiobooks/config', 'PUT', { pirateBay: false, knaben: false });
     console.log('PASS narrator results, ZIP limitation, single retry and wider manual catalogs on phone and desktop');
     await mode('');
     await format('audiobook');

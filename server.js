@@ -3113,7 +3113,7 @@ app.get('/api/search/sources', (req, res) => {
 
 app.get('/api/search-cover/:key', async (req, res) => {
   try {
-    const cover = await searchCoverService.resolve(req.params.key, { retry: req.query.retry === '1' });
+    const cover = await searchCoverService.resolve(req.params.key, { retry: req.query.retry === '1', thumbnail: true });
     if (!cover) {
       res.set({
         'Cache-Control': 'private, no-store',

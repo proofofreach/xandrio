@@ -178,6 +178,29 @@ module.exports = async function checkCatalogs({ dir, mode, trace, look, json, fi
   assert(!(await look({ query: fifth })).results.some(r => r.recordingId), 'deletion invalidates the local recording index');
   console.log('PASS manual-only catalogs, deduplication, seed counts and confirmed single-volume playback files');
 
+  await mode('reader-jackets');
+  const artOffset = (await trace()).length;
+  const found = await look({ query: 'C.S Lewis' });
+  const books = [...found.results, ...found.requests];
+  assert.equal(found.results.length, 2);
+  assert.equal(found.requests.length, 2);
+  assert.deepEqual(books.map(r => r.title).sort(), ['Mere Christianity', 'Screwtape Letters', 'Space Trilogy', 'The Great Divorce']);
+  assert(books.every(r => r.author === 'C.S. Lewis' && r.directMatch && r.coverUrl));
+  assert.equal(books.find(r => r.title === 'Screwtape Letters').narrator, 'John Cleese');
+  assert.doesNotMatch((await trace()).slice(artOffset), /openlibrary\.org/);
+  for (let run = 0; run < 2; run++) {
+    const jackets = await Promise.all(books.map(r => request(r.coverUrl, 'GET')));
+    for (const res of jackets) {
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-type'), 'image/png');
+      assert((await res.arrayBuffer()).byteLength > 1200);
+    }
+  }
+  const art = (await trace()).slice(artOffset);
+  assert.equal(art.match(/GET openlibrary\.org \/search\.json/g)?.length, 1);
+  assert.deepEqual(art.match(/80\d-M\.jpg/g)?.sort(), [801, 802, 803, 804].map(n => n + '-M.jpg'));
+  assert.doesNotMatch(art, /requestdl|createtorrent|LEAK/);
+
   await mode('reader-forbidden');
   const fallback = await look(query, true);
   const fromKnaben = fallback.results.filter(row => row.catalog === 'knaben' && row.volume);
