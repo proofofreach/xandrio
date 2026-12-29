@@ -17,25 +17,31 @@ env:
   IMAGE_NAME: ghcr.io/proofofreach/alexandrio
 
 jobs:
-  verify-source:
+  source-preflight:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
           fetch-depth: 0
       - name: Validate and verify signed release tag
+        id: tag
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
           git show-ref --verify --quiet "refs/tags/${RELEASE_TAG}"
-          tag_object=$(git rev-parse "${RELEASE_TAG}^{tag}")
+          tag_object=$(git rev-parse "refs/tags/${RELEASE_TAG}^{tag}")
           test "$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_object}" --jq '.verification.verified')" = true
+          commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          test "$(git rev-parse HEAD)" = "$commit"
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
       - name: Verify public repository protections
         env:
           GH_TOKEN: ${{ github.token }}
@@ -56,11 +62,11 @@ jobs:
         with:
           node-version: 24.22.1
           cache: npm
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg poppler-utils
       - run: npm ci
-      - run: npx playwright install --with-deps chromium webkit
       - name: Verify tagged version declarations
-        run: npm run release:verify -- --tag "${{ inputs.tag || github.ref_name }}"
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: npm run release:verify -- --tag "$RELEASE_TAG"
       - run: npm run audit:release
       - run: npm run check:docker-context
       - name: Validate standard and optional-engine Compose models
@@ -72,9 +78,67 @@ jobs:
       - run: npm run check:release-contacts
       - name: Lint release test matrix
         run: node scripts/release/check-release-evidence.mjs
-      - run: npm test
-      - run: npm run verify:audio:ci
-      - run: npm run test:browser
+
+  source-checks:
+    needs: source-preflight
+    if: needs.source-preflight.outputs.commit != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, media]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source-preflight.outputs.commit }}
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.22.1
+          cache: npm
+      - run: |
+          npm ci &
+          npm_pid=$!
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg poppler-utils
+          wait "$npm_pid"
+      - run: npx playwright install --with-deps chromium webkit --only-shell
+      - name: Run release checks
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [[ "$SHARD" == media ]]; then
+            npm run verify:audio:ci
+            npm run test:browser
+          else
+            npm test -- --shard "$SHARD/6"
+          fi
+
+  verify-source:
+    needs: [source-preflight, source-checks]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ needs.source-preflight.outputs.commit }}
+    steps:
+      - name: Require the signed source and every test and media job
+        if: always() && (needs.source-preflight.result != 'success' || needs.source-checks.result != 'success' || needs.source-preflight.outputs.commit == '')
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source-preflight.outputs.commit }}
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.22.1
+          cache: npm
+      - run: npm ci
       - run: npm run sbom:npm
       - name: Generate optional Python-engine declared-dependency inventories
         run: |
@@ -92,6 +156,7 @@ jobs:
           path: |
             artifacts/xandrio-npm.cdx.json
             artifacts/xandrio-*-declared.cdx.json
+          if-no-files-found: error
 
   verify-local-engine-images:
     needs: verify-source
@@ -112,7 +177,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.verify-source.outputs.commit }}
       - name: Build optional engine image
         env:
           DOCKERFILE: ${{ matrix.dockerfile }}
@@ -193,7 +258,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.verify-source.outputs.commit }}
           fetch-depth: 0
       - name: Install container smoke-test tools
         run: sudo apt-get update && sudo apt-get install -y ffmpeg zip
@@ -202,12 +267,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          VERIFIED_COMMIT: ${{ needs.verify-source.outputs.commit }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
           git show-ref --verify --quiet "refs/tags/${RELEASE_TAG}"
-          tag_object=$(git rev-parse "${RELEASE_TAG}^{tag}")
+          tag_object=$(git rev-parse "refs/tags/${RELEASE_TAG}^{tag}")
           test "$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_object}" --jq '.verification.verified')" = true
-          commit=$(git rev-list -n 1 "$RELEASE_TAG")
+          commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          test "$commit" = "$VERIFIED_COMMIT"
           git checkout --detach "$commit"
           version="${RELEASE_TAG#v}"
           printf 'tag=%s\nversion=%s\ncommit=%s\n' "$RELEASE_TAG" "$version" "$commit" >> "$GITHUB_OUTPUT"
@@ -244,7 +311,7 @@ jobs:
 
           wait_for_health() {
             local port="$1"
-            for attempt in $(seq 1 120); do
+            for _ in $(seq 1 120); do
               if curl --fail --silent "http://127.0.0.1:${port}/health" | grep --quiet '"status":"ok"'; then
                 return 0
               fi
@@ -421,7 +488,8 @@ jobs:
             printf 'Created first-release backup and checksum.\n' | tee release/first-release/backup/restore.log
 
             restore_first_release_volumes() {
-              local suffix="$1" data_volume="xandrio-first-data-${suffix}" cache_volume="xandrio-first-cache-${suffix}"
+              local suffix="$1"
+              local data_volume="xandrio-first-data-${suffix}" cache_volume="xandrio-first-cache-${suffix}"
               (cd release/first-release/backup && sha256sum --check SHA256SUMS >&2)
               docker volume rm --force "$data_volume" "$cache_volume" >/dev/null 2>&1 || true
               docker volume create "$data_volume" >/dev/null
@@ -498,13 +566,13 @@ jobs:
 
           | Gate | Result from this run | Evidence or remaining requirement |
           | --- | --- | --- |
-          | SRC-01 | Pass | verify-source: tests, Chromium smoke, calibrated audio, audit, notices, history, asset, approval, and matrix-definition gates |
+          | SRC-01 | Pass | source-preflight, source-checks and verify-source cover the signed source, tests, media, audit, notices, history, assets, approvals and matrix definition |
           | OCI-01 | Pass | amd64 exact-digest import, live Edge narration, playable audio, and Range check |
           | OCI-02 | Pass | arm64 exact-digest import, live Edge narration, playable audio, and Range check |
           | OCI-03 | Pass | exact-digest Trivy scan, build SBOM/provenance, OIDC signature, and anonymous pull |
           | DATA-01 | Pass | restart fixture and checksums on amd64 and arm64 |
           | DATA-02 / FIRST-01 | Pass | $(cat release/RELEASE_DATA_GATE.txt) |
-          | BROW-01 | Pass | verify-source browser smoke |
+          | BROW-01 | Pass | source-checks (media) browser smoke |
           | FMT-01 | Partial; reviewer required | synthetic EPUB import and playback pass on both OCI architectures; complete metadata, chapter, seek, and delete acceptance before approval |
           | TTS-01 | Partial; reviewer required | live Edge generation passes in both OCI smoke paths; verify disabled/failed Edge and local-engine/upload continuity before approval |
           | Optional-engine build safety | Pass | installed-environment SBOMs, UID/GID 1000, model-cache write, private 0600 Chatterbox reference read |

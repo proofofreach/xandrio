@@ -173,6 +173,32 @@ async function check(name, callback) {
     assert.deepEqual(shards, Array.from({ length: total }, (_, index) => index + 1), 'a shard is missing');
   });
 
+  await check('the signed release checks every shard and media before accepting the tested commit', () => {
+    const workflow = require('node:fs').readFileSync(resolve(__dirname, '../.github/workflows/docker-image.yml'), 'utf8');
+    const job = name => {
+      const start = workflow.indexOf(`\n  ${name}:\n`);
+      assert.notEqual(start, -1, name);
+      return workflow.slice(start + 1).split(/\n  [a-z][a-z-]*:\n/)[0];
+    };
+    const checks = job('source-checks');
+    assert.match(checks, /needs: source-preflight/);
+    assert.match(checks, /ref: \$\{\{ needs\.source-preflight\.outputs\.commit \}\}/);
+    assert.doesNotMatch(checks, /continue-on-error/);
+    const entries = checks.match(/shard: \[([^\]]+)\]/)[1].split(',').map(s => s.trim());
+    const total = Number(checks.match(/npm test -- --shard "\$SHARD\/(\d+)"/)[1]);
+    assert.deepEqual(entries, [...Array.from({ length: total }, (_, i) => String(i + 1)), 'media']);
+    assert.match(checks, /if \[\[ "\$SHARD" == media \]\]; then\s+npm run verify:audio:ci\s+npm run test:browser\s+else/);
+    const gate = job('verify-source');
+    assert.match(gate, /needs: \[source-preflight, source-checks\]/);
+    assert.match(gate, /if: always\(\)/);
+    for (const id of ['source-preflight', 'source-checks']) {
+      assert.ok(gate.includes(`needs.${id}.result != 'success'`), id);
+    }
+    assert.match(job('verify-local-engine-images'), /needs: verify-source/);
+    assert.match(job('build-test-candidate'), /needs: \[verify-source, verify-local-engine-images\]/);
+    assert.match(job('build-test-candidate'), /test "\$commit" = "\$VERIFIED_COMMIT"/);
+  });
+
   console.log(`${passed} passed, ${failed} failed`);
   process.exitCode = failed ? 1 : 0;
 })();
