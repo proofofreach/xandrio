@@ -403,6 +403,16 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
       ? { name: title, id: '912', info_hash: id.toUpperCase(), category: '102', seeders: String(count), username: 'never-public' }
       : { title, hash: id.toUpperCase(), categoryId: [1000000, 1003000], tracker: 'The Pirate Bay', seeders: count,
         magnetUrl: 'magnet:?private', details: 'https://other.example/ignored', description: 'private body' };
+    if (mode.startsWith('reader-availability')) {
+      // Each index reports a live release that has no complete source,
+      // and one reports a stale zero for a release that now has seeders.
+      const matches = bay ? [row('Mira Reed - Ancient Rome in 60 Minutes', requestHash(0), 7)] :
+        [row('Nora Bell - Eleanor Trent in 90 Minutes', requestHash(2), 1),
+          row('Nora Bell - Aristotle in 90 minutes', requestHash(5), 0),
+          row('Nora Bell - Hume in 90 minutes', requestHash(3), 1),
+          row('Nora Bell - Kant in 90 minutes', requestHash(4), 0)];
+      return Response.json(bay ? matches : { hits: matches });
+    }
     if (mode.startsWith('reader-jackets')) return Response.json(bay ? [] : {
       hits: indexedJackets(mode).map((name, i) => row(name, requestHash(40 + i), 20 - i))
     });
@@ -684,6 +694,7 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
         fs.writeFileSync(path.join(dir, 'release-' + batch + '-checked'), '');
       }
       if (url.searchParams.get('list_files') !== 'true' || hashes.length !== new Set(hashes).size) throw new Error('Invalid batch');
+      if (mode.startsWith('reader-availability')) return json([]);
       if (mode.startsWith('reader-jackets')) return json(indexedJackets(mode).slice(0, 2).map((name, i) => ({
         hash: requestHash(40 + i), name, files: [{ id: 1, name: lewis[i] + '.m4a', size: 50000000 }]
       })).filter(item => hashes.includes(item.hash)));
@@ -698,7 +709,7 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
         ].filter(item => hashes.includes(item.hash)));
       }
       if (mode === 'cache-down') return new Response('private body', { status: 503 });
-      if (mode === 'request-now-ready' && hashes.includes(requestHash(3))) {
+      if ((mode === 'request-now-ready' || mode === 'request-incomplete-ready') && hashes.includes(requestHash(3))) {
         return json([{ hash: requestHash(3), name: 'Big Sur - Jack Kerouac',
           files: [{ id: 1, size: size('voice.m4b'), name: 'Big Sur.m4b' }] }]);
       }
@@ -758,6 +769,9 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
       item.files[0].name = 'Big Sur.m4b';
       if (mode === 'request-hash') item.hash = miss;
       if (mode === 'request-mismatch') item.name = 'Big Sur - Someone Else';
+      if (mode.startsWith('request-incomplete-')) return json({ ...item, download_present: false, download_finished: false,
+        active: true, download_state: 'checking', progress: 0, size: -1, total_downloaded: 0, download_speed: 0,
+        peers: 1, availability: 0, seeds: 0, files: null });
       if (mode === 'request-archive') item.files[0].name = 'Big Sur.zip';
       if (mode === 'request-peers' || mode === 'request-duplicate-peers') return json({ ...item, download_present: false, download_finished: false,
         active: true, download_state: 'checking', progress: 0, size: -1, total_downloaded: 0, download_speed: 0, peers: 0, seeds: 0, files: null });

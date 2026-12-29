@@ -12,6 +12,7 @@ const recordingStreams = new Map();
 const REQUEST_TIMEOUT_MS = 15000;
 const SUCCESS_DURATION_MS = 6000;
 let region;
+let waiting;
 let options = {};
 let scope;
 let polling = false;
@@ -28,19 +29,31 @@ function clearDismissal(jobId) {
   dismissalTimers.delete(jobId);
 }
 
+function findCard(jobId) {
+  return [...(region?.children || []), ...(waiting?.children || [])].find(node => node.dataset.importJob === jobId);
+}
+
+function updateRegions() {
+  region.hidden = !region.childElementCount;
+  if (!waiting) return;
+  const group = waiting.parentElement;
+  group.hidden = !waiting.childElementCount;
+  if (group.hidden) group.open = false;
+}
+
 function dismissJob(jobId) {
   clearDismissal(jobId);
   const hidden = dismissed();
   hidden.add(jobId);
   writeJSON(storageKey(), [...hidden].slice(-100));
   // Keep the terminal state so polling does not refresh the library again.
-  [...region.children].find(node => node.dataset.importJob === jobId)?.remove();
-  region.hidden = !region.children.length;
+  findCard(jobId)?.remove();
+  updateRegions();
 }
 
 function render(job) {
   if (!region || dismissed().has(job.jobId)) return;
-  let card = [...region.children].find(node => node.dataset.importJob === job.jobId);
+  let card = findCard(job.jobId);
   if (!card) {
     card = document.createElement('article');
     card.className = 'import-activity-card download-progress-panel';
@@ -88,7 +101,6 @@ function render(job) {
     card.querySelector('[data-import-dismiss]').addEventListener('click', () => {
       dismissJob(card.dataset.importJob);
     });
-    region.append(card);
   }
   card.querySelector('[data-import-title]').textContent = job.title || 'Adding book';
   const done = terminal(job);
@@ -118,7 +130,18 @@ function render(job) {
   cancel.disabled = Boolean(job.cancellationRequested);
   cancel.textContent = job.cancellationRequested ? 'Cancelling…' : 'Cancel';
   card.dataset.status = job.status;
-  region.hidden = false;
+  // Keep stalled requests manageable on Add books without a banner on
+  // every page. Reuse the same controls if this transfer starts moving.
+  const target = waiting && job.sourceUnavailable && !done && !playLabel ? waiting : region;
+  if (card.parentElement !== target) {
+    const focused = card.contains(document.activeElement);
+    target.append(card);
+    updateRegions();
+    if (focused) {
+      const summary = target === waiting && !waiting.parentElement.open && waiting.parentElement.querySelector('summary');
+      (summary || card).focus({ preventScroll: true });
+    }
+  }
   // Start once per completion; four-second polling must not extend the toast.
   if (job.status === 'complete' && !card.dataset.opening && !card.dataset.openError && !dismissalTimers.has(job.jobId)) {
     const account = getCurrentUserId();
@@ -177,7 +200,8 @@ async function refresh() {
     for (const jobId of dismissalTimers.keys()) clearDismissal(jobId);
     jobs.clear();
     region.replaceChildren();
-    region.hidden = true;
+    waiting?.replaceChildren();
+    updateRegions();
     scope = account;
   }
   polling = true;
@@ -200,6 +224,7 @@ async function refresh() {
 export function initImportActivity(deps) {
   options = deps;
   region = document.getElementById('import-activity');
+  waiting = document.getElementById('waiting-activity');
   if (!region) return;
   window.addEventListener('xandrio:authscopechange', () => {
     for (const controller of recordingStreams.values()) controller.abort();
@@ -255,13 +280,13 @@ export function beginImport(result, isCurrent = () => true) {
     attach(jobId) {
       if (getCurrentUserId() !== account) return;
       const current = jobs.get(id);
-      const card = [...(region?.children || [])].find(node => node.dataset.importJob === id);
+      const card = findCard(id);
       jobs.delete(id);
       id = jobId;
       const existing = jobs.get(id);
       if (existing) {
         card?.remove();
-        region.hidden = !region.children.length;
+        updateRegions();
         document.dispatchEvent(new Event('xandrio:importchange'));
         return;
       }

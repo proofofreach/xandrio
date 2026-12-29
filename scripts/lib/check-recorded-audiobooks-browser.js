@@ -48,11 +48,13 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await page.locator('#audiobook-connection summary').click();
     await page.locator('#audiobook-catalog').selectOption('all');
     const checkSeeders = page.locator('#audiobook-check-seeders');
+    const checkIndexes = page.locator('#audiobook-check-index-seeders');
     const bay = page.locator('#audiobook-pirate-bay');
     const knaben = page.locator('#audiobook-knaben');
     assert.equal(await bay.isChecked(), false);
     assert.equal(await knaben.isChecked(), false);
     assert.equal(await checkSeeders.isChecked(), false);
+    assert(await checkIndexes.isHidden());
     await checkSeeders.check();
     await page.locator('#audiobook-use-custom').check();
     await page.locator('#audiobook-key').fill(credentials.apiKey);
@@ -171,7 +173,8 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await noDeadEnds();
     assert.equal(await recordings.getByRole('button', { name: 'Search again' }).count(), 1);
     assert.equal(await recordings.locator(':scope > .recording-hint').count(), 1);
-    assert.equal(await recordings.getByRole('button', { name: /^Request .* audiobook$/ }).count(), 8);
+    assert.equal(await recordings.getByRole('button', { name: /^Request .* audiobook$/ }).count(), 7);
+    assert.equal(await recordings.getByText('0 seeders', { exact: true }).count(), 0);
     assert.equal(await recordings.getByRole('button', { name: /^Add .* audiobook$/ }).count(), 0);
     await atlas.locator('.edition-disclosure summary').waitFor();
     assert.doesNotMatch(await recordings.innerText(), /No playable|No results/);
@@ -181,7 +184,8 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     const requestAtlas = recordings.getByRole('button', { name: 'Request Atlas Shrugged audiobook', exact: true });
     await requestAtlas.waitFor();
     await noDeadEnds();
-    assert.equal(await recordings.locator('.recording-result > button').count(), 8);
+    await loading.waitFor({ state: 'hidden' });
+    assert.equal(await recordings.locator('.recording-result > button').count(), 7);
     assert.doesNotMatch(await recordings.innerText(), /NaN|undefined|Recommended audiobook/);
     assert(await recordings.locator('.edition-disclosure summary').first().isVisible());
     assert(await requestAtlas.evaluate(b => b.offsetWidth >= 44 && b.offsetHeight >= 44));
@@ -222,7 +226,8 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     const titles = recordings.locator('.result-card-title');
     assert.deepEqual((await titles.allTextContents()).slice(0, 3), ['On the Road', 'Big Sur', 'Tristessa']);
     assert.equal(await recordings.getByText('1 seeder', { exact: true }).count(), 1);
-    assert.equal(await recordings.getByText('0 seeders', { exact: true }).count(), 7);
+    assert.equal(await recordings.getByText('0 seeders', { exact: true }).count(), 0);
+    assert.equal(await titles.count(), 3, 'hide recordings with no reported source');
     const countBeforeFilter = searches.length;
     await page.locator('#search-filter-toggle').click();
     await minimum.selectOption('3');
@@ -236,15 +241,16 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     await page.locator('#search-filter-apply').click();
     assert.deepEqual(await titles.allTextContents(), ['On the Road']);
     await recordings.getByRole('button', { name: 'Show all recordings' }).click();
-    assert.equal(await titles.count(), 10);
+    assert.equal(await titles.count(), 3, 'clearing the minimum does not revive unavailable releases');
     assert.equal(searches.length, countBeforeFilter, 'local filtering must not repeat searches');
     await shot('seeders-phone');
     await loading.waitFor({ state: 'hidden' });
     await resetSources();
     await mode('refine-mid-search');
     await submit('Jack Kerouac');
-    await until(async () => await bigSur.isVisible() && (await titles.count()) < 10,
-      'live matches with one detail unfinished');
+    // The earlier preview has the same three usable titles. The new count
+    // identifies the live frame while one more detail is still pending.
+    await recordings.getByText('4 seeders', { exact: true }).waitFor();
     assert(await loading.isVisible());
     const retryGate = Promise.withResolvers();
     await page.route('**/api/audiobooks/search', async route => {
@@ -384,8 +390,27 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     if (!await bay.isVisible()) await page.locator('#audiobook-connection summary').click();
     await bay.check();
     await knaben.check();
+    assert(await checkIndexes.isVisible() && !await checkIndexes.isChecked());
+    await checkIndexes.check();
     await page.locator('#audiobook-save').click();
-    await until(async () => (await json('/api/audiobooks/config')).knaben, 'manual catalogs enabled');
+    await until(async () => (await json('/api/audiobooks/config')).checkIndexSeeders, 'manual index checks enabled');
+    await mode('reader-availability');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await show('search', '#search-input');
+    await submit('Nora Bell');
+    await recordings.getByText('Hume in 90 minutes', { exact: true }).waitFor();
+    await loading.waitFor({ state: 'hidden' });
+    assert.deepEqual(await titles.allTextContents(), ['Aristotle in 90 minutes', 'Hume in 90 minutes']);
+    assert.equal(await recordings.getByText('Nora Bell', { exact: true }).count(), 2);
+    assert.equal(await recordings.getByText('Show all recordings').count(), 0);
+    assert.equal(imports.length, 0);
+    await shot('source-availability-phone');
+    await mode('reader-wide');
+    await show('settings/sources', '#unverified-sources-enabled');
+    if (!await checkIndexes.isVisible()) await page.locator('#audiobook-connection summary').click();
+    await checkIndexes.uncheck();
+    await page.locator('#audiobook-save').click();
+    await until(async () => !(await json('/api/audiobooks/config')).checkIndexSeeders, 'return to index-only counts');
     await page.setViewportSize({ width: 390, height: 844 });
     await show('search', '#search-input');
     await submit('Harry Potter Stephen Fry');
@@ -524,8 +549,30 @@ module.exports = async function checkBrowser({ origin, headers, credentials, jso
     assert(await activeBook.locator('.result-card-action').isDisabled());
     await activeBook.evaluate(node => node.scrollIntoView({ block: 'center' }));
     await shot('request-stalled');
+    // Opt in to a real five-minute wait to exercise the open tab, event
+    // feed and poll schedule together. The normal API test ages a saved job.
+    const longWait = process.env.RECORDINGS_WAIT_FOR_STALL === '1';
+    if (longWait) {
+      await mode('request-incomplete-peer');
+      const activity = page.locator('.import-activity-card').filter({ hasText: 'Big Sur' });
+      const waiting = page.locator('summary').filter({ hasText: 'Waiting for a source' });
+      await waiting.waitFor({ timeout: 355000 });
+      assert(await activity.isHidden());
+      assert(await page.locator('#import-activity').isHidden());
+      await waiting.click();
+      await activity.getByText('No complete source found', { exact: true }).waitFor();
+      assert.match(await activity.innerText(), /0 bytes/);
+      assert(await activity.getByRole('button', { name: 'Cancel', exact: true }).isEnabled());
+      assert.equal(await activeBook.count(), 0);
+      assert.equal(await recordings.getByText('Show all recordings').count(), 0);
+      assert(await recordings.getByText('On the Road', { exact: true }).isVisible());
+      await waiting.evaluate(node => node.scrollIntoView({ block: 'start' }));
+      await shot('request-no-source');
+    }
     await mode('request-wait');
-    await page.locator('[data-import-detail]').filter({ hasText: '34%' }).waitFor();
+    await page.locator('[data-import-detail]').filter({ hasText: '34%' }).waitFor({ timeout: longWait ? 45000 : 10000 });
+    assert(await page.locator('#waiting-requests').isHidden());
+    assert(await page.locator('#import-activity').isVisible());
     assert.equal(await activeBook.getByText('Waiting for someone to share', { exact: true }).count(), 0);
     assert(await jacket.evaluate(img => img.isConnected && !img.hidden), 'progress should preserve the loaded cover');
     assert.equal(await activeBook.locator('.result-card-action').innerText(), '34%');

@@ -1914,9 +1914,8 @@ button.book-local-state { cursor: pointer; padding: 0 6px; }
 }
 
 /* Recorded audiobooks */
-#audiobook-settings[hidden], #audiobook-manifest-field[hidden], #audiobook-clear[hidden],
-#search-format[hidden], #audiobook-custom-row[hidden], #audiobook-results[hidden],
-#audiobook-seeders-row[hidden], #seeder-filter[hidden],
+#audiobook-settings[hidden], #audiobook-form [hidden], #audiobook-clear[hidden],
+#search-format[hidden], #audiobook-results[hidden], #seeder-filter[hidden],
 #search-view.searching-audiobooks .search-source-shelf,
 #voice-sheet :is(#player-voice-filter-bar, #player-voice-list)[hidden] { display: none; }
 #audiobook-connection summary {
@@ -5162,6 +5161,15 @@ body.login-gate-open { overflow: hidden; }
 /* Import status stays available while the reader moves between views. */
 .import-activity { width: calc(100% - 32px); margin: 16px auto; max-width: 1200px; }
 .import-activity[hidden] { display: none; }
+#waiting-requests { max-width: 760px; margin-bottom: var(--space-3); }
+#waiting-requests > summary {
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--text-subhead);
+}
+#waiting-requests > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* The card sits above the views, so it clears the notch instead of the view
    below it; otherwise its top slides under the status bar. */
 #import-activity:not([hidden]) { margin-top: max(16px, var(--safe-top)); }

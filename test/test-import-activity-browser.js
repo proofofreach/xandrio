@@ -100,6 +100,40 @@ async function verifyDownloadLifecycle(browser, environment) {
   }
 }
 
+async function verifyMissingSource(browser, environment, viewport) {
+  const context = await browser.newContext({ viewport, reducedMotion: 'reduce', serviceWorkers: 'block' });
+  const page = await context.newPage();
+  let job = { jobId: 'waiting', title: 'The Patient Book', status: 'running', source: 'torbox',
+    label: 'No complete source found', sourceUnavailable: true, canCancel: true,
+    detail: 'TorBox has received 0 bytes. We’ll keep checking.' };
+  try {
+    await page.route('**/api/imports', route => route.fulfill({ json: { jobs: [job] } }));
+    await page.route('**/api/download/waiting/cancel', route => {
+      job = { ...job, status: 'cancelled', canCancel: false };
+      return route.fulfill({ json: job });
+    });
+    await page.goto(`${environment.origin}/#/library`, { waitUntil: 'domcontentloaded' });
+    const card = page.locator('[data-import-job="waiting"]');
+    await card.waitFor({ state: 'attached' });
+    assert(await card.isHidden(), 'a stalled request must not occupy the library header');
+    await page.goto(`${environment.origin}/#/search`);
+    const summary = page.locator('summary').filter({ hasText: 'Waiting for a source' });
+    await summary.waitFor({ timeout: 5000 });
+    assert(await card.isHidden());
+    assert(await page.locator('#import-activity').isHidden());
+    await summary.focus();
+    await page.keyboard.press('Enter');
+    await card.waitFor();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, `missing-source-${viewport.width}.png`) });
+    await card.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.locator('#import-activity [data-import-label]').filter({ hasText: 'Import cancelled' }).waitFor();
+    assert(await summary.isHidden(), 'remove the section once the last stalled request leaves');
+    assert.equal(await card.count(), 1);
+  } finally {
+    await context.close();
+  }
+}
+
 async function verifyReloadedActivity(browser, environment, viewport) {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
@@ -377,6 +411,9 @@ async function verifyUploadHandoff(browser, environment) {
     });
 
     await page.goto(`${environment.origin}/#/search`, { waitUntil: 'domcontentloaded' });
+    // The file input exists before the search view has bound its change
+    // listener. A user can select a file only after the view is active.
+    await page.locator('#search-view.active #book-drop-zone').waitFor();
     await page.evaluate(() => {
       window.__importLabels = [];
       new MutationObserver(() => {
@@ -522,6 +559,8 @@ async function main() {
   const browser = await (process.env.IMPORT_TEST_BROWSER === 'webkit' ? webkit : chromium).launch({ headless: true });
 
   try {
+    await verifyMissingSource(browser, environment, { width: 390, height: 844 });
+    await verifyMissingSource(browser, environment, { width: 1280, height: 800 });
     await verifyOpenDuringNavigation(browser, environment);
     await verifyCompletedImportActions(browser, environment, { width: 390, height: 844 });
     await verifyCompletedImportActions(browser, environment, { width: 1280, height: 800 });
@@ -536,7 +575,7 @@ async function main() {
     await verifyUploadHandoff(browser, environment);
     await verifyEventStreamCompletion(browser, environment);
     await verifyEventStreamFallback(browser, environment);
-    console.log('13 passed, 0 failed');
+    console.log('15 passed, 0 failed');
   } finally {
     await browser.close();
     await environment.close();
