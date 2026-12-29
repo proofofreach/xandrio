@@ -290,7 +290,15 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
         ['Winter Rain', 'Silent Lake', 846], ['Frankenstein', 'Mary Shelley', 847, 'or, The Modern Prometheus'],
         ['Frankenstein', 'Mary Shelley', 848]
       ].filter(([title, by]) => q.includes('title:"' + title + '"') || q.includes('author:"' + by + '"'));
-      return Response.json({ docs: docs.map(([title, by, cover_i, subtitle]) => ({ title, subtitle, author_name: [by], cover_i })) });
+      const series = [];
+      if (q.includes('Dawn of the Dreadfuls')) series.push({
+        title: 'Pride and Prejudice and Zombies', subtitle: 'Dawn of the Dreadfuls', author_name: ['Steve Hockensmith'], cover_i: 851
+      });
+      if (q.includes('title:"The Battle of Corrin"')) series.push({
+        title: 'The Battle of Corrin', author_name: ['Kevin J. Anderson', 'Brian Herbert'], cover_i: 852,
+        editions: { docs: [{ title: 'The Battle of Corrin (Legends of Dune, Book 3)', cover_i: 853 }] }
+      });
+      return Response.json({ docs: docs.map(([title, by, cover_i, subtitle]) => ({ title, subtitle, author_name: [by], cover_i })).concat(series) });
     }
     const extra = q.startsWith('author:') ? [] : [
       ...['Velho ja leijona', 'Prinssi Kaspian', 'Väärä kirja'].map((title, i) => ({
@@ -331,7 +339,7 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
   }
   if (mode.startsWith('reader-jackets') && url.hostname === 'covers.openlibrary.org') {
     if (mode === 'reader-jackets-pending') await held('jackets', signal);
-    if (!/^\/b\/id\/8(?:0[1-9]|2[0-5]|3[0-9]|4[0-8])-M\.jpg$/.test(route)) return new Response(null, { status: 404 });
+    if (!/^\/b\/id\/8(?:0[1-9]|2[0-5]|3[0-9]|4[0-8]|5[1-3])-M\.jpg$/.test(route)) return new Response(null, { status: 404 });
     return new Response(fs.readFileSync(path.resolve(__dirname, '../../public/icon-192.png')));
   }
   if (['api.knaben.org', 'apibay.org'].includes(url.hostname)) {
@@ -421,7 +429,11 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
     });
     if (route.startsWith('/private/catalog/audiobook/latest/search=')) {
       if (mode === 'reader-jackets-credits') return Response.json({ metas: !preset ? [] : [
-        { id: 'road-66', name: 'Frankenstain - Mary Shelley', poster: 'https://audiobookbay.lu/images/default_cover.jpg' }
+        { id: 'road-66', name: 'Frankenstain - Mary Shelley', poster: 'https://audiobookbay.lu/images/default_cover.jpg' },
+        { id: 'road-67', name: 'Pride and Prejudice and Zombies: Dawn of the Dreadfuls' },
+        { id: 'road-68', name: 'Dawn of the Dreadfuls - Jane Austen and Steve Hockensmith' },
+        { id: 'road-69', name: 'Legends of Dune Book 3 The Battle of Corrin - Brian Herbert, Kevin J. Anderson' },
+        { id: 'road-70', name: 'Legends of Dune Book 2 The Battle of Corrin - Brian Herbert, Kevin J. Anderson' }
       ] });
       if (mode === 'reader-jackets-posters') return Response.json({ metas: !preset ? [] : [
         { id: 'road-61', name: 'First Thought Best Thought',

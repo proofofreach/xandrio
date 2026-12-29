@@ -157,6 +157,42 @@ function searchService({ failing = new Set() } = {}) {
     test(!(await result).coverId, 'no borrowed jacket for ' + reason);
   }
 
+  const volume = { title: 'Legends of Dune Book 3 The Battle of Corrin', author: 'Brian Herbert, Kevin J. Anderson' };
+  const series = { title: 'The Battle of Corrin', author_name: ['Kevin J. Anderson', 'Brian Herbert'], cover_i: 610 };
+  const edition = { title: 'The Battle of Corrin (Legends of Dune, Book 3)', cover_i: 611 };
+  const volumeCover = (change, item = volume) => resolveOpenLibraryIdentity(item, {
+    lookupImpl: publicLookup, preferExactCover: true, jacketBatch: { peers: [] },
+    fetchImpl: async url => Response.json({ docs: new URL(url).searchParams.get('q').includes('title:"The Battle of Corrin"')
+      ? [{ ...series, editions: { docs: [{ ...edition, ...change }] } }] : [] })
+  });
+  const named = await volumeCover({});
+  test(named.coverId === 611 && !named.alternateCoverId, 'use only the exact numbered edition when the series is listed first');
+  const short = { title: 'Dawn of the Dreadfuls', author: 'Jane Austen and Steve Hockensmith' };
+  const full = { title: 'Pride and Prejudice and Zombies: Dawn of the Dreadfuls' };
+  const book = { title: 'Pride and Prejudice and Zombies', subtitle: short.title, author_name: ['Steve Hockensmith'], cover_i: 612 };
+  const subCover = (peers, page = [book], item = short) => resolveOpenLibraryIdentity(item, {
+    lookupImpl: publicLookup, preferExactCover: true, jacketBatch: { peers },
+    fetchImpl: async () => Response.json({ docs: page })
+  });
+  test((await subCover([full])).coverId === 612, 'an independently listed full title corroborates an exact subtitle and named coauthor');
+  test((await subCover([full], [book, { title: short.title, author_name: ['Jane Austen'], cover_i: 613 }])).coverId === 613,
+    'a direct title match wins over a corroborated subtitle');
+  for (const [reason, value] of [
+    ['wrong number', volumeCover({ title: edition.title.replace('3', '2') })],
+    ['wrong series', volumeCover({ title: edition.title.replace('Legends', 'Children') })],
+    ['wrong writer', volumeCover({ author_name: ['Frank Herbert'] })],
+    ['incompatible language', volumeCover({ language: ['fra'] }, { ...volume, language: 'en' })],
+    ['missing edition artwork', volumeCover({ cover_i: null })],
+    ['extra qualifier', volumeCover({ subtitle: 'Study Guide' })],
+    ['subtitle without a peer', subCover([])],
+    ['numbered peer', subCover([{ ...full, volume: 2 }])],
+    ['conflicting full byline', subCover([{ ...full, author: 'Another Writer' }])],
+    ['uncredited author', subCover([full], [{ ...book, author_name: ['Steven Hocken'] }])],
+    ['ambiguous release order', subCover([full], [book], { ...short, unordered: true })],
+    ['incompatible peer language', subCover([{ ...full, language: 'fr' }], [book], { ...short, language: 'en' })],
+    ['competing series', subCover([full, { title: 'Other Series: ' + short.title }], [book, { ...book, title: 'Other Series' }])]
+  ]) test(!(await value).coverId, 'no inferred series artwork for ' + reason);
+
   const slowService = searchService();
   const slowStarted = Date.now();
   await resolveOpenLibraryIdentity(input, { lookupImpl: publicLookup, fetchImpl: slowService.fetchImpl, searchConcurrency: 1 });
