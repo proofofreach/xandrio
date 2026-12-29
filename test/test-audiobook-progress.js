@@ -25,6 +25,20 @@ assert(missing.sourceUnavailable && !missing.noPeers);
 assert(transferProgress(empty, waited).sourceUnavailable);
 assert(transferProgress({ ...incomplete, download_state: 'stalled (no seeds)' }, waited).sourceUnavailable);
 assert(!transferProgress(incomplete, 299999).sourceUnavailable, 'give metadata and the one peer refresh time');
+// TorBox can clear the active flag when the last empty peer disappears.
+// A known zero is still a stall, but an inactive transfer must not reannounce.
+const idle = { ...empty, active: false, availability: 0 };
+const idleStatus = transferProgress(idle, 300000);
+assert.equal(idleStatus.sourceUnavailable, true, 'losing the last peer is not recovery');
+assert.equal(idleStatus.label, missing.label);
+assert(!idleStatus.noPeers, 'only an active transfer can ask for more peers');
+assert(!transferProgress(idle, 299999).sourceUnavailable);
+for (const changed of [
+  { active: undefined }, { availability: undefined }, { availability: null }, { availability: 0.1 },
+  { peers: undefined }, { peers: 1 }, { seeds: 1 }, { total_downloaded: 1 }, { progress: 0.01 },
+  { download_speed: 1 }, { download_present: true }, { download_finished: true }, { size: 200 },
+  { download_state: 'queued' }, { download_state: 'paused' }, { download_state: 'stopped' }
+]) assert(!transferProgress({ ...idle, ...changed }, waited).sourceUnavailable, JSON.stringify(changed));
 for (const changed of [
   { availability: undefined }, { availability: null }, { availability: 1 }, { seeds: 1 },
   { progress: 0.01 }, { total_downloaded: 1 }, { download_speed: 1 }, { active: false },

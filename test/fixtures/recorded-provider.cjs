@@ -769,9 +769,13 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
       item.files[0].name = 'Big Sur.m4b';
       if (mode === 'request-hash') item.hash = miss;
       if (mode === 'request-mismatch') item.name = 'Big Sur - Someone Else';
-      if (mode.startsWith('request-incomplete-')) return json({ ...item, download_present: false, download_finished: false,
-        active: true, download_state: 'checking', progress: 0, size: -1, total_downloaded: 0, download_speed: 0,
-        peers: 1, availability: 0, seeds: 0, files: null });
+      if (mode.startsWith('request-incomplete-')) {
+        const active = mode !== 'request-incomplete-idle';
+        if (!active) trace('inactive transfer');
+        return json({ ...item, download_present: false, download_finished: false,
+          active, download_state: 'checking', progress: 0, size: -1, total_downloaded: 0, download_speed: 0,
+          peers: active ? 1 : 0, availability: 0, seeds: 0, files: null });
+      }
       if (mode === 'request-archive') item.files[0].name = 'Big Sur.zip';
       if (mode === 'request-peers' || mode === 'request-duplicate-peers') return json({ ...item, download_present: false, download_finished: false,
         active: true, download_state: 'checking', progress: 0, size: -1, total_downloaded: 0, download_speed: 0, peers: 0, seeds: 0, files: null });
