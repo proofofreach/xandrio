@@ -45,6 +45,7 @@ function connectionSettings(save) {
   const manifest = el('audiobook-manifest');
   const auto = el('audiobook-auto');
   const seeders = el('audiobook-check-seeders');
+  const indexSeeders = el('audiobook-check-index-seeders');
   const clear = el('audiobook-clear');
   const submit = el('audiobook-save');
   const feedback = el('audiobook-feedback');
@@ -57,6 +58,7 @@ function connectionSettings(save) {
     el('audiobook-pirate-bay-row').hidden = !all;
     el('audiobook-knaben-row').hidden = !all;
     el('audiobook-seeders-row').hidden = !all;
+    el('audiobook-index-seeders-row').hidden = !all || !(pirateBay.checked || knaben.checked);
     el('audiobook-manifest-field').hidden = !custom;
     manifest.required = custom && !saved;
     manifest.placeholder = saved ? stored : 'https://…/manifest.json';
@@ -85,17 +87,18 @@ function connectionSettings(save) {
     knaben.checked = Boolean(next.knaben);
     auto.checked = next.autoSearch;
     seeders.checked = next.checkSeeders;
+    indexSeeders.checked = Boolean(next.checkIndexSeeders);
     key.required = !configured;
     key.placeholder = configured ? stored : '';
     submit.textContent = configured ? 'Save changes' : 'Connect TorBox';
     clear.hidden = !configured;
-    for (const input of [key, catalog, includeCustom, pirateBay, knaben, auto, seeders, manifest, submit]) input.disabled = !allowed;
+    for (const input of [key, catalog, includeCustom, pirateBay, knaben, auto, seeders, indexSeeders, manifest, submit]) input.disabled = !allowed;
     showCatalog();
   }
   async function change(remove) {
     if (form.hasAttribute('aria-busy')) return;
     const body = { catalog: catalog.value, autoSearch: auto.checked, checkSeeders: seeders.checked,
-      pirateBay: pirateBay.checked, knaben: knaben.checked };
+      checkIndexSeeders: indexSeeders.checked, pirateBay: pirateBay.checked, knaben: knaben.checked };
     if (key.value.trim()) body.apiKey = key.value.trim();
     if (catalog.value === 'all' && !includeCustom.checked) body.manifestUrl = '';
     else if (catalog.value !== 'none' && manifest.value.trim()) body.manifestUrl = manifest.value.trim();
@@ -116,6 +119,8 @@ function connectionSettings(save) {
   }
   catalog.addEventListener('change', showCatalog);
   includeCustom.addEventListener('change', showCatalog);
+  pirateBay.addEventListener('change', showCatalog);
+  knaben.addEventListener('change', showCatalog);
   form.addEventListener('submit', event => { event.preventDefault(); void change(false); });
   clear.addEventListener('click', () => change(true));
   el('audiobook-connection').addEventListener('toggle', event => {
@@ -283,7 +288,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, getLibraryRecor
       const all = [...(frame.results || []), ...(frame.requests || []).map(item => ({ ...item, needsRequest: true }))].filter(matches);
       // A request for the right title comes before a ready but unrelated book.
       if (!forBook) all.sort((a, b) => Number(a.directMatch === false) - Number(b.directMatch === false));
-      const items = forBook ? all : filtered(all);
+      const items = filtered(all, forBook);
       const unchanged = items.length && JSON.stringify(items) === JSON.stringify(state.results);
       Object.assign(state, frame, { all, results: items, pending: Boolean(frame.partial) });
       // A refinement can interrupt a slow catalog. Retain live checks
@@ -313,11 +318,15 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, getLibraryRecor
     }
   }
 
-  function filtered(items) {
-    const minimum = searchView?.minimumSeeders();
-    if (!minimum) return items;
+  function unavailable(item) {
+    return item.needsRequest && (item.seeders === 0 || latestImport(item.selection)?.sourceUnavailable);
+  }
+
+  function filtered(items, picker = false) {
+    const minimum = !picker && searchView?.minimumSeeders();
     return items.filter(item => {
-      if (!item.needsRequest || item.seeders >= minimum) return true;
+      if (unavailable(item)) return false;
+      if (!minimum || !item.needsRequest || item.seeders >= minimum) return true;
       const job = latestImport(item.selection);
       return job && job.status !== 'failed' && job.status !== 'cancelled';
     });
@@ -422,7 +431,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, getLibraryRecor
 
   function present(container, state, picker, keepRows = false) {
     const items = state.results || [];
-    const hidden = !picker && state.all?.length > items.length;
+    const hidden = !picker && state.all?.some(item => !items.includes(item) && !unavailable(item));
     const zip = !picker && !state.pending && state.unavailable?.some(item => item.reason === 'zip' &&
       (!item.language || !state.language || state.language === 'all' || state.language === item.language)) &&
       !items.some(item => item.directMatch && item.volume);
@@ -438,7 +447,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, getLibraryRecor
       const related = !picker && items.find(item => item.directMatch === false);
       if (related) {
         const complete = !state.pending && !state.error && !state.warnings?.length;
-        const noDirect = complete && !zip && state.all.every(item => item.directMatch === false);
+        const noDirect = complete && !zip && state.all.every(item => item.directMatch === false || unavailable(item));
         const label = noDirect ? 'No direct match. Showing related audiobooks.' : 'Related audiobooks';
         rows.get(related.recordingId || related.selection).result.before(text('p', label, 'recording-hint'));
       }
@@ -577,6 +586,16 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, getLibraryRecor
   window.addEventListener('xandrio:authscopechange', () => configure(null));
   document.addEventListener('xandrio:importchange', () => {
     forgetRecent();
+    // A confirmed transfer can stall or recover while the result screen
+    // stays open. Its activity card keeps the controls in either case.
+    for (const state of [query, currentSuggestion()]) {
+      if (!state?.all?.some(item => item.needsRequest && latestImport(item.selection))) continue;
+      const visible = filtered(state.all, state === suggestion);
+      if (visible.length === state.results.length && visible.every((item, i) => item === state.results[i])) continue;
+      state.results = visible;
+      if (state === query) renderResults();
+      else renderOffer();
+    }
     if (query?.results?.length) {
       let changed = false;
       results.querySelectorAll('.recording-result').forEach((row, i) => {

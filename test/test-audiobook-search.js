@@ -79,6 +79,32 @@ async function check(label, test) {
   }
 }
 async function run() {
+  await check('hide only the unusable release before choosing an edition or publishing a preview', async () => {
+    const ready = recording(205, 'The Garden - Mira Reed');
+    const index = [
+      [201, 'Empty Pages - Mira Reed', 0], [202, 'Shared Title - Mira Reed', 0],
+      [203, 'Shared Title - Mira Reed', null], [204, 'Different Book - Mira Reed', 1],
+      [205, ready.name, 0], [206, 'Signed Edition - Mira Reed', 12], [207, 'Signed Edition - Mira Reed', 1]
+    ];
+    const hash = n => n.toString(16).padStart(40, '0');
+    respond = async url => {
+      if (url.hostname === 'api.knaben.org') return { hits: index.map(([n, title, seeders]) =>
+        ({ title, seeders, categoryId: [1003000], hash: hash(n) })) };
+      if (url.pathname.endsWith('/torrents/checkcached')) return { success: true, data: [ready] };
+      if (url.pathname.endsWith('/downloads/search')) return { success: true, data: [] };
+      throw new Error('Unexpected network operation');
+    };
+    const frames = [];
+    const answer = await discover({ apiKey: 'test-only', catalogs: [] }, {
+      query: 'Mira Reed', indexes: ['knaben'], canRequest: hashValue => hashValue !== hash(206),
+      onProgress: rows => frames.push(rows)
+    });
+    assert.deepEqual(answer.warnings, []);
+    assert.deepEqual(answer.results.map(x => x.hash), [ready.hash], 'a cache hit needs no peers');
+    assert.deepEqual(answer.requests.map(x => x.hash).sort(), [203, 204, 207].map(hash));
+    assert(frames.length && frames.every(rows => !rows.some(r => r.needsRequest &&
+      (r.seeders === 0 || r.hash === hash(206)))), 'partial results respect the same availability rules');
+  });
   await check('previously saved release labels can find artwork without editing the library', async () => {
     const { createRecordingIndex } = require('../lib/audiobook-editions');
     const saved = Object.freeze({ id: 'recording-' + 'a'.repeat(32), title: 'C.S. Lewis - Mere Christianity - iTunes',

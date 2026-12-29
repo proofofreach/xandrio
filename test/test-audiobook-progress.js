@@ -14,6 +14,22 @@ assert(checking.noPeers);
 const stalled = transferProgress({ ...empty, size: 382577298, download_state: 'stalled (no seeds)' });
 assert.equal(stalled.label, 'Waiting for someone to share');
 assert(stalled.noPeers);
+// A peer with no pieces is different from no peers at all. The former
+// can leave TorBox fetching metadata indefinitely without a full source.
+const incomplete = { ...empty, peers: 1, availability: 0 };
+const waited = 80 * 60_000;
+const missing = transferProgress(incomplete, waited);
+assert.equal(missing.label, 'No complete source found');
+assert.match(missing.detail, /0 bytes/);
+assert(missing.sourceUnavailable && !missing.noPeers);
+assert(transferProgress(empty, waited).sourceUnavailable);
+assert(transferProgress({ ...incomplete, download_state: 'stalled (no seeds)' }, waited).sourceUnavailable);
+assert(!transferProgress(incomplete, 299999).sourceUnavailable, 'give metadata and the one peer refresh time');
+for (const changed of [
+  { availability: undefined }, { availability: null }, { availability: 1 }, { seeds: 1 },
+  { progress: 0.01 }, { total_downloaded: 1 }, { download_speed: 1 }, { active: false },
+  { download_state: 'paused' }, { download_state: 'queued' }, { size: 200 }, { download_finished: true }
+]) assert(!transferProgress({ ...incomplete, ...changed }, waited).sourceUnavailable, JSON.stringify(changed));
 for (const changed of [
   { seeds: 1 }, { peers: 1 }, { peers: undefined }, { total_downloaded: 100 },
   { download_speed: 1500 }, { progress: 0.3 }, { active: false }, { download_state: 'queued' },

@@ -2090,6 +2090,7 @@ function importJobSnapshot(job) {
     label: job.label,
     detail: job.detail,
     ...(job.status === 'running' && job.step === 1 && job.transferPercent ? { transferPercent: job.transferPercent } : {}),
+    ...(job.requested ? { sourceUnavailable: Boolean(job.sourceUnavailable) } : {}),
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
     result: job.result,

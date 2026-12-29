@@ -45,7 +45,7 @@ module.exports = function simulateTrackers({ trace, mode }) {
       } else {
         if (scenario === 'seeds-send-error') throw new Error('socket closed');
         const count = (packet.length - 16) / 20;
-        if (sent !== 2 || action !== 2 || !Number.isInteger(count) || count < 1 || count > 10 ||
+        if (sent !== 2 || action !== 2 || !Number.isInteger(count) || count < 1 || count > 20 ||
             !packet.subarray(0, 8).equals(cookie)) invalid();
         const data = Buffer.alloc(12 * count);
         const ids = [];
@@ -56,14 +56,15 @@ module.exports = function simulateTrackers({ trace, mode }) {
           if (ids.includes(n) || !(unavailableAtlas || /^(?:0{38}[a-f0-9]{2}|([2-7])\1{39})$/.test(hex))) invalid();
           ids.push(n);
           const seeds = n === 11 ? [3, 2, 1][index] : n === 9 ? 1 : n === 13 ? [1, 11, 5][index] : n >= 0x22 ? n % 7 : 0;
-          data.writeInt32BE(scenario === 'seeds-negative' ? -1 : seeds, i * 12);
+          const current = scenario === 'refine-mid-search' && n === 11 ? 4 : seeds;
+          data.writeInt32BE(scenario === 'seeds-negative' ? -1 : scenario === 'seeds-empty' ? 0 : current, i * 12);
           data.writeUInt32BE(900, i * 12 + 4); // completions and leechers are not seeders
           data.writeUInt32BE(700, i * 12 + 8);
         }
         trace('tracker scrape ' + index + ' ' + ids.sort((a, b) => a - b).join(','));
         if (scenario === 'seeds-silent') return;
         let reply = response(data);
-        if (scenario === 'seeds-invalid') {
+        if (scenario === 'seeds-invalid' || scenario === 'reader-availability-invalid') {
           if (index === 0) reply[4] ^= 1;
           if (index === 1) reply = reply.subarray(0, reply.length - 1);
           if (index === 2) reply = response(data, 1); // an announce response must be rejected

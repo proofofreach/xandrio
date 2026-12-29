@@ -13,7 +13,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Xandrio - Audiobook Library</title>
   <!-- ?v= values must match ASSET_VERSIONS in sw.js (single source of truth) -->
-  <link rel="stylesheet" href="style-v3.css?v=182">
+  <link rel="stylesheet" href="style-v3.css?v=183">
   <link rel="stylesheet" href="composition.css?v=58">
   <link rel="stylesheet" href="library-composition.css?v=58">
   <link rel="stylesheet" href="shell.css?v=55">
@@ -297,6 +297,10 @@
         </div>
       </header>
 
+      <details id="waiting-requests" hidden>
+        <summary>Waiting for a source</summary>
+        <div id="waiting-activity"></div>
+      </details>
       <div class="search-content-workspace">
       <section class="search-workspace" aria-label="Search sources">
         <div class="search-box">
@@ -382,7 +386,7 @@
                 <option value="20">20+</option>
               </select>
             </label>
-            <span id="seeder-filter-note" class="sr-only">Ready audiobooks always appear. Any includes recordings with an unknown seeder count.</span>
+            <span id="seeder-filter-note" class="sr-only">Ready audiobooks always appear. Any includes unknown counts. Requests with zero seeders stay hidden.</span>
           </div>
 
           <fieldset class="search-source-shelf">
@@ -711,10 +715,17 @@
                     </label>
                     <label id="audiobook-seeders-row" class="settings-row settings-row-switch" hidden>
                       <span class="settings-label">
-                        <span class="settings-label-text">Check audiobook seeders</span>
-                        <span class="settings-label-hint">Manual searches share public AudioBookBay release IDs and this server’s IP with three trackers. Counts are estimates. Only TorBox downloads from peers.</span>
+                        <span class="settings-label-text">Check AudioBookBay seeders</span>
+                        <span class="settings-label-hint">Manual searches share public release IDs and this server’s IP with three trackers. Requests with zero seeders stay hidden. Only TorBox downloads from peers.</span>
                       </span>
                       <input id="audiobook-check-seeders" type="checkbox" class="switch" role="switch">
+                    </label>
+                    <label id="audiobook-index-seeders-row" class="settings-row settings-row-switch" hidden>
+                      <span class="settings-label">
+                        <span class="settings-label-text">Verify index seeder counts</span>
+                        <span class="settings-label-hint">For manual searches of Knaben or The Pirate Bay, share public release IDs and this server’s IP with the same three trackers. Live counts replace estimates from the index.</span>
+                      </span>
+                      <input id="audiobook-check-index-seeders" type="checkbox" class="switch" role="switch">
                     </label>
                     <label id="audiobook-custom-row" class="settings-row settings-row-switch" hidden>
                       <span class="settings-label"><span class="settings-label-text">Include a custom catalog</span></span>
@@ -1888,6 +1899,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=50"></script>
-  <script type="module" src="app.js?v=263"></script>
+  <script type="module" src="app.js?v=264"></script>
 </body>
 </html>

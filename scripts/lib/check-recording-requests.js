@@ -117,6 +117,33 @@ module.exports = async function checkRequests({ dir, mode, look, json, trace, st
   await mode('request-stalled');
   await until(async () => (await status(stalled)).label === 'Waiting for someone to share', 'stalled download');
   assert.match((await status(stalled)).detail, /nobody|sharing/i);
+  const overdue = JSON.parse(await fs.readFile(pending, 'utf8'));
+  overdue[stalled.jobId].started -= 80 * 60000;
+  await fs.writeFile(pending, JSON.stringify(overdue));
+  await mode('request-incomplete-peer');
+  await start();
+  const missing = await until(async () => {
+    const current = await status(stalled);
+    return current.sourceUnavailable && current;
+  }, 'identify a peer without a copy on resuming an old request');
+  assert.equal(missing.label, 'No complete source found');
+  assert.match(missing.detail, /0 bytes/);
+  assert(missing.canCancel && missing.status === 'running');
+  await json(config, 'PUT', { checkIndexSeeders: true, knaben: true });
+  await start();
+  await until(async () => (await status(stalled)).sourceUnavailable, 'keep the request across index preferences');
+  await json(config, 'PUT', { knaben: false });
+  for (const input of [query, { query: 'Big Sur' }]) {
+    const results = await look(input);
+    assert(!results.requests.some(row => row.title === 'Big Sur'), 'hide only the stalled release');
+    if (input === query) assert.equal(results.requests.length, 9);
+  }
+  await mode('request-incomplete-ready');
+  assert((await look(query, true)).results.some(row => row.title === 'Big Sur'), 'a verified cached edition needs no seeder');
+  await mode('request-wait');
+  await until(() => downloading(stalled), 'the original transfer can recover');
+  assert.equal((await status(stalled)).sourceUnavailable, false);
+  assert((await look(query, true)).requests.some(row => row.title === 'Big Sur'), 'resume tracking the moving release');
   await json('/api/download/' + stalled.jobId + '/cancel', 'POST');
   await finish(stalled, 'cancelled');
   const stalledTrace = (await trace()).slice(stalledStart);
