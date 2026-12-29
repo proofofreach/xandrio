@@ -44,8 +44,7 @@ jobs:
             PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 node_modules/.bin/playwright install chromium webkit --only-shell
           ) &
           npm_pid=$!
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg poppler-utils
+          bash .github/scripts/install-media-tools.sh
           wait "$npm_pid"
       - name: Install headless browsers
         run: npx playwright install --with-deps chromium webkit --only-shell
@@ -71,8 +70,7 @@ jobs:
             PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 node_modules/.bin/playwright install chromium --only-shell
           ) &
           npm_pid=$!
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg poppler-utils
+          bash .github/scripts/install-media-tools.sh
           wait "$npm_pid"
       - name: Install headless browsers
         run: npx playwright install --with-deps chromium --only-shell
