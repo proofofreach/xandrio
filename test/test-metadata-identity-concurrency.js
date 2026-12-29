@@ -109,6 +109,22 @@ function searchService({ failing = new Set() } = {}) {
   test(fallback.coverId === 123 && fallback.matchedFrom === 'title',
     'a conflicting author must not win because its picture arrived first');
 
+  const works = [
+    { title: 'Screwtape Letters', author_name: ['C. S. Lewis'] },
+    { title: 'The Screwtape Letters', author_name: ['G. H. Lewis'], cover_i: 333 },
+    { title: 'Screwtape Letters 2', author_name: ['C. S. Lewis'], cover_i: 444 },
+    { title: 'The Screwtape Letters', author_name: ['C. S. Lewis'], cover_i: 555 }
+  ];
+  const candidate = { title: 'Screwtape Letters', author: 'C.S. Lewis' };
+  const catalog = { lookupImpl: publicLookup, fetchImpl: async () => Response.json({ docs: works }) };
+  const artwork = await resolveOpenLibraryIdentity(candidate, { ...catalog, preferExactCover: true });
+  test(artwork.coverId === 555, 'missing initial article can use the matching jacket, never another writer or volume');
+  test(!(await resolveOpenLibraryIdentity(candidate, catalog)).coverId,
+    'an artwork preference cannot change normal metadata ranking');
+  const wrong = await resolveOpenLibraryIdentity(candidate, { ...catalog, preferExactCover: true,
+    fetchImpl: async () => Response.json({ docs: works.slice(1, 3) }) });
+  test(wrong.confidence.level !== 'high', 'a matching surname or numbered sequel alone cannot supply artwork');
+
   const slowService = searchService();
   const slowStarted = Date.now();
   await resolveOpenLibraryIdentity(input, { lookupImpl: publicLookup, fetchImpl: slowService.fetchImpl, searchConcurrency: 1 });

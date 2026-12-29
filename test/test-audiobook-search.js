@@ -79,6 +79,15 @@ async function check(label, test) {
   }
 }
 async function run() {
+  await check('previously saved release labels can find artwork without editing the library', async () => {
+    const { createRecordingIndex } = require('../lib/audiobook-editions');
+    const saved = Object.freeze({ id: 'recording-' + 'a'.repeat(32), title: 'C.S. Lewis - Mere Christianity - iTunes',
+      author: '', recordingKey: 'one' });
+    const index = await createRecordingIndex({})([saved]);
+    const row = index.get('one');
+    assert.deepEqual([row.title, row.author], ['Mere Christianity', 'C.S. Lewis']);
+    assert.equal(row.recordingId, saved.id);
+  });
   const fifth = 'Harry Potter and the Order of the Phoenix';
   const narrated = recording(45, fifth + ' - J.K. Rowling', [fifth + ' - Read by Stephen Fry/' + fifth]);
   const related = recording(46, 'The Tales of Max Carrados - Read by Stephen Fry - Ernest Bramah');

@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { describeRelease, matchBook, audioFiles, seriesVolumes, searchRelevance } = require('../lib/audiobook-selection');
+const { describeRelease, recordingCredit, matchBook, audioFiles, seriesVolumes, searchRelevance } = require('../lib/audiobook-selection');
 const fifth = { title: 'Harry Potter and the Order of the Phoenix', author: 'J.K. Rowling' };
 for (const title of ['harry potter order of phoenix', 'Harry Potter & the Order of Phoenix',
   'Order of the Phoenix', 'Order of Phoenix', 'Harry Potter', 'J.K. Rowling', 'Harry Potter order opf phoenix']) {
@@ -31,6 +31,29 @@ for (const name of ['The Quiet City - Read by Anne-Marie West - Mira Reed', 'The
   const { title, author, narrator } = describeRelease({ name });
   assert.deepEqual([title, author, narrator], ['The Quiet City', 'Mira Reed', 'Anne-Marie West'], name);
 }
+for (const [name, expected, writer, reader = ''] of [
+  ['C.S. Lewis - The Great Divorce - iTunes AudioBook', 'The Great Divorce', 'C.S. Lewis'],
+  ['C.S. Lewis - Mere Christianity - iTunes', 'Mere Christianity', 'C.S. Lewis'],
+  ['C.S. Lewis - Screwtape Letters (Read by John Cleese)', 'Screwtape Letters', 'C.S. Lewis', 'John Cleese'],
+  ['C.S. Lewis - Space Trilogy', 'Space Trilogy', 'C.S. Lewis'],
+  ['J. R. R. Tolkien — The Hobbit [MP3]', 'The Hobbit', 'J. R. R. Tolkien'],
+  ['The Hobbit - J.R.R. Tolkien - iTunes AudioBook', 'The Hobbit', 'J.R.R. Tolkien'],
+  ['C.S. Lewis by Mira Reed', 'C.S. Lewis', 'Mira Reed'],
+  ['C.S. Lewis - J.R.R. Tolkien', 'C.S. Lewis', 'J.R.R. Tolkien'],
+  ['Learning iTunes - Mira Reed', 'Learning iTunes', 'Mira Reed'],
+  ['The Quiet City - Mira Reed - A Sequel', 'The Quiet City - Mira Reed - A Sequel', '']
+]) {
+  const release = Object.freeze(describeRelease({ name }));
+  const credit = recordingCredit(release);
+  assert.deepEqual([credit.title, credit.author, release.narrator], [expected, writer, reader], name);
+  assert.equal(release.name, name);
+}
+assert.equal(describeRelease({ name: 'C.S. Lewis - Space Trilogy', author: 'Mira Reed' }), null);
+const explicit = describeRelease({ name: 'C.S. Lewis - Space Trilogy - iTunes AudioBook', author: 'Mira Reed' });
+assert.equal(recordingCredit(explicit).author, 'Mira Reed');
+const catalogCredit = { title: 'C.S. Lewis', author: 'Mira Reed', name: 'C.S. Lewis - Mira Reed', source: 'stremio' };
+assert.deepEqual(recordingCredit(catalogCredit), { title: catalogCredit.title, author: catalogCredit.author });
+assert.equal(describeRelease({ name: 'C.S. Lewis - Space Trilogy', author: 'Space Trilogy' }).title, 'C.S. Lewis');
 const book = { title: 'The Quiet City', author: 'Mira Reed', language: 'en' };
 const match = (name, metadata = {}) => matchBook(book, describeRelease({ name, ...metadata }));
 for (const name of ['The Quiet City - Mira Reed', 'Mira Reed - The Quiet City [MP3]', 'The_Quiet_City by Mira Reed (Unabridged).m4b',

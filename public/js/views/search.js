@@ -414,10 +414,11 @@ function sortedSearchWorks() {
   return items.sort((a, b) => Number(a._searchOrder) - Number(b._searchOrder));
 }
 
-function coverImage(result, eager) {
+function coverImage(result, eager, defer = false) {
   const url = safeResultCoverUrl(result);
   const loading = eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
-  return url ? `<img class="result-cover" data-result-cover src="${safeAttr(url)}" alt="" width="200" height="300" ${loading} decoding="async" referrerpolicy="no-referrer" />` : '';
+  const source = defer ? 'data-cover-src' : 'src';
+  return url ? `<img class="result-cover" data-result-cover ${source}="${safeAttr(url)}" alt="" width="200" height="300" ${loading} decoding="async" referrerpolicy="no-referrer" />` : '';
 }
 
 function editionChoices(work, alternative = false) {
@@ -500,6 +501,23 @@ function groupRecordingEditions() {
   syncRecordingCovers();
 }
 
+// A search image may trigger catalog lookups on the server. Native lazy
+// loading alone can queue several screens of them before the first paints.
+function loadRecordingCover(image) {
+  if (!image.dataset.coverSrc) return;
+  image.loading = 'eager';
+  image.src = image.dataset.coverSrc;
+  delete image.dataset.coverSrc;
+}
+
+const nearbyJackets = typeof IntersectionObserver === 'function' ? new IntersectionObserver((entries, observer) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !recordingResults?.contains(target)) continue;
+    observer.unobserve(target);
+    loadRecordingCover(target);
+  }
+}, { rootMargin: '180px 0px' }) : null;
+
 // Catalog and ebook metadata arrive independently. Use a matched edition
 // only if the recording has no jacket or its own image failed to load.
 function syncRecordingCovers() {
@@ -507,11 +525,17 @@ function syncRecordingCovers() {
     const shell = row.querySelector('.result-cover-shell');
     const edition = workById.get(row.dataset.coverWorkId)?.bestEdition;
     const item = recordingItems[index];
-    const image = shell.querySelector('img');
+    const eager = index < 4;
+    let image = shell.querySelector('img');
     if (!image) {
-      shell.insertAdjacentHTML('beforeend', coverImage(item?.coverUrl ? item : edition, index === 0));
+      shell.insertAdjacentHTML('beforeend', coverImage(item?.coverUrl ? item : edition, eager, !eager && !!nearbyJackets));
+      image = shell.querySelector('img');
     } else if (image.hidden && edition) {
       tryEbookCover(image);
+    }
+    if (image?.dataset.coverSrc) {
+      if (eager) loadRecordingCover(image);
+      else nearbyJackets.observe(image);
     }
   });
   bindSearchCovers(recordingResults);
@@ -1764,6 +1788,7 @@ export function initSearch(options = {}) {
       renderFormat();
     },
     onResults(items, draw) {
+      nearbyJackets?.disconnect();
       const regroup = recordingItems.length || items.length;
       recordingItems = items;
       if (regroup && lastSearchWorks.length) {

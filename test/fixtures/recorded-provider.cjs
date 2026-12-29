@@ -28,6 +28,16 @@ const names = ['The Quiet City - Mira Reed', 'The Quiet City - Other Author', 'T
   'The Quiet City (Abridged) - Mira Reed', 'The Quiet City - Mira Reed', 'The Quiet City - Mira Reed',
   'The Quiet City [AI Narration] - Mira Reed', 'An unrelated work - John Reed'];
 const readerBook = 'Harry Potter and the Order of the Phoenix';
+const lewis = ['The Great Divorce', 'Mere Christianity', 'Screwtape Letters', 'Space Trilogy',
+  'The Abolition of Man', 'The Problem of Pain', 'Perelandra', 'The Four Loves', 'That Hideous Strength'];
+function indexedLewis(mode) {
+  // Exercise both spellings of the initials, keeping the browser's warmed
+  // thumbnails separate from the API test's cold requests after restart.
+  const scroll = mode === 'reader-jackets-scroll';
+  return lewis.slice(0, scroll ? lewis.length : 4).map((title, i) => i === 8
+    ? "C. S. Lewis' " + title : (scroll ? 'C. S. Lewis' : 'C.S. Lewis') + ' - ' + title +
+    (i < 2 ? ' - iTunes AudioBook' : i === 2 ? ' (Read by John Cleese)' : ''));
+}
 const readerZip = 'Harry Potter 1-7 Read by Stephen Fry Enhanced Edition - J.K. Rowling';
 const readerSet = 'Harry Potter 1-7 UK Studio Collection reader Stephen Fry m4b';
 const readerFiles = () => {
@@ -144,6 +154,17 @@ async function reply(url, { headers, method, body, signal }) {
   if (url.hostname !== 'api.torbox.app' && (auth || (decodeURIComponent(url.href).includes(key) && url.href !== delivery))) {
     trace('LEAK'); throw new Error('TorBox credential forwarded');
   }
+  if (mode.startsWith('reader-jackets') && url.hostname === 'openlibrary.org' && route === '/search.json') {
+    return Response.json({ docs: [
+      { title: 'Screwtape Letters', author_name: ['C. S. Lewis'] },
+      { title: 'Space Trilogy', author_name: ['Another Writer'], cover_i: 999 },
+      ...lewis.map((title, i) => ({ title: i === 2 ? 'The ' + title : title, author_name: ['C. S. Lewis'], cover_i: 801 + i }))
+    ] });
+  }
+  if (mode.startsWith('reader-jackets') && url.hostname === 'covers.openlibrary.org') {
+    if (!/^\/b\/id\/80[1-9]-M\.jpg$/.test(route)) return new Response(null, { status: 404 });
+    return new Response(fs.readFileSync(path.resolve(__dirname, '../../public/icon-192.png')));
+  }
   if (['api.knaben.org', 'apibay.org'].includes(url.hostname)) {
     const bay = url.hostname === 'apibay.org';
     const data = bay ? null : JSON.parse(body);
@@ -161,6 +182,9 @@ async function reply(url, { headers, method, body, signal }) {
       ? { name: title, id: '912', info_hash: id.toUpperCase(), category: '102', seeders: String(count), username: 'never-public' }
       : { title, hash: id.toUpperCase(), categoryId: [1000000, 1003000], tracker: 'The Pirate Bay', seeders: count,
         magnetUrl: 'magnet:?private', details: 'https://other.example/ignored', description: 'private body' };
+    if (mode.startsWith('reader-jackets')) return Response.json(bay ? [] : {
+      hits: indexedLewis(mode).map((name, i) => row(name, requestHash(40 + i), 20 - i))
+    });
     const hits = [
       row(bay ? readerSet : readerSet + ' ...', hash, 43),
       row('Harry Potter and the Sea - Read by Stephen Fry - J.K. Rowling', miss, 24),
@@ -415,6 +439,9 @@ async function reply(url, { headers, method, body, signal }) {
         fs.writeFileSync(path.join(dir, 'release-' + batch + '-checked'), '');
       }
       if (url.searchParams.get('list_files') !== 'true' || hashes.length !== new Set(hashes).size) throw new Error('Invalid batch');
+      if (mode.startsWith('reader-jackets')) return json(indexedLewis(mode).slice(0, 2).map((name, i) => ({
+        hash: requestHash(40 + i), name, files: [{ id: 1, name: lewis[i] + '.m4a', size: 50000000 }]
+      })).filter(item => hashes.includes(item.hash)));
       if (mode.startsWith('reader-')) {
         const allowed = [hash, atlas, miss, fountainhead, ...[7, 12, 18, 20].map(requestHash)];
         if (hashes.some(id => !allowed.includes(id))) trace('UNEXPECTED release');
@@ -576,8 +603,10 @@ registryModule.createSearchProviderRegistry = options => {
   }
   return registry;
 };
+const { resolveOpenLibraryIdentity } = require('../../lib/metadata-service');
 Object.assign(require('../../lib/metadata-service'), {
-  resolveOpenLibraryIdentity: async () => ({}),
+  resolveOpenLibraryIdentity: async (...args) => fs.readFileSync(path.join(dir, 'mode'), 'utf8').startsWith('reader-jackets')
+    ? resolveOpenLibraryIdentity(...args) : {},
   resolveSearchQueryCorrection: async () => ({ warnings: ['No bounded spelling suggestion'] })
 });
 Object.assign(require('../../lib/cover-service'), {

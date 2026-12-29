@@ -588,6 +588,64 @@ async function withService(overrides, fn) {
     });
   });
 
+  await test('an author search shares one lookup for different jackets and preserves full artwork on import', async () => {
+    const docs = [
+      { title: 'Screwtape Letters', author_name: ['C. S. Lewis'] },
+      { title: 'Screwtape Letters', author_name: ['G. H. Lewis'], cover_i: 987 },
+      { title: 'Space Trilogy, Book 2', author_name: ['C. S. Lewis'], cover_i: 999 },
+      { title: 'The Screwtape Letters', author_name: ['C. S. Lewis'], cover_i: 901 },
+      { title: 'Space Trilogy', author_name: ['C. S. Lewis'], cover_i: 902 },
+      { title: 'The Great Divorce', author_name: ['C. S. Lewis'], cover_i: 903 }
+    ];
+    const queries = [], images = [];
+    await withService({
+      resolveOpenLibraryIdentity: (input, options) => resolveOpenLibraryIdentity(input, {
+        ...options, lookupImpl: async () => [{ address: '8.8.8.8', family: 4 }],
+        fetchImpl: async url => {
+          queries.push(new URL(url).searchParams.get('q'));
+          return Response.json({ docs });
+        }
+      }),
+      fetchImpl: async url => {
+        images.push(new URL(url).pathname);
+        const jpeg = jpegFixture();
+        jpeg[2] = String(url).includes('-M.jpg') ? 1 : 2;
+        return responseFor(jpeg);
+      }
+    }, async service => {
+      const signal = new AbortController().signal;
+      const ids = ['Screwtape Letters', 'Space Trilogy', 'The Great Divorce'].map(title =>
+        service.register({ source: 'audiobook', title, author: 'C.S. Lewis' }, { signal, byAuthor: true }).key);
+      assert.equal(queries.length, 0, 'registration alone never contacts catalog services');
+      const preview = key => service.resolve(key, { thumbnail: true });
+      const pair = await Promise.all([preview(ids[0]), preview(ids[1]), preview(ids[0])]);
+      assert.deepEqual(pair.map(item => item?.buffer[2]), [1, 1, 1]);
+      assert.equal((await preview(ids[2])).buffer[2], 1, 'later visible rows reuse the same lookup');
+      assert.equal((await preview(ids[1])).buffer[2], 1);
+      assert.deepEqual(queries, ['author:"C. S. Lewis"']);
+      assert.deepEqual(images.sort(), ['/b/id/901-M.jpg', '/b/id/902-M.jpg', '/b/id/903-M.jpg']);
+      assert.equal((await service.resolve(ids[0])).buffer[2], 2);
+      assert.equal(images.at(-1), '/b/id/901-L.jpg', 'the search thumbnail is not the full-size cache entry');
+      assert.equal(queries.length, 1);
+    });
+  });
+
+  await test('a failed medium image can fall back to the large image without a new search', async () => {
+    const paths = [];
+    await withService({
+      resolveOpenLibraryIdentity: async () => ({ confidence: { level: 'high' }, coverId: 234 }),
+      fetchImpl: async url => {
+        paths.push(new URL(url).pathname);
+        return responseFor(String(url).includes('-M.jpg') ? Buffer.alloc(50) : jpegFixture());
+      }
+    }, async service => {
+      const { key } = service.register({ source: 'audiobook', title: 'A Book', author: 'An Author' });
+      assert.ok(await service.resolve(key, { thumbnail: true }));
+      assert.ok(await service.resolve(key));
+      assert.deepEqual(paths, ['/b/id/234-M.jpg', '/b/id/234-L.jpg']);
+    });
+  });
+
   await test('uses the provider cover before a title guess from Google Books', async () => {
     let guesses = 0;
     let identityTimeout = 0;

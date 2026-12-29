@@ -8,7 +8,9 @@ To find a particular reading, type the title or series and the narrator’s full
 
 For wider coverage, **Include The Pirate Bay** and **Include Knaben** are separate options under **All sources**. They start off. Each enabled index receives manual searches, including **Find a recorded audiobook**. Automatic checks when you open a book skip both. API Bay searches The Pirate Bay’s audiobook category. [Knaben](https://knaben.org/api/v1/) indexes several sources, including The Pirate Bay. When both find the same release, Xandrio checks its files once through TorBox. Seed counts supplied by an index need no extra tracker lookup.
 
-Search shows the recording's jacket when available. If the catalog has no usable artwork, Xandrio tries to find a book cover by title and author and can use the paired ebook's cover. A headphones icon means no cover loaded. Import saves available artwork with the recording so it can appear in the library and offline player even after you remove the ebook.
+Search shows the recording’s jacket when available. Xandrio loads the first four covers right away and fetches the rest as you scroll. If a catalog has no usable artwork, Xandrio looks for the same title and author or uses the paired ebook’s cover. The headphones icon stays visible when no cover loads.
+
+In an author search, multiple titles can share one Open Library lookup for up to 90 seconds. Xandrio checks each title and author before showing a thumbnail. It can recognize an author’s initials at the start of a release name and remove a trailing iTunes label without changing the release used for verification. Selecting a recording requests the larger artwork for the library and offline player. If it takes too long, Xandrio can save the thumbnail instead. Searching alone never imports a recording.
 
 ## Connect as an admin
 
