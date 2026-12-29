@@ -201,6 +201,72 @@ module.exports = async function checkCatalogs({ dir, mode, trace, look, json, fi
   assert.deepEqual(art.match(/80\d-M\.jpg/g)?.sort(), [801, 802, 803, 804].map(n => n + '-M.jpg'));
   assert.doesNotMatch(art, /requestdl|createtorrent|LEAK/);
 
+  await mode('reader-jackets-bare');
+  const bareOffset = (await trace()).length;
+  const bare = await look({ query: 'CS Lewis' }, true);
+  const mixed = [...bare.results, ...bare.requests];
+  assert.deepEqual([bare.results.length, bare.requests.length], [2, 6]);
+  assert(mixed.every(r => r.author === 'C.S. Lewis' && r.coverUrl && r.directMatch && r.selection));
+  assert.equal(new Set(mixed.map(r => r.selection)).size, 8, 'each release keeps its own action');
+  assert.equal(new Set(mixed.map(r => r.coverUrl)).size, 7, 'both Perelandra listings share artwork');
+  assert(mixed.some(r => r.title === 'El león, la bruja y el ropero'));
+  const jackets = await Promise.all(mixed.map(r => request(r.coverUrl, 'GET')));
+  assert.deepEqual(mixed.filter((_, i) => jackets[i].status !== 200).map(r => r.title), ['A Lost Radio Interview']);
+  assert.equal(jackets[mixed.findIndex(r => r.title === 'A Lost Radio Interview')].status, 404);
+  const bareLog = (await trace()).slice(bareOffset);
+  // A preceding browser run may have put the same jacket in the disk cache.
+  assert.match(await trace(), /823-M\.jpg/);
+  assert.match(await trace(), /825-M\.jpg/);
+  assert.doesNotMatch(bareLog, /82[249]-M\.jpg|createtorrent|requestdl|LEAK/);
+  assert((bareLog.match(/GET openlibrary\.org \/search\.json/g) || []).length <= 3, 'batch on-screen edition checks');
+
+  await mode('reader-jackets-originals');
+  const originalOffset = (await trace()).length;
+  const translated = await look({ query: 'CS Lewis' }, true);
+  const titles = [...translated.results, ...translated.requests];
+  assert.equal(titles.length, 20);
+  const originalCovers = await Promise.all(titles.map(r => request(r.coverUrl, 'GET')));
+  assert.deepEqual(titles.filter((_, i) => originalCovers[i].status !== 200).map(r => r.title).sort(),
+    ['Desert Cycle', 'Drottning Havet', 'Fel serie del II - Stormen', 'Prins Fjorden', 'Prins Norden',
+      'Sagan om havet (del 2)', 'Un autre titre', 'Valter prins av Norden', 'Väärä kirja']);
+  const linkedArt = (await trace()).slice(originalOffset);
+  assert.equal(linkedArt.match(/GET openlibrary\.org \/api\/books/g)?.length, 1);
+  assert.equal(linkedArt.match(/GET query\.wikidata\.org \/sparql/g)?.length, 2, 'one author page and one series page');
+  assert.deepEqual(linkedArt.match(/8\d\d-M\.jpg/g)?.sort(), [830, 831, 832, 833, 834, 835, 836, 837, 838, 838, 839].map(n => n + '-M.jpg'));
+  assert.doesNotMatch(linkedArt, /createtorrent|requestdl|LEAK/);
+  console.log('PASS separate series, edition and original jackets with confirmed authors and no transfers');
+
+  await mode('reader-jackets-credits');
+  const creditsOffset = (await trace()).length;
+  const credits = await look({ query: 'Project Hail Mary' }, true);
+  const recordings = [...credits.results, ...credits.requests];
+  assert.equal(recordings.length, 13);
+  const artwork = await Promise.all(recordings.map(r => request(r.coverUrl, 'GET')));
+  assert.deepEqual(recordings.filter((_, i) => artwork[i].status !== 200).map(r => r.name).sort(),
+    ['Silent Lake - Winter Rain', 'The Other Book']);
+  const creditsLog = (await trace()).slice(creditsOffset);
+  assert.deepEqual(creditsLog.match(/84\d-M\.jpg/g)?.sort(), [840, 841, 842, 843, 844].map(n => n + '-M.jpg'));
+  assert.doesNotMatch(creditsLog, /createtorrent|requestdl|LEAK/);
+  console.log('PASS reversed titles, reader credits and repeated jackets without guessing ambiguous books');
+
+  await mode('reader-jackets-audible');
+  const proxyStart = (await trace()).length;
+  const manual = await look({ query: 'George Orwell' }, true);
+  const proxyRows = [...manual.results, ...manual.requests];
+  assert.equal(proxyRows.length, 9);
+  assert.doesNotMatch(JSON.stringify(proxyRows), /cover-proxy|media-amazon|api\.audible/);
+  assert.doesNotMatch((await trace()).slice(proxyStart), /api\.audible|media-amazon/, 'wait for a visible cover');
+  const good = [];
+  for (const r of proxyRows.sort((a, b) => Number(a.title === 'Proxy Failure') - Number(b.title === 'Proxy Failure'))) {
+    if ((await request(r.coverUrl, 'GET')).status === 200) good.push(r.title);
+  }
+  assert.deepEqual(good.sort(), ['A Hanging', 'TMS World of George Orwell', 'The Four Loves']);
+  const proxyLog = (await trace()).slice(proxyStart);
+  assert.equal(proxyLog.match(/GET api\.audible\.com /g)?.length, 8);
+  assert.equal(proxyLog.match(/GET m\.media-amazon\.com /g)?.length, 3);
+  assert.doesNotMatch(proxyLog, /createtorrent|requestdl|LEAK|UNEXPECTED/);
+  console.log('PASS manual, proxy-only Audible artwork with no direct retry, redirects or audio');
+
   await mode('reader-forbidden');
   const fallback = await look(query, true);
   const fromKnaben = fallback.results.filter(row => row.catalog === 'knaben' && row.volume);

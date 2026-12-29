@@ -72,6 +72,46 @@ async function withService(overrides, fn) {
 }
 
 (async () => {
+  await test('Audible is opt-in, needs an operator proxy and never follows a poster there directly', async () => {
+    const signal = new AbortController().signal;
+    const listing = { source: 'audiobook', title: 'A Hanging', author: 'George Orwell', manual: true };
+    const proxy = 'http://proxy.example:8888';
+    for (const audibleCoverProxy of [undefined, '', 'bad', 'file:///test', 'http://proxy.example/other', proxy]) {
+      const calls = [];
+      await withService({
+        audibleCoverProxy,
+        lookupImpl: async host => {
+          calls.push(host);
+          throw new Error('Unexpected external lookup');
+        }
+      }, async service => {
+        const manual = service.register(listing, { signal, manual: true });
+        const linked = service.register(listing, { signal });
+        if (audibleCoverProxy === proxy) assert.notEqual(manual.key, linked.key, 'manual permission cannot carry over');
+        else assert.equal(await service.resolve(manual.key, { thumbnail: true }), null);
+        assert.equal(await service.resolve(linked.key, { thumbnail: true }), null);
+        assert.equal(await service.resolve(manual.key, { retry: true }), null, 'background import');
+        const untrusted = service.register(listing, { manual: true });
+        assert.equal(await service.resolve(untrusted.key, { retry: true, thumbnail: true }), null);
+        assert.deepEqual(calls, []);
+      });
+    }
+    const seen = [];
+    await withService({
+      fetchImpl: async url => {
+        seen.push(url.hostname);
+        return redirectResponse('https://api.audible.com/1.0/catalog/products');
+      }
+    }, async service => {
+      for (const coverUrl of ['https://m.media-amazon.com/images/I/a.jpg', 'https://api.audible.com/image',
+        'https://covers.example/redirect.jpg']) {
+        const { key } = service.register({ ...listing, coverUrl }, { signal, manual: true });
+        await service.resolve(key, { thumbnail: true });
+      }
+      assert.deepEqual(seen, ['covers.example']);
+    });
+  });
+
   await test('rejects local and private remote cover URLs', async () => {
     assert.strictEqual(isSafeRemoteCoverUrl('http://covers.example/book.jpg'), false);
     assert.strictEqual(isSafeRemoteCoverUrl('https://127.0.0.1/book.jpg'), false);
@@ -627,6 +667,123 @@ async function withService(overrides, fn) {
       assert.equal((await service.resolve(ids[0])).buffer[2], 2);
       assert.equal(images.at(-1), '/b/id/901-L.jpg', 'the search thumbnail is not the full-size cache entry');
       assert.equal(queries.length, 1);
+    });
+  });
+
+  await test('a page of translated and subtitled recordings shares a bounded edition search', async () => {
+    const docs = [
+      { title: 'Silvertronen', author_name: ['Another Writer'], cover_i: 101 },
+      { title: 'The Silver Chair', author_name: ['C. S. Lewis'], cover_i: 102,
+        editions: { docs: [{ title: 'Silvertronen', language: ['swe'], cover_i: 103 }] } },
+      { title: 'The Lion, the Witch and the Wardrobe', author_name: ['C. S. Lewis'], cover_i: 104,
+        editions: { docs: [{ title: 'El Leon, la Bruja y el Ropero (Narnia®)', language: ['spa'], cover_i: 105 }] } },
+      { title: 'The Lost Planet', author_name: ['Jane West'], cover_i: 106,
+        editions: { docs: [{ title: 'Lost Planet', subtitle: 'The First Voyage', cover_i: 107 }] } },
+      { title: 'The City', subtitle: 'The Great Escape', author_name: ['Jane West'], cover_i: 108 }
+    ];
+    const queries = [], images = [];
+    await withService({
+      resolveOpenLibraryIdentity: (input, options) => resolveOpenLibraryIdentity(input, {
+        ...options, lookupImpl: async () => [{address: '8.8.8.8', family: 4}],
+        fetchImpl: async url => {
+          const params = new URL(url).searchParams;
+          queries.push(params.get('q'));
+          assert.match(params.get('fields'), /editions/);
+          return Response.json({ docs });
+        }
+      }),
+      fetchImpl: async url => {
+        images.push(new URL(url).pathname);
+        return responseFor(jpegFixture());
+      }
+    }, async service => {
+      const signal = new AbortController().signal;
+      const get = (title, author, language) => service.resolve(service.register({
+        source: 'audiobook', title, author, language }, { signal }).key, { thumbnail: true });
+      const covers = await Promise.all([get('Silvertronen', 'C.S. Lewis', 'sv'), get('El león, la bruja y el ropero', 'C.S. Lewis'),
+        get('Lost Planet: The First Voyage', 'Jane West'), get('The City The Great Escape', 'Jane West')]);
+      assert(covers.every(Boolean));
+      assert.equal(queries.length, 1);
+      assert.deepEqual(images.sort(), [103, 105, 107, 108].map(id => '/b/id/' + id + '-M.jpg'));
+      for (const cover of await Promise.all([get('Silvertronen', 'G.S. Lewis'), get('Silvertronen', 'C.S. Lewis', 'fr'),
+        get('Lost Planet: The First Voyage 2', 'Jane West'), get('Lost Planet: The Last Voyage', 'Jane West'),
+        get('The City The Great Escape - A Study Guide', 'Jane West')])) assert.equal(cover, null);
+      assert.equal(images.length, 4);
+    });
+  });
+
+  await test('uncredited searches require a distinctive complete title and a unique catalog author', async () => {
+    const docs = [
+      { title: 'Dune', author_name: ['Frank Herbert'], cover_i: 210 },
+      { title: 'A Long Walk Through The City', author_name: ['Jane West'], cover_i: 211 },
+      { title: 'Our Voyage Across the Ocean', author_name: ['Mary Reed'], cover_i: 212 },
+      { title: 'Our Voyage Across the Ocean', author_name: ['Amy Moore'], cover_i: 213 },
+      { title: 'The Lost Years of Mary Taylor, Book 2', author_name: ['Jane West'], cover_i: 214 }
+    ];
+    const images = [];
+    await withService({
+      resolveOpenLibraryIdentity: (input, options) => resolveOpenLibraryIdentity(input, {
+        ...options, lookupImpl: async () => [{ address: '8.8.8.8', family: 4 }], fetchImpl: async () => Response.json({ docs })
+      }),
+      fetchImpl: async url => { images.push(new URL(url).pathname); return responseFor(jpegFixture()); }
+    }, async service => {
+      const signal = new AbortController().signal;
+      const cover = title => service.resolve(service.register({source: 'audiobook', title}, { signal }).key, { thumbnail: true });
+      const result = await Promise.all(['A Long Walk Through the City', 'Dune', 'Our Voyage Across the Ocean',
+        'The Lost Years of Mary Taylor', 'The Lost Years of Mary Taylor, Book 3'].map(cover));
+      assert.deepEqual(result.map(Boolean), [true, false, false, false, false]);
+      assert.deepEqual(images, ['/b/id/211-M.jpg']);
+    });
+  });
+
+  await test('a broken local edition jacket falls back to the work it belongs to, independent of other editions', async () => {
+    const paths = [], controller = new AbortController();
+    await withService({
+      resolveOpenLibraryIdentity: (input, options) => resolveOpenLibraryIdentity(input, {
+        ...options, lookupImpl: async () => [{ address: '8.8.8.8', family: 4 }],
+        fetchImpl: async () => Response.json({ docs: [{ title: 'The Silver Chair', author_name: ['C. S. Lewis'], cover_i: 401,
+          editions: { docs: [{ title: 'Silvertronen', cover_i: 402 }] } }] })
+      }),
+      fetchImpl: async url => {
+        const p = new URL(url).pathname;
+        paths.push(p);
+        return responseFor(p.includes('402') ? Buffer.alloc(50) : jpegFixture());
+      }
+    }, async service => {
+      const { key } = service.register({ source: 'audiobook', title: 'Silvertronen', author: 'C.S. Lewis' }, { signal: controller.signal });
+      assert(await service.resolve(key, { thumbnail: true }));
+      assert.deepEqual(paths, ['/b/id/402-M.jpg', '/b/id/401-M.jpg']);
+      assert(await service.resolve(key));
+      assert.equal(paths.at(-1), '/b/id/401-L.jpg');
+    });
+  });
+
+  await test('pending jacket batches stop on disconnect and disclose no posters or download credentials', async () => {
+    const queries = [], controller = new AbortController();
+    await withService({
+      resolveOpenLibraryIdentity: (input, options) => resolveOpenLibraryIdentity(input, {
+        ...options, lookupImpl: async () => [{address: '8.8.8.8', family: 4}],
+        fetchImpl: async url => {
+          queries.push(String(url));
+          return Response.json({ docs: [] });
+        }
+      })
+    }, async service => {
+      const keys = Array.from({length: 11}, (_, index) => service.register({
+        source: 'audiobook', title: 'The Voyage to Mars Volume ' + index, author: 'Mira Reed',
+        file: 'private-download', token: 'private-token'
+      }, {signal:controller.signal}).key);
+      const results = await Promise.all(keys.map(key => service.resolve(key, {thumbnail: true})));
+      assert(results.every(r => r === null));
+      assert(queries.length >= 2 && queries.length <= 3);
+      assert(queries.every(q => q.length < 2048 && !q.includes('private')));
+      const after = service.register({source:'audiobook', title:'The Voyage to Venus', author:'Mira Reed'},
+        {signal:controller.signal}).key;
+      const count = queries.length;
+      const pending = service.resolve(after, {thumbnail:true});
+      controller.abort();
+      assert.equal(await pending, null);
+      assert.equal(queries.length, count);
     });
   });
 

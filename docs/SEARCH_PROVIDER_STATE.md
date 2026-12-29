@@ -49,6 +49,10 @@ If the configured origin is unavailable, verify the provider and origin
 independently before changing `ZLIBRARY_BASE_URL`. Restart the server and
 reconnect. Xandrio will not transfer the previous session to a new origin.
 The optional `BOOK_PROXY_URL` setting applies to Z-Library and Project Gutenberg.
+The independent `AUDIBLE_COVER_PROXY_URL` setting enables the final cover
+lookup in manual Add books searches. Both the query and the image use
+that CONNECT proxy. Leave it unset to skip Audible. A failed connection
+keeps the headphones visible and does not affect audio selection.
 
 An authenticated account can still receive empty search pages during an
 outage. After an empty signed-in search with no other matches from Z-Library,

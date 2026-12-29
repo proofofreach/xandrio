@@ -30,7 +30,55 @@ const names = ['The Quiet City - Mira Reed', 'The Quiet City - Other Author', 'T
 const readerBook = 'Harry Potter and the Order of the Phoenix';
 const lewis = ['The Great Divorce', 'Mere Christianity', 'Screwtape Letters', 'Space Trilogy',
   'The Abolition of Man', 'The Problem of Pain', 'Perelandra', 'The Four Loves', 'That Hideous Strength'];
-function indexedLewis(mode) {
+function indexedJackets(mode) {
+  if (mode === 'reader-jackets-audible') return [
+    'A Hanging - George Orwell', 'TMS World of George Orwell', 'The Black River - John Mills',
+    'The Missing Edition - John Mills', 'Some Very Long Title', 'The Last Letter - John Mills',
+    'A Bad Image - John Mills', 'Proxy Failure - John Mills', 'The Four Loves - C.S. Lewis'
+  ];
+  if (mode === 'reader-jackets-credits') return [
+    'Andy Weir - Project Hail Mary',
+    'George Orwell - 1984 reader Andrew Wincott m4b',
+    '1984 by George Orwell',
+    '1984.George.Orwell.Audiobook.MP3-JD07',
+    '1984 (George Orwell)',
+    'The Hobbit by J.R.R. Tolkien',
+    'JRR Tolkien - The Hobbit',
+    'The Hobbit Complete and unabridged',
+    'The Hobbit - NPR Audio Drama',
+    'The Other Book by Jane Ward',
+    'The Other Book by James Palmer',
+    'The Other Book',
+    'Silent Lake - Winter Rain'
+  ];
+  if (mode === 'reader-jackets-originals') return [
+    'C.S. Lewis - Prins Narnia', 'Caspian prins av Narnia, C.S Lewis',
+    'C.S. Lewis - Drottning Havet', 'C.S. Lewis - Prins Norden', 'C.S. Lewis - Valter prins av Norden',
+    'C.S. Lewis - Prins Fjorden', 'C.S. Lewis - Axel prins av Fjorden',
+    'C.S. Lewis - Velho ja leijona - Äänikirja (Finnish)',
+    'C.S. Lewis - Prinssi Kaspian - Äänikirja (Finnish)',
+    'Väärä kirja, CS Lewis',
+    'Kung Caspian och Skeppet Gryingen, CS Lewis (Narnia)',
+    'Narnia.CS.Lewis.Complete.ENG.128kbps',
+    'CS Lewis - Le livre bleu',
+    'CS Lewis - Un autre titre',
+    'CS Lewis - Sagan om havet (del 1)',
+    'CS Lewis - Sagan om havet (del 2)',
+    'CS Lewis - Havet del II - Stormen',
+    'CS Lewis - Fel serie del II - Stormen',
+    'CS Lewis - Island Cycle',
+    'CS Lewis - Desert Cycle'
+  ];
+  if (mode === 'reader-jackets-bare' || mode === 'reader-jackets-pending') return [
+    'CS Lewis Out of the Silent Planet - The Space Trilogy - book 1',
+    'Perelandra CS Lewis',
+    'CS Lewis - El le&oacute;n, la bruja y el ropero [audible]',
+    'CS Lewis - The tales of Narnia',
+    'CS Lewis That Hideous Strength - The Space Trilogy - book 3',
+    'CS Lewis Perelandra - The Space Trilogy - book 2',
+    'Silvertronen, CS Lewis (Narnia)',
+    'CS Lewis - A Lost Radio Interview'
+  ];
   // Exercise both spellings of the initials, keeping the browser's warmed
   // thumbnails separate from the API test's cold requests after restart.
   const scroll = mode === 'reader-jackets-scroll';
@@ -138,7 +186,7 @@ function rangedAudio(file, headers, signal, mode) {
     ...(partial ? { 'Content-Range': 'bytes ' + (mode === 'range-wrong' && start ? start - 1 : start) + '-' + end + '/' + bytes } : {})
   } });
 }
-async function reply(url, { headers, method, body, signal }) {
+async function reply(url, { headers, method, body, signal, dispatcher }) {
   const mode = fs.readFileSync(path.join(dir, 'mode'), 'utf8');
   const preset = url.hostname === 'audiobookbay-stremio.obamarama.workers.dev';
   const route = preset ? '/private' + url.pathname : url.pathname.replace('/v1/api/', '');
@@ -154,15 +202,127 @@ async function reply(url, { headers, method, body, signal }) {
   if (url.hostname !== 'api.torbox.app' && (auth || (decodeURIComponent(url.href).includes(key) && url.href !== delivery))) {
     trace('LEAK'); throw new Error('TorBox credential forwarded');
   }
+  if (url.hostname === 'api.audible.com' || url.hostname === 'm.media-amazon.com') {
+    const leak = () => { trace('LEAK'); throw new Error('Unapproved Audible request'); };
+    if (dispatcher.proxy !== 'http://cover-proxy.example:8888' || method !== 'GET' ||
+        url.protocol !== 'https:' || new Headers(headers).has('cookie')) leak();
+    if (url.hostname === 'm.media-amazon.com') {
+      if (url.search || !/^\/images\/I\/(?:essay|lecture|bad)\._SL500_\.jpg$/.test(route)) leak();
+      if (route.includes('/bad.')) return Response.redirect('https://jackets.example/leak.jpg');
+      return new Response(fs.readFileSync(path.resolve(__dirname, '../../public/icon-192.png')));
+    }
+    const params = url.searchParams;
+    if (route !== '/1.0/catalog/products' || params.get('response_groups') !== 'contributors,product_attrs,media' ||
+        params.get('image_sizes') !== '500' || params.get('num_results') !== '5' ||
+        [...params.keys()].some(k => !['title', 'author', 'num_results', 'response_groups', 'image_sizes'].includes(k))) leak();
+    if (mode !== 'reader-jackets-audible') return Response.json({ products: [] });
+    const title = params.get('title');
+    const product = (author, image, content_type = 'Product') => ({
+      title, content_type, authors: [{ name: author }], language: 'english',
+      product_images: { 500: 'https://m.media-amazon.com/images/I/' + image + '._SL500_.jpg' },
+      sample_url: 'https://audio.example/never'
+    });
+    if (title === 'A Hanging' && params.get('author') === 'George Orwell') {
+      return Response.json({ products: [product('Another Writer', 'wrong'), product('George Orwell', 'essay')] });
+    }
+    if (title === 'The Modern Scholar: World of George Orwell' && !params.has('author')) {
+      return Response.json({ products: [product('Professor Michael Shelden', 'lecture', 'Lecture')] });
+    }
+    if (title === 'Some Very Long Title') return Response.json({ products: [product('Jane Hill', 'one'), product('John Doe', 'two')] });
+    if (params.get('author') !== 'John Mills') leak();
+    if (title === 'The Black River') return Response.json({ products: [product('Other Writer', 'wrong')] });
+    if (title === 'The Missing Edition') return Response.json({ products: [product('John Mills', 'podcast', 'Podcast')] });
+    if (title === 'The Last Letter') return Response.json({ products: [
+      { ...product('John Mills', 'wrong'), product_images: { 500: 'https://jackets.example/leak.jpg' } }
+    ] });
+    if (title === 'A Bad Image') return Response.json({ products: [product('John Mills', 'bad')] });
+    if (title === 'Proxy Failure') throw new Error('Proxy down');
+    leak();
+  }
+  if (dispatcher.proxy || url.hostname === 'audio.example' || route === '/leak.jpg') trace('LEAK');
+  if (mode.startsWith('reader-jackets') && url.hostname === 'query.wikidata.org') {
+    const q = url.searchParams.get('query');
+    if (!q.includes('"OL1234A"') || /lewis|livre|titre|token|topsecret|private|havet|stormen|island|desert/i.test(q)) {
+      trace('LEAK'); throw new Error('Only a public author ID may be used');
+    }
+    if (q.includes('pq:P1545')) return Response.json({ results: { bindings: [
+      { original: { value: 'The Shore' }, number: { value: '1' }, parent: { value: 'The Sea' } },
+      { original: { value: 'The Storm' }, number: { value: '2' }, parent: { value: 'The Sea' } }
+    ] } });
+    return Response.json({ results: { bindings: [
+      ['The Blue Book', 'Le livre bleu'], ['The Wrong Book', 'Un autre titre'], ['The Blue Book', 'Un autre titre'],
+      ['Prince Caspian', 'Caspian, prins av Narnia', 'sv'], ['The Sea', 'Maria, drottning av Havet', 'sv'],
+      ['The Shore', 'Valter, prins av Norden', 'sv'], ['The Sea', 'Karl, prins av Norden', 'sv'],
+      ['The Shore', 'Axel, prins av Fjorden', 'sv'],
+      ['The Sea', 'Sagan om havet', 'sv'], ['The Shore', 'Sagan om havet', 'sv'],
+      ['The Sea', 'Havet', 'sv'], ['The Storm', 'Stormen', 'sv']
+    ].map(([original, translated, lang = 'fr']) => ({ original: { value: original }, translated: { value: translated, 'xml:lang': lang } })) } });
+  }
+  if (mode === 'reader-jackets-originals' && url.hostname === 'openlibrary.org' && route === '/api/books') {
+    const books = {
+      OL11M: ['Velho ja leijona', 'The Lion, the Witch and the Wardrobe'],
+      OL12M: ['Prinssi Kaspian', 'Prince Caspian'],
+      OL13M: ['Väärä kirja', 'The Great Divorce']
+    };
+    const ids = url.searchParams.get('bibkeys').split(',');
+    return Response.json(Object.fromEntries(ids.map(id => {
+      const edition = id.slice(5);
+      const [title, original] = books[edition];
+      return [id, { details: { key: '/books/' + edition, title, work_titles: [original],
+        authors: [{ name: edition === 'OL13M' ? 'Other Author' : 'C. S. Lewis' }] } }];
+    })));
+  }
   if (mode.startsWith('reader-jackets') && url.hostname === 'openlibrary.org' && route === '/search.json') {
+    const q = url.searchParams.get('q');
+    if (mode === 'reader-jackets-credits') {
+      const docs = [
+        ['Project Hail Mary', 'Andy Weir', 840], ['1984', 'George Orwell', 841],
+        ['The Hobbit', 'J. R. R. Tolkien', 842], ['The Other Book', 'Jane Ward', 843],
+        ['The Other Book', 'James Palmer', 844], ['Silent Lake', 'Winter Rain', 845],
+        ['Winter Rain', 'Silent Lake', 846]
+      ].filter(([title, by]) => q.includes('title:"' + title + '"') || q.includes('author:"' + by + '"'));
+      return Response.json({ docs: docs.map(([title, by, cover_i]) => ({ title, author_name: [by], cover_i })) });
+    }
+    const extra = q.startsWith('author:') ? [] : [
+      ...['Velho ja leijona', 'Prinssi Kaspian', 'Väärä kirja'].map((title, i) => ({
+        title, author_name: ['C. S. Lewis'], editions: { docs: [{ title, key: '/books/OL' + (11 + i) + 'M' }] }
+      })),
+      { title: 'The Voyage of the Dawn Treader', author_name: ['C. S. Lewis'],
+        editions: { docs: [{ title: 'Kung Caspian och skeppet Gryningen', cover_i: 830 }] } },
+      { title: 'Prince Caspian', author_name: ['C. S. Lewis'],
+        editions: { docs: [{ title: 'Caspian, prins av Narnia', language: ['swe'], cover_i: 838 }] } },
+      { title: 'The Sea', author_name: ['C. S. Lewis'],
+        editions: { docs: [{ title: 'Axel, prins av Fjorden', language: ['swe'], cover_i: 839 }] } },
+      { title: 'The Tales of Narnia', author_name: ['C. S. Lewis'], cover_i: 821 },
+      { title: 'The Lion, the Witch and the Wardrobe', author_name: ['C. S. Lewis'], cover_i: 822,
+        editions: { docs: [{ title: 'El Leon, la Bruja y el Ropero (Narnia®)', cover_i: 823 }] } },
+      { title: 'The Silver Chair', author_name: ['C. S. Lewis'], cover_i: 824,
+        editions: { docs: [{ title: 'Silvertronen', cover_i: 825 }] } },
+      { title: 'A Lost Radio Interview', author_name: ['Different Writer'], cover_i: 829 },
+      { title: 'The Shore', author_name: ['C. S. Lewis'], cover_i: 827,
+        editions: { docs: [{ title: 'Sagan om havet', cover_i: 835 }] } },
+      { title: 'C. S. Lewis', author_name: ['C. S. Lewis'], editions: { docs: [
+        { title: 'C. S. Lewis: The Desert Novels and Stories Vol. 1: A Boxed Set', cover_i: 828 },
+        { title: 'C. S. Lewis: The Island Novels and Stories: A Library of America Boxed Set', cover_i: 837 }
+      ] } }
+    ];
     return Response.json({ docs: [
+      ...extra,
+      { title: 'The Blue Book', author_name: ['C. S. Lewis'], cover_i: 834, author_key: ['OL1234A'] },
+      { title: 'The Storm', author_name: ['C. S. Lewis'], cover_i: 836 },
+      { title: 'The Sea', author_name: ['C. S. Lewis'], cover_i: 826 },
+      { title: 'The Lion, the Witch and the Wardrobe', author_name: ['C. S. Lewis'], cover_i: 831 },
+      { title: 'Prince Caspian', author_name: ['C. S. Lewis'], cover_i: 832 },
+      { title: 'The Chronicles of Narnia', subtitle: 'The Complete Set', author_name: ['C. S. Lewis'], cover_i: 833 },
+      { title: 'Out of the Silent Planet', author_name: ['C. S. Lewis'], cover_i: 820 },
       { title: 'Screwtape Letters', author_name: ['C. S. Lewis'] },
       { title: 'Space Trilogy', author_name: ['Another Writer'], cover_i: 999 },
       ...lewis.map((title, i) => ({ title: i === 2 ? 'The ' + title : title, author_name: ['C. S. Lewis'], cover_i: 801 + i }))
     ] });
   }
   if (mode.startsWith('reader-jackets') && url.hostname === 'covers.openlibrary.org') {
-    if (!/^\/b\/id\/80[1-9]-M\.jpg$/.test(route)) return new Response(null, { status: 404 });
+    if (mode === 'reader-jackets-pending') await held('jackets', signal);
+    if (!/^\/b\/id\/8(?:0[1-9]|2[0-5]|3[0-9]|4[0-6])-M\.jpg$/.test(route)) return new Response(null, { status: 404 });
     return new Response(fs.readFileSync(path.resolve(__dirname, '../../public/icon-192.png')));
   }
   if (['api.knaben.org', 'apibay.org'].includes(url.hostname)) {
@@ -183,7 +343,7 @@ async function reply(url, { headers, method, body, signal }) {
       : { title, hash: id.toUpperCase(), categoryId: [1000000, 1003000], tracker: 'The Pirate Bay', seeders: count,
         magnetUrl: 'magnet:?private', details: 'https://other.example/ignored', description: 'private body' };
     if (mode.startsWith('reader-jackets')) return Response.json(bay ? [] : {
-      hits: indexedLewis(mode).map((name, i) => row(name, requestHash(40 + i), 20 - i))
+      hits: indexedJackets(mode).map((name, i) => row(name, requestHash(40 + i), 20 - i))
     });
     const hits = [
       row(bay ? readerSet : readerSet + ' ...', hash, 43),
@@ -439,7 +599,7 @@ async function reply(url, { headers, method, body, signal }) {
         fs.writeFileSync(path.join(dir, 'release-' + batch + '-checked'), '');
       }
       if (url.searchParams.get('list_files') !== 'true' || hashes.length !== new Set(hashes).size) throw new Error('Invalid batch');
-      if (mode.startsWith('reader-jackets')) return json(indexedLewis(mode).slice(0, 2).map((name, i) => ({
+      if (mode.startsWith('reader-jackets')) return json(indexedJackets(mode).slice(0, 2).map((name, i) => ({
         hash: requestHash(40 + i), name, files: [{ id: 1, name: lewis[i] + '.m4a', size: 50000000 }]
       })).filter(item => hashes.includes(item.hash)));
       if (mode.startsWith('reader-')) {
@@ -574,7 +734,9 @@ remote.assertPublicTarget = (url, _, timeout, signal) => assertPublicTarget(url,
 remote.requestRemote = (url, options) => original(url, {
   ...options, lookupImpl,
   dispatcherFactory: ({ connect }) => ({ lookup: connect.lookup }),
+  proxyDispatcherFactory: ({ uri }) => ({ proxy: new URL(uri).origin }),
   directFetchImpl: async (target, init) => {
+    if (init.dispatcher.proxy) return reply(target, init);
     const address = await new Promise((resolve, reject) => {
       init.dispatcher.lookup(target.hostname, {}, (error, ip) => error ? reject(error) : resolve(ip));
     });
