@@ -13,17 +13,17 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Xandrio - Audiobook Library</title>
   <!-- ?v= values must match ASSET_VERSIONS in sw.js (single source of truth) -->
-  <link rel="stylesheet" href="style-v3.css?v=184">
-  <link rel="stylesheet" href="composition.css?v=58">
-  <link rel="stylesheet" href="library-composition.css?v=58">
-  <link rel="stylesheet" href="shell.css?v=55">
-  <link rel="stylesheet" href="sheets.css?v=53">
-  <link rel="stylesheet" href="settings.css?v=52">
-  <link rel="stylesheet" href="player.css?v=53">
-  <link rel="stylesheet" href="find.css?v=60">
-  <script src="/js/ios-focus-zoom.js?v=50" defer></script>
-  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=1">
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
+  <link rel="stylesheet" href="style-v3.css?v=185">
+  <link rel="stylesheet" href="composition.css?v=59">
+  <link rel="stylesheet" href="library-composition.css?v=59">
+  <link rel="stylesheet" href="shell.css?v=56">
+  <link rel="stylesheet" href="sheets.css?v=54">
+  <link rel="stylesheet" href="settings.css?v=53">
+  <link rel="stylesheet" href="player.css?v=54">
+  <link rel="stylesheet" href="find.css?v=61">
+  <script src="/js/ios-focus-zoom.js?v=51" defer></script>
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=2">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4">
 </head>
 <body>
   <!-- Player direction b6bae047, approved cover-first composition.
@@ -671,7 +671,7 @@
               <label class="settings-row settings-row-switch">
                 <span class="settings-label">
                   <span class="settings-label-text">Sources with unverified rights status</span>
-                  <span class="settings-label-hint">Off stops searches through TorBox, Z-Library, Internet Archive, Ocean of PDF and WeLib.</span>
+                  <span class="settings-label-hint">Off stops searches through TorBox, Z-Library, Internet Archive, Ocean of PDF, WeLib and Many Archives.</span>
                 </span>
                 <input id="unverified-sources-enabled" class="switch" type="checkbox" role="switch" aria-describedby="unverified-sources-error">
               </label>
@@ -845,6 +845,16 @@
                       <small data-provider-detail="welib">The site may require verification. Rights are unverified.</small>
                     </div>
                     <label class="provider-default"><span class="provider-default-label" aria-hidden="true">Search by default</span><input class="switch" type="checkbox" role="switch" value="welib" aria-label="Search WeLib by default"></label>
+                  </div>
+                  <div class="provider-row" data-provider="manyarchives">
+                    <div class="provider-copy">
+                      <div class="provider-heading">
+                        <strong>Many Archives</strong>
+                        <span class="provider-status-badge" data-provider-status="manyarchives">Checking…</span>
+                      </div>
+                      <small data-provider-detail="manyarchives">Scanned PDFs may require OCR. Rights are unverified.</small>
+                    </div>
+                    <label class="provider-default"><span class="provider-default-label" aria-hidden="true">Search by default</span><input class="switch" type="checkbox" role="switch" value="manyarchives" aria-label="Search Many Archives by default"></label>
                   </div>
                 </div>
               </div>
@@ -1898,7 +1908,7 @@
     </section>
   </div>
 
-  <script src="/js/lifecycle.js?v=50"></script>
-  <script type="module" src="app.js?v=265"></script>
+  <script src="/js/lifecycle.js?v=51"></script>
+  <script type="module" src="app.js?v=266"></script>
 </body>
 </html>

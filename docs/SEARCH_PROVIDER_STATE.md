@@ -11,6 +11,19 @@ Legacy keys remain inactive. An administrator can remove the local key with
 `DELETE /api/annas/configure`. Remove any `ANNAS_SECRET_KEY` separately from
 the server environment. Neither action revokes a key at the provider.
 
+## Many Archives
+
+Enable unverified sources and select **Many Archives** under **Add books →
+Language and sources**. Tap **Add** to import an edition. The default search
+switch in Settings is optional. Disable unverified sources to block imports too.
+
+The `manyarchives` connector uses the site's undocumented `/find` books
+endpoint and direct `/download/` links. It lists up to 20 supported editions
+from the first response, excluding articles and the separate Gutenberg index.
+Downloads must match the listed byte count and pass normal import validation.
+A matching size alone cannot establish file identity. Scans may require OCR.
+If the site refuses a request, use the site link and add a saved file.
+
 ## Ocean of PDF and WeLib
 
 After an operator enables unverified sources, select either site in **Add
