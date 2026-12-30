@@ -15,7 +15,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { createSyntheticImportEpub } = require('./lib/import-benchmark-fixtures');
 const output = path.join(__dirname, '../output/web-catalogs');
 const checks = [];
-const sources = ['oceanofpdf', 'welib'];
+const sources = ['oceanofpdf', 'welib', 'manyarchives'];
 const title = 'Synthetic Import Benchmark';
 const author = 'Fixture Author';
 const ocean = 'https://oceanofpdf.com';
@@ -29,6 +29,8 @@ async function run() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'xandrio-catalogs-'));
   let server, browser;
   try {
+    // Exercise independent batches of rejected imports without sharing a minute-long window.
+    process.env.RATE_LIMIT_WINDOW = '500';
     process.env.DATA_DIR = root;
     process.env.CACHE_DIR = path.join(root, 'cache');
     process.env.XANDRIO_TOKEN = 'test-reader';
@@ -50,6 +52,21 @@ async function run() {
       { headers: { 'content-type': 'application/epub+zip' } });
     async function fixtureFetch(url, init) {
       requests.push(url.hostname + url.pathname);
+      if (url.origin === 'https://manyarchives.org') {
+        if (url.pathname === '/find') {
+          if (mode === 'blocked') return html('PRIVATE', 403);
+          if (mode === 'unknown') return Response.json({ unexpected: 'PRIVATE' });
+          if (url.searchParams.get('group') !== 'books' || url.searchParams.get('q') !== title.toLowerCase()) return html('bad query', 400);
+          const row = { kind: 'book', key: 'libgenrs:nonfiction:17', title, author, lang: 'English', format: 'epub', bytes: epub.length };
+          return Response.json({ rows: mode === 'empty' ? [] : [row, row, { ...row, key: '../PRIVATE' },
+            { ...row, key: 'libgenrs:nonfiction:18', lang: 'German' }, { ...row, format: 'djvu' }] });
+        }
+        if (url.pathname === '/download/libgenrs%3Anonfiction%3A17') {
+          if (mode === 'redirect') return redirect('https://evil.example/PRIVATE');
+          if (mode === 'html') return html('PRIVATE');
+          return file();
+        }
+      }
       if (url.origin === ocean && url.pathname === '/') {
         if (mode === 'blocked') return html('<title>Just a moment...</title>', 403);
         if (mode === 'empty') return html('<h1>Nothing Found</h1>');
@@ -119,7 +136,7 @@ async function run() {
     });
     __test.updateSettingsCache({});
     const descriptors = (await (await request('/api/search/sources')).json()).sources.filter(s => sources.includes(s.id));
-    assert.equal(descriptors.length, 2);
+    assert.equal(descriptors.length, 3);
     assert.ok(descriptors.every(s => s.rightsStatus === 'unverified' && !s.enabled && s.requiresAcknowledgement));
     const search = () => request('/api/search', { query: title, sources, language: 'en' });
     assert.equal((await search()).status, 409);
@@ -128,10 +145,10 @@ async function run() {
     __test.updateSettingsCache(policy);
     const results = await (await search()).json();
     const editions = results.works.flatMap(w => w.editions);
-    assert.deepEqual(editions.map(e => e.source + ':' + e.format).sort(), ['oceanofpdf:EPUB', 'oceanofpdf:PDF', 'welib:EPUB'], JSON.stringify(results.sourceStatus));
+    assert.deepEqual(editions.map(e => e.source + ':' + e.format).sort(), ['manyarchives:EPUB', 'oceanofpdf:EPUB', 'oceanofpdf:PDF', 'welib:EPUB'], JSON.stringify(results.sourceStatus));
     assert.ok(editions.every(e => e.title === title && e.author === author && e.sourceRightsStatus === 'unverified'));
     assert.doesNotMatch(JSON.stringify(results), /PRIVATE|evil\.example/);
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 3);
     checks.push('Native editions, duplicate and language filtering, no signed URLs');
     for (mode of ['empty', 'unknown', 'blocked']) {
       const data = await (await search()).json();
@@ -166,7 +183,7 @@ async function run() {
     mode = 'blocked';
     const special = 'Dracula & "friends" #1';
     await visit(special);
-    for (const [base, key] of [[ocean, 's'], [welib, 'q']]) {
+    for (const [base, key] of [[ocean, 's'], [welib, 'q'], ['https://manyarchives.org', 'q']]) {
       const link = page.locator('a[href^="' + base + '/"]').first();
       await link.waitFor();
       assert.equal(new URL(await link.getAttribute('href')).searchParams.get(key), special);
@@ -192,11 +209,21 @@ async function run() {
     assert.equal(playback.chapters.length, 3);
     await request('/api/chunks/' + playback.book.id + '/0/prepare-chapter-audio?tier=instant', { purpose: 'playback-runway' });
     assert.ok(await Promise.race([handshake.promise, delay(5000, false)]), 'Narration did not start');
-    await browser.close();
-    browser = null;
+
     assert.ok((await request('/api/book/' + playback.book.id, undefined, 'DELETE')).ok);
     assert.equal((await request('/api/search/sources')).status, 200);
     checks.push('Saved file opens in the player and cancelling narration keeps the server available');
+    mode = 'normal';
+    await page.goto(origin + '/?q=' + encodeURIComponent(title) + '&sources=manyarchives#/search');
+    const imported = page.waitForResponse(res => /\/api\/book\/manyarchives-[^/?]+\?/.test(res.url()));
+    await page.locator('[data-result-add]').first().click();
+    const added = await (await imported).json();
+    assert.equal(added.chapters.length, 3);
+    await browser.close();
+    browser = null;
+    assert.ok((await request('/api/book/' + added.book.id, undefined, 'DELETE')).ok);
+    checks.push('Many Archives Add opens the imported book');
+    await delay(550);
     const submit = e => request('/api/download', { ...e, filename: 'Book.epub' });
     const download = async e => {
       const res = await submit(e);
@@ -210,13 +237,19 @@ async function run() {
       throw new Error('Import timed out');
     };
     const we = editions.find(e => e.source === 'welib');
+    const many = editions.find(e => e.source === 'manyarchives');
     const before = requests.length;
+    assert.equal((await submit({ ...many, url: many.url + '?PRIVATE' })).status, 400);
+    assert.equal((await submit({ ...many, format: 'PDF' })).status, 400);
     assert.equal((await submit({ ...we, url: 'https://evil.example/md5/' + md5 })).status, 400);
     __test.updateSettingsCache({});
     assert.equal((await submit(we)).status, 409);
+    assert.equal((await submit(many)).status, 409);
     __test.updateSettingsCache(policy);
     assert.equal(requests.length, before);
+    await delay(550);
     for (mode of ['redirect', 'html', 'wrong']) {
+      assert.equal((await download(many)).status, 'failed');
       const job = await download(we);
       assert.equal(job.status, 'failed', JSON.stringify(job));
       assert.doesNotMatch(JSON.stringify(job), /PRIVATE/);

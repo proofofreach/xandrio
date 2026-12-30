@@ -671,7 +671,7 @@
               <label class="settings-row settings-row-switch">
                 <span class="settings-label">
                   <span class="settings-label-text">Sources with unverified rights status</span>
-                  <span class="settings-label-hint">Off stops searches through TorBox, Z-Library, Internet Archive, Ocean of PDF and WeLib.</span>
+                  <span class="settings-label-hint">Off stops searches through TorBox, Z-Library, Internet Archive, Ocean of PDF, WeLib and Many Archives.</span>
                 </span>
                 <input id="unverified-sources-enabled" class="switch" type="checkbox" role="switch" aria-describedby="unverified-sources-error">
               </label>
@@ -845,6 +845,16 @@
                       <small data-provider-detail="welib">The site may require verification. Rights are unverified.</small>
                     </div>
                     <label class="provider-default"><span class="provider-default-label" aria-hidden="true">Search by default</span><input class="switch" type="checkbox" role="switch" value="welib" aria-label="Search WeLib by default"></label>
+                  </div>
+                  <div class="provider-row" data-provider="manyarchives">
+                    <div class="provider-copy">
+                      <div class="provider-heading">
+                        <strong>Many Archives</strong>
+                        <span class="provider-status-badge" data-provider-status="manyarchives">Checking…</span>
+                      </div>
+                      <small data-provider-detail="manyarchives">Scanned PDFs may require OCR. Rights are unverified.</small>
+                    </div>
+                    <label class="provider-default"><span class="provider-default-label" aria-hidden="true">Search by default</span><input class="switch" type="checkbox" role="switch" value="manyarchives" aria-label="Search Many Archives by default"></label>
                   </div>
                 </div>
               </div>

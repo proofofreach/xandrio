@@ -49,6 +49,7 @@ The UI labels provider results so an operator can distinguish an upload, a sourc
 | Standard Ebooks | Rights metadata available | Built-in source when reachable |
 | Project Gutenberg | Rights metadata available | Built-in source when enabled |
 | Internet Archive | Rights status unverified | Built-in source |
+| Many Archives | Rights status unverified | Select in Add books → Language and sources. Tap Add on a book to import it. Scanned PDFs may need OCR. |
 | Ocean of PDF, WeLib | Rights status unverified | Select in Add books → Language and sources. If the site requires verification, open the search there and add a saved file. |
 | Anna's Archive | Deprecated | Existing imports remain available. Search and new imports are disabled. |
 | Z-Library | Rights status unverified | Connect in Settings → Sources. Some mirrors require sign-in for search. |
