@@ -449,6 +449,7 @@ export function initSettings(options = {}) {
     zlibrary: { detail: 'Searches and downloads can be linked to the connected account.' },
     oceanofpdf: { detail: 'The site may require verification. Rights are unverified.' },
     welib: { detail: 'The site may require verification. Rights are unverified.' },
+    manyarchives: { detail: 'Scanned PDFs may require OCR. Rights are unverified.' },
     internetarchive: { detail: 'Availability does not determine reuse or narration rights.' },
     opds: { detail: 'Connect your own OPDS catalog (Calibre-Web, Kavita, COPS). The operator selects the catalog and its access controls.' }
   };

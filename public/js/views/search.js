@@ -91,6 +91,7 @@ const SEARCH_SOURCES = [
   { id: 'internetarchive', label: 'Internet Archive', group: 'libraries' },
   { id: 'oceanofpdf', label: 'Ocean of PDF', group: 'libraries', site: 'https://oceanofpdf.com/', queryKey: 's' },
   { id: 'welib', label: 'WeLib', group: 'libraries', site: 'https://welib.gl/search', queryKey: 'q' },
+  { id: 'manyarchives', label: 'Many Archives', group: 'libraries', site: 'https://manyarchives.org/?view=books', queryKey: 'q' },
   { id: 'opds', label: 'My catalog', group: 'catalogs' }
 ];
 

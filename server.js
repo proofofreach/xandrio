@@ -3343,6 +3343,7 @@ const DOWNLOAD_SOURCE_LABELS = Object.freeze({
   internetarchive: 'Internet Archive',
   oceanofpdf: 'Ocean of PDF',
   welib: 'WeLib',
+  manyarchives: 'Many Archives',
   standardebooks: 'Standard Ebooks'
 });
 
@@ -3371,7 +3372,7 @@ async function acquireDownloadSource(input, destination, progress, {
   const { hash, zlibId, gutenbergId, iaIdentifier, iaFile, downloadUrl } = input;
   progress(1, `Source: ${source}`);
   progress(2, `Downloading from ${DOWNLOAD_SOURCE_LABELS[source] || source}`);
-  if (source === 'oceanofpdf' || source === 'welib') {
+  if (source === 'oceanofpdf' || source === 'welib' || source === 'manyarchives') {
     try {
       await download({ source, hash, url: input.url, format: input.format }, destination);
       return destination;
