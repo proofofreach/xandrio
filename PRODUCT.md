@@ -33,7 +33,7 @@ The operator decides whether content access, narration, voice references, sharin
 ### Feature inventory
 
 - Direct EPUB, MOBI, AZW, AZW3, PRC, and PDF import.
-- Provider search/import: Z-Library, Project Gutenberg, Internet Archive, Ocean of PDF, WeLib, Standard Ebooks, and operator-configured OPDS. Anna's Archive is deprecated. Existing imports retain their source history.
+- Provider search/import: Z-Library, Project Gutenberg, Internet Archive, Ocean of PDF, WeLib, Many Archives, Standard Ebooks, and operator-configured OPDS. Anna's Archive is deprecated. Existing imports retain their source history.
 - Provider visibility: upload, reported rights metadata, unverified rights status, and operator-configured catalog labels.
 - Edge narration, local Kokoro, local Chatterbox, optional MOSS Nano, saved voices, and operator-authorized voice references.
 - Book-specific narrators preserve the library default. Prepared narrators wait by default; the listener can explicitly choose an available instant narrator for unprepared audio. Book preparation retains completed audio and a manual pause across restarts. The player names the voice actually loaded and the continuous ready listening time at the selected speed: on the page at the start of a book or when another voice stands in, otherwise under •••.
