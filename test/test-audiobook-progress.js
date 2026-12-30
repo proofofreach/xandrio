@@ -7,6 +7,8 @@ const empty = {
   download_state: 'checking', size: -1, progress: 0, download_speed: 0,
   total_downloaded: 0, active: true, seeds: 0, peers: 0, eta: 8640000
 };
+assert.deepEqual(transferProgress({}), { label: 'Waiting for TorBox' },
+  'an accepted transfer without observed progress is still waiting');
 const checking = transferProgress(empty);
 assert.equal(checking.label, 'Looking for sources on TorBox');
 assert(!checking.percentage);

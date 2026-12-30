@@ -49,7 +49,7 @@ function translate(source) {
     .replace(/^(\d+) audiobooks? · (\d+) ebooks? · Searching other sources…$/, '$1 本有声书 · $2 本电子书 · 正在搜索其他来源…')
     .replace(/^Ebook versions \((\d+)\)$/, '电子书版本（$1）')
     .replace(/^Audiobook · Book (\d+)$/, '有声书 · 第 $1 部')
-    .replace(/^Request (.+) audiobook$/, '请求下载有声书《$1》')
+    .replace(/^Add (.+) audiobook$/, '添加有声书《$1》')
     .replace(/^(\d+) seeders?$/, '$1 个做种者')
     .replace(/^([^·]+) · Audiobooks \((\d+)\+ seeders\)(, |$)/, '$1 · 有声书（至少 $2 个做种者）$3')
     .replace(/^(<?\d+% · )?TorBox hasn’t found anyone sharing a complete copy yet\. We’ll keep checking\. /, '$1TorBox 尚未找到分享完整文件的用户。我们会继续检查。')

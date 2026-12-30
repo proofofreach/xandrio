@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { describeRelease, recordingCredit, recordingPeers, recordingJacket, jacketCredit, matchBook, audioFiles, seriesVolumes, searchRelevance } = require('../lib/audiobook-selection');
+const { describeRelease, recordingCredit, recordingPeers, recordingJacket, jacketCredit, matchBook, matchAudioRelease, audioFiles, seriesVolumes, searchRelevance } = require('../lib/audiobook-selection');
 const fifth = { title: 'Harry Potter and the Order of the Phoenix', author: 'J.K. Rowling' };
 for (const title of ['harry potter order of phoenix', 'Harry Potter & the Order of Phoenix',
   'Order of the Phoenix', 'Order of Phoenix', 'Harry Potter', 'J.K. Rowling', 'Harry Potter order opf phoenix']) {
@@ -17,6 +17,22 @@ assert.equal(searchRelevance('It', { title: 'A Quiet City' }), 0);
 assert.equal(searchRelevance('A', { title: 'The Long Road' }), 0);
 assert(searchRelevance('海边', { title: '海边' }) > 0);
 assert.equal(matchBook({ title: 'Harry Potter order of Phoenix' }, fifth), null, 'search never relaxes edition identity');
+const work = { title: 'On Art and the Inner Life', author: 'Thomas Fisher', language: 'en' };
+const edition = work.title + ' Linked to the Bible and Illustrated';
+const offered = describeRelease({ name: 'St. Thomas Fisher - ' + edition });
+const singleFile = [{ name: 'Title/' + edition + '.m4b' }];
+assert.equal(matchBook(work, offered), null, 'a longer title alone is insufficient');
+assert.equal(matchAudioRelease(work, offered, singleFile), 'strong');
+assert.equal(matchAudioRelease(work, describeRelease({ name: edition + ' - Saint Thomas Fisher' }), singleFile), 'strong');
+assert.equal(matchAudioRelease(work, offered, [{ name: work.title + '.m4b' }]), null);
+assert.equal(matchAudioRelease(work, offered, [...singleFile, ...singleFile]), null);
+for (const replacement of [{ author: '' }, { author: 'Thomas Clark' }, { language: 'de' }]) {
+  assert.equal(matchAudioRelease(work, { title: edition, author: work.author, ...replacement }, singleFile), null);
+}
+for (const suffix of [' Book 2 Illustrated', ' Part 2', ' and Other Stories', ' Study Guide', ' Revised Edition']) {
+  const title = work.title + suffix;
+  assert.equal(matchAudioRelease(work, { title, author: work.author }, [{ name: title + '.m4b' }]), null);
+}
 const spoken = { ...fifth, narrator: 'Stephen Fry', series: 'Harry Potter', volume: 5 };
 for (const query of ['Harry Potter Stephen Fry', 'Stephen Fry Harry Potter', 'Stephen Fry', 'Harry Potter read by Stephen Fry',
   'Harry Potter narrated by Stephen Fry', 'Harry Potter book 5 Stephen Fry', 'Order of Phoenix Stephen Fry']) {
