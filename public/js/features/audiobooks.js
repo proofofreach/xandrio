@@ -174,8 +174,8 @@ async function addRecording(item) {
   if (item.needsRequest) {
     body.confirmRequest = await confirmSheet({
       title: [item.title, item.author].filter(Boolean).join(' · '),
-      message: 'This can use a TorBox download slot and may never finish. Xandrio will add the book to the shared library after checking the audio.',
-      confirmLabel: 'Request', danger: false
+      message: 'This may use a TorBox download slot. The download may not finish. Xandrio checks the audio before adding the book to the shared library.',
+      confirmLabel: 'Start download', danger: false
     });
     if (!body.confirmRequest) return;
   }
@@ -377,7 +377,7 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, getLibraryRecor
     const row = picker ? text('div', '', 'recording-result') : text('article', '', 'recording-result result-card');
     const copy = text('div', '', picker ? 'recording-copy' : 'result-card-copy');
     if (picker) {
-      copy.append(text('strong', item.needsRequest ? 'Audiobook by request' : item.recommended ? 'Recommended audiobook' : 'Possible match', 'recording-label'));
+      copy.append(text('strong', item.needsRequest ? 'Audiobook' : item.recommended ? 'Recommended audiobook' : 'Possible match', 'recording-label'));
       if (!item.recommended || !item.narrator) copy.append(text('span', item.name));
     } else {
       row.append(recordingCover());
@@ -410,13 +410,16 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, getLibraryRecor
     const waiting = progress && item.needsRequest && (!job.step || job.step === 1);
     if (waiting && job.label) copy.append(text('p', job.label, 'recording-label result-import-status'));
     const label = id ? 'Open' : play || (waiting ? job.transferPercent || 'Pending' : progress ? 'Adding…'
-      : item.needsRequest ? 'Request' : job?.status === 'failed' ? 'Retry' : 'Add');
+      : job?.status === 'failed' ? 'Retry' : 'Add');
     const action = button(label, () => {
       if (id) return picker ? switchEdition(id) : openBook(id);
       if (!play) return addRecording(item);
       toggleImportPlayer(job);
     }, !progress || Boolean(play));
     action.disabled = Boolean(progress && !play);
+    if (!id && !play && !progress && (item.needsRequest || (item.volume && item.source !== 'torbox'))) {
+      action.setAttribute('aria-haspopup', 'dialog');
+    }
     if (!picker) action.classList.add('result-card-action');
     const verb = waiting && job.label ? [job.label, job.transferPercent].filter(Boolean).join(' ') : label;
     action.setAttribute('aria-label', verb + ' ' + item.title + (picker ? '' : ' audiobook'));
@@ -461,7 +464,9 @@ export function initAudiobooks({ getCurrentBook, getLibraryBook, getLibraryRecor
         container.append(text('p', note, 'recording-hint'));
       }
     } else if (hidden && !state.pending) {
-      container.append(text('p', 'No recordings meet this minimum.', 'recording-hint'));
+      const message = state.all.some(item => !unavailable(item) && item.seeders > 0)
+        ? 'No recordings meet this minimum.' : 'No seeder counts available.';
+      container.append(text('p', message, 'recording-hint'));
     } else if (!state.pending && !state.error && !state.warnings?.length && (picker || searchView.audiobooksOnly())) {
       if (!zip) container.append(text('p', 'No audiobook found.', 'recording-hint'));
       if (!picker && searchView.canSearchEbooks()) container.append(button('Search ebooks', searchView.searchEbooks));

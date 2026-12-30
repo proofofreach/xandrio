@@ -13,7 +13,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Xandrio - Audiobook Library</title>
   <!-- ?v= values must match ASSET_VERSIONS in sw.js (single source of truth) -->
-  <link rel="stylesheet" href="style-v3.css?v=183">
+  <link rel="stylesheet" href="style-v3.css?v=184">
   <link rel="stylesheet" href="composition.css?v=58">
   <link rel="stylesheet" href="library-composition.css?v=58">
   <link rel="stylesheet" href="shell.css?v=55">
@@ -386,7 +386,7 @@
                 <option value="20">20+</option>
               </select>
             </label>
-            <span id="seeder-filter-note" class="sr-only">Ready audiobooks always appear. Any includes unknown counts. Requests with zero seeders stay hidden.</span>
+            <span id="seeder-filter-note" class="sr-only">Ready audiobooks always appear. For other recordings, Any includes unknown counts but excludes zero seeders.</span>
           </div>
 
           <fieldset class="search-source-shelf">
@@ -716,7 +716,7 @@
                     <label id="audiobook-seeders-row" class="settings-row settings-row-switch" hidden>
                       <span class="settings-label">
                         <span class="settings-label-text">Check AudioBookBay seeders</span>
-                        <span class="settings-label-hint">Manual searches share public release IDs and this server’s IP with three trackers. Requests with zero seeders stay hidden. Only TorBox downloads from peers.</span>
+                        <span class="settings-label-hint">Manual searches share public release IDs and this server’s IP with three trackers. Recordings with zero seeders stay hidden unless they’re ready on TorBox. Only TorBox downloads from peers.</span>
                       </span>
                       <input id="audiobook-check-seeders" type="checkbox" class="switch" role="switch">
                     </label>
@@ -1899,6 +1899,6 @@
   </div>
 
   <script src="/js/lifecycle.js?v=50"></script>
-  <script type="module" src="app.js?v=264"></script>
+  <script type="module" src="app.js?v=265"></script>
 </body>
 </html>

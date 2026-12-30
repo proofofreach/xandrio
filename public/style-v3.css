@@ -2916,7 +2916,10 @@ button, a, .book-item, .timer-option, select, input[type="range"] {
   margin-top: 4px;
   padding-bottom: var(--safe-bottom);
 }
-.confirm-sheet-actions button { flex: 1; }
+.confirm-sheet-actions button {
+  flex: 1;
+  padding-inline: var(--space-3);
+}
 .voice-filter-bar.compact {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }

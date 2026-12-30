@@ -769,6 +769,12 @@ async function reply(url, { headers, method, body, signal, dispatcher }) {
       item.files[0].name = 'Big Sur.m4b';
       if (mode === 'request-hash') item.hash = miss;
       if (mode === 'request-mismatch') item.name = 'Big Sur - Someone Else';
+      if (mode === 'request-illustrated' || mode === 'request-unrelated-file') {
+        const edition = 'Big Sur Illustrated Edition';
+        item.name = 'Jack Kerouac - ' + edition;
+        item.files[0].name = 'Release/' + (mode === 'request-illustrated' ? edition : 'Another Book') + '.m4b';
+        item.files.push({ id: 7, name: 'Release/' + edition + '.jpg', size: 4000 });
+      }
       if (mode.startsWith('request-incomplete-')) {
         const active = mode !== 'request-incomplete-idle';
         if (!active) trace('inactive transfer');

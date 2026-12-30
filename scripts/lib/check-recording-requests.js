@@ -72,17 +72,39 @@ module.exports = async function checkRequests({ dir, mode, look, json, trace, st
   await json('/api/book/' + id, 'DELETE');
   console.log('PASS selectable uncached books, bounded author pagination, explicit consent and one verified import across restart');
 
+  await mode('request-illustrated');
+  const editionStart = (await trace()).length;
+  const illustrated = await finish(await submit(await find()));
+  const { book: verified } = await json('/api/book/' + illustrated);
+  assert.equal(verified.title, 'Big Sur');
+  assert.equal(verified.author, 'Jack Kerouac');
+  assert.equal((await trace()).slice(editionStart).match(/torrents\/requestdl/g)?.length, 1);
+  await json('/api/book/' + illustrated, 'DELETE');
+
   await mode('request-page-down');
   assert.equal((await look(query, true)).requests.length, 9);
   await mode('request-bad');
   const bad = await look(query, true);
   assert(!bad.requests.some(x => ['Desolation Angels', 'Tristessa'].includes(x.title)));
   const before = (await trace()).length;
-  for (const scenario of ['request-archive', 'request-mismatch', 'request-hash', 'request-limit']) {
+  for (const scenario of ['request-archive', 'request-mismatch', 'request-unrelated-file', 'request-hash', 'request-limit']) {
     await mode(scenario);
     const failed = await submit(await find());
     await finish(failed, 'failed');
-    if (scenario === 'request-limit') assert.match((await status(failed)).error.error, /slot/i);
+    const message = (await status(failed)).error.error;
+    if (scenario === 'request-limit') assert.match(message, /slot/i);
+    if (scenario === 'request-archive') assert.match(message, /ZIP archive/);
+    if (scenario === 'request-mismatch' || scenario === 'request-unrelated-file') {
+      assert.match(message, /verify.*edition/i);
+      assert.doesNotMatch(message, /format/i);
+    }
+    if (['request-archive', 'request-mismatch', 'request-unrelated-file'].includes(scenario)) {
+      assert.equal((await status(failed)).sourceUnavailable, true, 'retire the failed result');
+      assert(!(await look(query, true)).requests.some(x => x.title === 'Big Sur'), 'do not offer the same unusable download again');
+      await mode('request-now-ready');
+      assert((await look(query, true)).results.some(x => x.title === 'Big Sur'), 'allow a verified ready edition');
+      await start(); // the next independent case uses the same test hash
+    }
   }
   await mode('request-wait');
   const waiting = await submit(await find());

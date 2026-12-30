@@ -57,6 +57,7 @@ let queryAwaitingSources = '';
 let searchFormat = 'all';
 let recordingsEnabled = false;
 let estimatesEnabled = false;
+const DEFAULT_MINIMUM_SEEDERS = 3;
 let minimumFilter = null;
 let appliedLocally = false;
 let recordingItems = [];
@@ -227,6 +228,8 @@ function updateFilterSummary() {
   const audio = recordingsEnabled && searchFormat !== 'ebook';
   const ids = searchFormat === 'audiobook' ? [] : configuredSourceIds();
   const minimum = minimumSeeders();
+  if (sourceReset) sourceReset.hidden = searchFormat === 'all' && sameSources(ids, effectiveDefaultSources()) &&
+    (!estimatesEnabled || minimum === DEFAULT_MINIMUM_SEEDERS);
   const count = ids.length + Number(audio) + languageCount + Number(minimum > 0);
   filterCount.textContent = String(count);
   filterToggle?.setAttribute('aria-label', `Language and sources, ${count} selected`);
@@ -1117,9 +1120,6 @@ function renderSourceShelf() {
       <div class="search-source-group-pills">${sources.map(sourcePillHTML).join('')}</div>
     </div>`).join('');
 
-  const defaults = effectiveDefaultSources();
-  const current = configuredSourceIds();
-  if (sourceReset) sourceReset.hidden = sameSources(current, defaults) && searchFormat === 'all';
   renderSourceMessage();
   updateFilterSummary();
 }
@@ -1752,6 +1752,7 @@ export function initSearch(options = {}) {
   downloadError = document.getElementById('download-error');
   languageFilter = document.getElementById('language-filter');
   minimumFilter = document.getElementById('minimum-seeders');
+  minimumFilter.value = String(DEFAULT_MINIMUM_SEEDERS);
   minimumFilter.addEventListener('change', changeMinimum);
   uploadBtn = document.getElementById('upload-btn');
   dropZone = document.getElementById('book-drop-zone');
@@ -1785,7 +1786,6 @@ export function initSearch(options = {}) {
     onConnection(enabled, checkSeeders) {
       recordingsEnabled = enabled;
       estimatesEnabled = enabled && checkSeeders;
-      if (!estimatesEnabled) minimumFilter.value = '0';
       if (!enabled) searchFormat = 'all';
       renderFormat();
     },
@@ -1907,7 +1907,7 @@ export function initSearch(options = {}) {
     updateSearchUrl();
   });
   sourceReset?.addEventListener('click', () => {
-    minimumFilter.value = '0';
+    minimumFilter.value = String(DEFAULT_MINIMUM_SEEDERS);
     setSearchFormat('all');
     resetSourceShelf();
     invalidateSubmittedSearch();
